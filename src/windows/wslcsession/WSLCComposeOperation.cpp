@@ -228,7 +228,7 @@ void WSLCComposeOperation::ReportFailureDiagnosticNoThrow(HRESULT result, std::w
 
     LOG_IF_FAILED(wil::ResultFromException([&]() {
         const auto resultCode = std::format("0x{:08X}", static_cast<ULONG>(result));
-        const auto message = wsl::shared::string::WideToMultiByte(errorMessage);
+        const auto message = wsl::shared::string::WideToMultiByte(std::wstring{errorMessage});
         const std::array<LPCSTR, 2> arguments{resultCode.c_str(), message.c_str()};
         WSLCComposeDiagnosticEvent diagnostic{};
         diagnostic.Severity = WSLCComposeDiagnosticSeverityError;
@@ -276,7 +276,7 @@ void WSLCComposeOperation::ReportStreams(const ComposeExecutionResult& result)
         wsl::windows::common::wslutil::COMOutputHandle stdinHandle;
         wsl::windows::common::wslutil::COMOutputHandle stdoutHandle;
         wsl::windows::common::wslutil::COMOutputHandle stderrHandle;
-        const HRESULT attachResult = container->Attach(nullptr, &stdinHandle, &stdoutHandle, &stderrHandle);
+        const HRESULT attachResult = container->Attach(FALSE, nullptr, &stdinHandle, &stdoutHandle, &stderrHandle);
         if (attachResult == WSLC_E_CONTAINER_NOT_RUNNING)
         {
             continue;
