@@ -37,8 +37,8 @@ const uint32_t ADDR6_MASK3 = ~in6_addr_linux(IN6ADDR_LOOPBACK_INIT).u.addr32[3];
 const uint32_t N_ADDR_LOOPBACK = ntohl(INADDR_LOOPBACK);
 const uint32_t N_ADDR_ANY = ntohl(INADDR_ANY);
 
-static VOID PortListenerAsync(_Inout_ std::shared_ptr<LX_PORT_LISTENER_THREAD_CONTEXT> Arguments);
 static wil::unique_socket BindRelayListener(ADDRESS_FAMILY const Family, USHORT const Port);
+static void ForwardConnection(const LX_PORT_LISTENER_THREAD_CONTEXT& Listener, wil::unique_socket InetSocket);
 
 static int GetPortListener(_In_ wsl::shared::SocketChannel& Channel)
 {
@@ -162,6 +162,19 @@ void wsl::windows::wslrelay::localhost::RelayWorker(_In_ wsl::shared::SocketChan
     }
 }
 
+wsl::windows::wslrelay::localhost::Relay::Relay() :
+    Relay(
+        {[](SOCKET ListenSocket, HANDLE ExitEvent) {
+             return wsl::windows::common::socket::CancellableAccept(ListenSocket, INFINITE, ExitEvent);
+         },
+         ForwardConnection})
+{
+}
+
+wsl::windows::wslrelay::localhost::Relay::Relay(ListenerOperations Operations) : m_Operations(std::move(Operations))
+{
+}
+
 wsl::windows::wslrelay::localhost::Relay::~Relay()
 {
     // Iterate through each relay and set the exit event and wait for all worker threads to finish.
@@ -184,7 +197,7 @@ try
         if (wil::handle_wait(listener.Worker.native_handle(), 0))
         {
             // Leave the completed worker joinable if starting its replacement fails.
-            std::thread replacement(PortListenerAsync, listener.ThreadContext);
+            std::thread replacement(&Relay::PortListenerAsync, this, listener.ThreadContext);
             listener.Worker.join();
             listener.Worker = std::move(replacement);
         }
@@ -204,7 +217,7 @@ try
     Arguments->ThreadContext->HvSocketPort = HvSocketPort;
     Arguments->ThreadContext->ExitEvent.create(wil::EventOptions::ManualReset);
     Arguments->ThreadContext->ListenSocket = BindRelayListener(Family, Port);
-    Arguments->Worker = std::thread(PortListenerAsync, Arguments->ThreadContext);
+    Arguments->Worker = std::thread(&Relay::PortListenerAsync, this, Arguments->ThreadContext);
 
     m_RelayThreads[{Family, Port}] = Arguments;
 
@@ -295,7 +308,7 @@ static wil::unique_socket BindRelayListener(ADDRESS_FAMILY const Family, USHORT 
     return ListenSocket;
 }
 
-static VOID PortListenerAsync(_Inout_ std::shared_ptr<LX_PORT_LISTENER_THREAD_CONTEXT> Arguments)
+void wsl::windows::wslrelay::localhost::Relay::PortListenerAsync(std::shared_ptr<LX_PORT_LISTENER_THREAD_CONTEXT> Arguments) const
 try
 {
     // Begin accepting connections until the relay is stopped.
@@ -305,7 +318,7 @@ try
         std::optional<wil::unique_socket> InetSocket;
         try
         {
-            InetSocket = wsl::windows::common::socket::CancellableAccept(Arguments->ListenSocket.get(), INFINITE, Arguments->ExitEvent.get());
+            InetSocket = m_Operations.Accept(Arguments->ListenSocket.get(), Arguments->ExitEvent.get());
         }
         catch (...)
         {
@@ -321,7 +334,7 @@ try
             }
 
             LOG_CAUGHT_EXCEPTION();
-            if (Arguments->ExitEvent.wait(1000))
+            if (Arguments->ExitEvent.wait(m_Operations.RetryDelay()))
             {
                 break;
             }
@@ -334,41 +347,42 @@ try
             break; // Exit event was signaled, exit.
         }
 
-        // Establish a relay thread.
-
         WSL_LOG("PortRelayUsage", TraceLoggingValue(Arguments->Family, "family"), TraceLoggingValue(Arguments->Port, "port"), TraceLoggingLevel(WINEVENT_LEVEL_INFO));
-
-        // Established connections must not retain the port's listening socket.
-        auto RelayThread = std::thread([VmId = Arguments->VmId,
-                                        HvSocketPort = Arguments->HvSocketPort,
-                                        Family = Arguments->Family,
-                                        Port = Arguments->Port,
-                                        InetSocket = std::move(*InetSocket)]() {
-            try
-            {
-                wsl::windows::common::wslutil::SetThreadDescription(L"Port relay");
-                constexpr DWORD c_noDelay = 1;
-                THROW_LAST_ERROR_IF(
-                    setsockopt(InetSocket.get(), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&c_noDelay), sizeof(c_noDelay)) ==
-                    SOCKET_ERROR);
-
-                const auto HvSocket = wsl::windows::common::hvsocket::Connect(VmId, HvSocketPort);
-                LX_INIT_START_SOCKET_RELAY Message{};
-                Message.Header.MessageType = LxInitMessageStartSocketRelay;
-                Message.Header.MessageSize = sizeof(Message);
-                Message.Family = Family;
-                Message.Port = Port;
-                Message.BufferSize = LOCALHOST_RELAY_BUFFER_SIZE;
-                wsl::windows::common::socket::Send(HvSocket.get(), gslhelpers::struct_as_bytes(Message));
-                wsl::windows::common::relay::SocketRelay(InetSocket.get(), HvSocket.get(), Message.BufferSize);
-            }
-            CATCH_LOG()
-        });
-
-        RelayThread.detach();
+        m_Operations.Forward(*Arguments, std::move(*InetSocket));
     }
 }
 CATCH_LOG()
+
+static void ForwardConnection(const LX_PORT_LISTENER_THREAD_CONTEXT& Listener, wil::unique_socket InetSocket)
+{
+    // Established connections must not retain the port's listening socket.
+    auto RelayThread = std::thread([VmId = Listener.VmId,
+                                    HvSocketPort = Listener.HvSocketPort,
+                                    Family = Listener.Family,
+                                    Port = Listener.Port,
+                                    InetSocket = std::move(InetSocket)]() {
+        try
+        {
+            wsl::windows::common::wslutil::SetThreadDescription(L"Port relay");
+            constexpr DWORD c_noDelay = 1;
+            THROW_LAST_ERROR_IF(
+                setsockopt(InetSocket.get(), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&c_noDelay), sizeof(c_noDelay)) == SOCKET_ERROR);
+
+            const auto HvSocket = wsl::windows::common::hvsocket::Connect(VmId, HvSocketPort);
+            LX_INIT_START_SOCKET_RELAY Message{};
+            Message.Header.MessageType = LxInitMessageStartSocketRelay;
+            Message.Header.MessageSize = sizeof(Message);
+            Message.Family = Family;
+            Message.Port = Port;
+            Message.BufferSize = LOCALHOST_RELAY_BUFFER_SIZE;
+            wsl::windows::common::socket::Send(HvSocket.get(), gslhelpers::struct_as_bytes(Message));
+            wsl::windows::common::relay::SocketRelay(InetSocket.get(), HvSocket.get(), Message.BufferSize);
+        }
+        CATCH_LOG()
+    });
+
+    RelayThread.detach();
+}
 
 struct PortRelay
 {
