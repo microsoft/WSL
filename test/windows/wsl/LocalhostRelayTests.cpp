@@ -57,8 +57,7 @@ void VerifyForwarding(SOCKET listener)
 
 class LocalhostRelayTests
 {
-    BEGIN_TEST_CLASS(LocalhostRelayTests)
-    END_TEST_CLASS()
+    WSL_TEST_CLASS(LocalhostRelayTests)
 
     TEST_CLASS_SETUP(InitializeWinsock)
     {
