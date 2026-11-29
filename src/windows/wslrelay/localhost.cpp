@@ -180,7 +180,16 @@ try
     auto lock = m_lock.lock_exclusive();
     if (const auto iter = m_RelayThreads.find({Family, Port}); iter != m_RelayThreads.end())
     {
-        iter->second->ThreadContext->Count++;
+        auto& listener = *iter->second;
+        if (wil::handle_wait(listener.Worker.native_handle(), 0))
+        {
+            // Leave the completed worker joinable if starting its replacement fails.
+            std::thread replacement(PortListenerAsync, listener.ThreadContext);
+            listener.Worker.join();
+            listener.Worker = std::move(replacement);
+        }
+
+        listener.ThreadContext->Count++;
         return 0;
     }
 
@@ -291,10 +300,35 @@ try
 {
     // Begin accepting connections until the relay is stopped.
 
-    for (;;)
+    while (!Arguments->ExitEvent.is_signaled())
     {
-        auto InetSocket =
-            wsl::windows::common::socket::CancellableAccept(Arguments->ListenSocket.get(), INFINITE, Arguments->ExitEvent.get());
+        std::optional<wil::unique_socket> InetSocket;
+        try
+        {
+            InetSocket = wsl::windows::common::socket::CancellableAccept(Arguments->ListenSocket.get(), INFINITE, Arguments->ExitEvent.get());
+        }
+        catch (...)
+        {
+            const auto hr = wil::ResultFromCaughtException();
+            if (hr == HRESULT_FROM_WIN32(WSAECONNRESET) || hr == HRESULT_FROM_WIN32(WSAECONNABORTED))
+            {
+                continue;
+            }
+
+            if (hr != HRESULT_FROM_WIN32(WSAENOBUFS))
+            {
+                throw;
+            }
+
+            LOG_CAUGHT_EXCEPTION();
+            if (Arguments->ExitEvent.wait(1000))
+            {
+                break;
+            }
+
+            continue;
+        }
+
         if (!InetSocket)
         {
             break; // Exit event was signaled, exit.
