@@ -674,17 +674,12 @@ class OpenVmmVirtualMachineBackendTests
     TEST_METHOD(BootsWithVirtioBlkDiskAndReattachesIt)
     {
         SKIP_TEST_ARM64();
-        using wsl::windows::common::filesystem::TempFile;
-        TempFile file{GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, CREATE_ALWAYS};
-        LARGE_INTEGER size{};
-        size.QuadPart = 2 * c_mib;
-        THROW_IF_WIN32_BOOL_FALSE(SetFilePointerEx(file.Handle.get(), size, nullptr, FILE_BEGIN));
-        THROW_IF_WIN32_BOOL_FALSE(SetEndOfFile(file.Handle.get()));
-        file.Handle.reset();
+        std::filesystem::path vhdPath;
+        const auto deleteVhd = CreateTempVhd(vhdPath);
 
         auto request = CreateRunnableRequest();
         auto disk = CreateDisk(L"boot-disk");
-        disk.Disk.Source = VmVirtualDiskSource{file.Path};
+        disk.Disk.Source = VmVirtualDiskSource{vhdPath};
         disk.Disk.Placement = VmDiskPlacement{VmVirtioBlkAddress{7}};
         request.BootDisks.push_back(disk);
         auto backend = OpenVmmVirtualMachineBackend::Create(request);
@@ -886,10 +881,13 @@ class OpenVmmVirtualMachineBackendTests
         THROW_IF_WIN32_BOOL_FALSE(SetEndOfFile(file.Handle.get()));
         file.Handle.reset();
 
+        std::filesystem::path vhdPath;
+        const auto deleteVhd = CreateTempVhd(vhdPath);
+
         auto backend = OpenVmmVirtualMachineBackend::Create(request);
         auto guest = StartGuest(*backend);
         VmDiskRequest disk{};
-        disk.Source = VmVirtualDiskSource{file.Path};
+        disk.Source = VmVirtualDiskSource{vhdPath};
 
         // The service passes a copy of the caller's token, which is never the VM owner's token instance.
         disk.UserToken = wil::shared_handle{GetNonElevatedToken(TokenImpersonation).release()};

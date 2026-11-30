@@ -85,6 +85,37 @@ inline std::pair<wsl::shared::SocketChannel, wil::unique_socket> StartGuest(IVir
     return {std::move(channel), std::move(*notifications)};
 }
 
+// Backends attach virtual disks, so disk tests need a real VHDX rather than a plain file.
+inline void CreateVhd(const std::filesystem::path& Path)
+{
+    VIRTUAL_STORAGE_TYPE storageType{};
+    storageType.DeviceId = VIRTUAL_STORAGE_TYPE_DEVICE_VHDX;
+    storageType.VendorId = VIRTUAL_STORAGE_TYPE_VENDOR_MICROSOFT;
+
+    CREATE_VIRTUAL_DISK_PARAMETERS parameters{};
+    parameters.Version = CREATE_VIRTUAL_DISK_VERSION_2;
+    parameters.Version2.BlockSizeInBytes = 1024 * 1024;
+    parameters.Version2.MaximumSize = 8 * c_mib;
+
+    wil::unique_hfile vhd;
+    THROW_IF_WIN32_ERROR(CreateVirtualDisk(
+        &storageType, Path.c_str(), VIRTUAL_DISK_ACCESS_NONE, nullptr, CREATE_VIRTUAL_DISK_FLAG_SUPPORT_COMPRESSED_VOLUMES, 0, &parameters, nullptr, &vhd));
+}
+
+// Creates a VHDX in the temp directory and returns a guard that deletes it.
+inline auto CreateTempVhd(std::filesystem::path& Path)
+{
+    GUID id{};
+    THROW_IF_FAILED(CoCreateGuid(&id));
+    Path = std::filesystem::temp_directory_path() /
+           (wsl::shared::string::GuidToString<wchar_t>(id, wsl::shared::string::GuidToStringFlags::None) + L".vhdx");
+    CreateVhd(Path);
+    return wil::scope_exit([Path] {
+        std::error_code error;
+        std::filesystem::remove(Path, error);
+    });
+}
+
 template <typename Callback>
 HRESULT OperationResult(Callback&& Operation)
 {
