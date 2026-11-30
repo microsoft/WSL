@@ -927,6 +927,40 @@ class OpenVmmVirtualMachineBackendTests
         backend->Terminate();
     }
 
+    // An attached disk is reused only if the requester could open its image, so the image's mandatory integrity label
+    // keeps an unelevated requester from reusing a writable attachment of an image labeled at a higher integrity level.
+    TEST_METHOD(DiskReuseHonorsIntegrityLabel)
+    {
+        SKIP_TEST_ARM64();
+        std::filesystem::path vhdPath;
+        const auto deleteVhd = CreateTempVhd(vhdPath);
+
+        // Label the image at high integrity with no-write-up.
+        wil::unique_hlocal_security_descriptor labelDescriptor;
+        THROW_IF_WIN32_BOOL_FALSE(
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(L"S:(ML;;NW;;;HI)", SDDL_REVISION_1, &labelDescriptor, nullptr));
+        BOOL saclPresent{};
+        BOOL saclDefaulted{};
+        PACL sacl{};
+        THROW_IF_WIN32_BOOL_FALSE(GetSecurityDescriptorSacl(labelDescriptor.get(), &saclPresent, &sacl, &saclDefaulted));
+        THROW_IF_WIN32_ERROR(SetNamedSecurityInfoW(
+            vhdPath.wstring().data(), SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, sacl));
+
+        auto backend = OpenVmmVirtualMachineBackend::Create(CreateRunnableRequest());
+        auto guest = StartGuest(*backend);
+        VmDiskRequest disk{};
+        disk.Source = VmVirtualDiskSource{vhdPath};
+        const auto attached = backend->AttachDisk(disk);
+
+        // The unelevated token's user can write the image, but its integrity level is below the label.
+        disk.UserToken = wil::shared_handle{GetNonElevatedToken(TokenImpersonation).release()};
+        VERIFY_ARE_EQUAL(E_ACCESSDENIED, OperationResult([&] { backend->AttachDisk(disk); }));
+
+        disk.UserToken.reset();
+        VERIFY_ARE_EQUAL(attached.Id.Value, backend->AttachDisk(disk).Id.Value);
+        backend->Terminate();
+    }
+
     // As with Consomme on HCS, binds to 127.0.0.1 are relayed from the host's 127.0.0.1, and wildcard binds also reserve
     // the port on the host's addresses. Other binds stay in the guest.
     TEST_METHOD(ForwardsLoopbackAndWildcardBindings)
