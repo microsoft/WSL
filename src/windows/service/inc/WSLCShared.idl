@@ -159,7 +159,7 @@ typedef enum _WSLCFeatureFlags
     WslcFeatureFlagsVirtioFs = 8,
     WslcFeatureFlagsDebug = 16,
     WslcFeatureFlagsPortRelayWslRelay = 32, // Use the wslrelay-based localhost port relay in Consomme networking mode.
-    WslcFeatureFlagsNestedVirtualization = 64, // Expose virtualization extensions so containers can use /dev/kvm.
+    WslcFeatureFlagsNestedVirtualization = 128, // Expose virtualization extensions so containers can use /dev/kvm.
 } WSLCFeatureFlags;
 
 cpp_quote("#define WSLCFeatureFlagsValid (WslcFeatureFlagsDnsTunneling | WslcFeatureFlagsEarlyBootDmesg | WslcFeatureFlagsGPU | WslcFeatureFlagsVirtioFs | WslcFeatureFlagsDebug | WslcFeatureFlagsPortRelayWslRelay | WslcFeatureFlagsNestedVirtualization)")

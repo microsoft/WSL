@@ -18,6 +18,7 @@ Abstract:
 #include "IOCallback.h"
 #include "Localization.h"
 #include <stdint.h>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <wil/com.h> // COM helpers
@@ -191,9 +192,10 @@ auto CheckAndGetInternalTypeUniquePointer(T* value)
     return std::unique_ptr<std::remove_pointer_t<decltype(GetInternalType(value))>>{GetInternalType(value)};
 }
 
-inline constexpr std::tuple<uint32_t, uint32_t, uint32_t> c_wslcFeatureMinimumVersion{3, 1, 0};
+inline constexpr std::tuple<uint32_t, uint32_t, uint32_t> c_wslcNestedVirtualizationFeatureMinimumVersion{3, 1, 0};
 
-inline HRESULT CheckWslRuntimeVersionSupport(const WSLCCompatVersion& version, const std::tuple<uint32_t, uint32_t, uint32_t>& minimumVersion, PWSTR* errorMessage)
+inline HRESULT CheckWslRuntimeVersionSupport(
+    const WSLCCompatVersion& version, const std::tuple<uint32_t, uint32_t, uint32_t>& minimumVersion, std::wstring_view featureName, PWSTR* errorMessage)
 {
     if (errorMessage)
     {
@@ -201,14 +203,13 @@ inline HRESULT CheckWslRuntimeVersionSupport(const WSLCCompatVersion& version, c
     }
 
     const std::tuple<uint32_t, uint32_t, uint32_t> currentVersion{version.Major, version.Minor, version.Revision};
-    // Allow lockstep development builds before the feature's release version.
-    const std::tuple<uint32_t, uint32_t, uint32_t> clientVersion{WSL_PACKAGE_VERSION_MAJOR, WSL_PACKAGE_VERSION_MINOR, WSL_PACKAGE_VERSION_REVISION};
-    if (currentVersion < minimumVersion && currentVersion != clientVersion)
+    if (currentVersion < minimumVersion)
     {
         if (errorMessage)
         {
             const auto message = wsl::shared::Localization::MessageWslcOperationRequiresWslVersion(
                 std::format("{}.{}.{}", version.Major, version.Minor, version.Revision),
+                featureName,
                 std::format("{}.{}.{}", std::get<0>(minimumVersion), std::get<1>(minimumVersion), std::get<2>(minimumVersion)));
             *errorMessage = wil::make_unique_string<wil::unique_cotaskmem_string>(message.c_str()).release();
         }

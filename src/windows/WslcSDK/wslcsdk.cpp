@@ -700,7 +700,8 @@ try
     {
         WSLCCompatVersion runtimeVersion{};
         RETURN_IF_FAILED(sessionManager->GetVersion(&runtimeVersion));
-        RETURN_IF_FAILED(CheckWslRuntimeVersionSupport(runtimeVersion, c_wslcFeatureMinimumVersion, errorMessage));
+        RETURN_IF_FAILED(CheckWslRuntimeVersionSupport(
+            runtimeVersion, c_wslcNestedVirtualizationFeatureMinimumVersion, L"WSLC_SESSION_FEATURE_FLAG_NESTED_VIRTUALIZATION", errorMessage));
     }
 
     auto result = std::make_unique<WslcSessionImpl>();
