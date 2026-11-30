@@ -361,6 +361,8 @@ CATCH_RETURN()
 HRESULT WSLCVirtualMachineHost::AttachDisk(_In_ LPCWSTR Path, _In_ BOOL ReadOnly, _Out_ ULONG* Lun)
 try
 {
+    COMServiceExecutionContext context;
+
     RETURN_HR_IF(E_POINTER, Path == nullptr || Lun == nullptr);
 
     std::lock_guard lock(m_lock);
@@ -561,6 +563,11 @@ try
     return S_OK;
 }
 CATCH_RETURN()
+
+HRESULT WSLCVirtualMachineHost::InterfaceSupportsErrorInfo(_In_ REFIID riid)
+{
+    return riid == __uuidof(IWSLCVirtualMachine) ? S_OK : S_FALSE;
+}
 
 namespace wsl::windows::service::wslc {
 

@@ -5214,6 +5214,8 @@ sys.exit(1 if queries else 0)
         // Validate error paths.
         VERIFY_ARE_EQUAL(m_defaultSession->FormatVirtualDisk(L"DoesNotExist.vhdx"), E_INVALIDARG);
         VERIFY_ARE_EQUAL(m_defaultSession->FormatVirtualDisk(L"C:\\DoesNotExist.vhdx"), HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
+        ValidateCOMErrorMessage(
+            L"Failed to attach disk 'C:\\DoesNotExist.vhdx' to WSL2: The system cannot find the file specified. ");
     }
 
     // Exercises behavior that all volume drivers must implement identically:
