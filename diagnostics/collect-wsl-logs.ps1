@@ -85,6 +85,38 @@ function Collect-WindowsNetworkState {
     try { Get-NetUdpEndpoint | Out-File -FilePath "$Folder/Get-NetUdpEndpoint_$ReproStep.log" -Append } catch {}
 }
 
+function Remove-SensitiveUserInfo {
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+        [System.Text.Encoding]$Encoding = [System.Text.Encoding]::UTF8
+    )
+
+    if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf))
+    {
+        return
+    }
+
+    $content = [System.IO.File]::ReadAllText($FilePath, $Encoding)
+    if ([string]::IsNullOrEmpty($content))
+    {
+        return
+    }
+
+    if (-not [string]::IsNullOrEmpty($env:USERPROFILE))
+    {
+        foreach ($profilePath in @($env:USERPROFILE, $env:USERPROFILE.Replace('\', '\\'), $env:USERPROFILE.Replace('\', '/')))
+        {
+            $content = [regex]::Replace($content, [regex]::Escape($profilePath), '<USERPROFILE>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        }
+    }
+
+    $content = [regex]::Replace($content, '([A-Za-z]:\\+Users\\+)([^\\"\r\n]+)', '${1}<USERNAME>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    $content = [regex]::Replace($content, '([A-Za-z]:/+Users/+)([^/"\r\n]+)', '${1}<USERNAME>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+
+    [System.IO.File]::WriteAllText($FilePath, $content, $Encoding)
+}
+
 $folder = "WslLogs-" + (Get-Date -Format "yyyy-MM-dd_HH-mm-ss")
 mkdir -p $folder | Out-Null
 
@@ -181,12 +213,13 @@ if ($LogProfile -eq "networking")
 }
 
 reg.exe export HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Lxss $folder/HKCU.txt 2>&1 | Out-Null
+Remove-SensitiveUserInfo -FilePath "$folder/HKCU.txt" -Encoding ([System.Text.Encoding]::Unicode)
 reg.exe export HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Lxss $folder/HKLM.txt 2>&1 | Out-Null
 reg.exe export HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\P9NP $folder/P9NP.txt 2>&1 | Out-Null
 reg.exe export HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\WinSock2 $folder/Winsock2.txt 2>&1 | Out-Null
 reg.exe export "HKEY_CLASSES_ROOT\CLSID\{e66b0f30-e7b4-4f8c-acfd-d100c46c6278}" $folder/wslsupport-proxy.txt 2>&1 | Out-Null
 reg.exe export "HKEY_CLASSES_ROOT\CLSID\{a9b7a1b9-0671-405c-95f1-e0612cb4ce7e}" $folder/wslsupport-impl.txt 2>&1 | Out-Null
-Get-ItemProperty -Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion" > $folder/windows-version.txt
+Get-ItemProperty -Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion" | Select-Object -Property * -ExcludeProperty RegisteredOwner, RegisteredOrganization > $folder/windows-version.txt
 
 Get-Service wslservice -ErrorAction Ignore | Format-list * -Force  > $folder/wslservice.txt
 
@@ -194,6 +227,7 @@ $wslconfig = "$env:USERPROFILE/.wslconfig"
 if (Test-Path $wslconfig)
 {
     Copy-Item $wslconfig $folder | Out-Null
+    Remove-SensitiveUserInfo -FilePath "$folder/.wslconfig"
 }
 
 get-appxpackage MicrosoftCorporationII.WindowsSubsystemforLinux -ErrorAction Ignore > $folder/appxpackage.txt
