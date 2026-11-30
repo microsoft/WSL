@@ -2,6 +2,7 @@
 
 #include "precomp.h"
 #include "ComposeReconciler.h"
+#include "ComposeNormalizer.h"
 #include "WSLCSession.h"
 
 namespace wsl::windows::service::wslc {
@@ -20,13 +21,50 @@ ComposeExecutionResult ComposeReconciler::Execute(
     std::optional<wsl::windows::common::Error>& primaryError)
 {
     cancellation.Check();
+    switch (action)
+    {
+    case WSLCComposeActionForceKill:
+        // Escalation must proceed while a graceful stop owns the project mutex.
+        return ForceKill(projectKey, cancellation, progressReporter);
+    case WSLCComposeActionValidate:
+    case WSLCComposeActionCreate:
+    case WSLCComposeActionUp:
+    case WSLCComposeActionStart:
+    case WSLCComposeActionAttach:
+    case WSLCComposeActionStop:
+    case WSLCComposeActionRemove:
+        break;
+    }
     auto projectLockEntry = ResolveProjectLock(projectKey);
     auto projectLock = cancellation.AcquireMutex(projectLockEntry->Lock.get());
     // Kernel mutexes are recursive; nested execution must not interleave project mutations.
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_BUSY), projectLockEntry->Active);
     projectLockEntry->Active = true;
     auto clearActive = wil::scope_exit([&]() { projectLockEntry->Active = false; });
-    auto containers = m_session.DiscoverComposeContainers(projectKey);
+    auto activity = m_session.CreateActivityToken();
+    auto observation = ComposeObservationRequest::ForAction(action, projectKey);
+    if (observation.Scope == ComposeObservationScope::Project)
+    {
+        THROW_HR_IF(E_INVALIDARG, !desiredProject);
+        observation.ExpectedResources.push_back(
+            {{.ProjectName = observation.ProjectName, .Kind = ComposeResourceKind::Network, .LogicalName = "default"},
+             ComposeNormalizer::DefaultNetworkName(projectKey)});
+        for (const auto& container : desiredProject->Containers)
+        {
+            observation.ExpectedResources.push_back(
+                {{.ProjectName = observation.ProjectName, .Kind = ComposeResourceKind::Container, .LogicalName = container.ServiceName, .ContainerNumber = 1},
+                 container.Name});
+            for (const auto& volume : container.Volumes)
+            {
+                if (!volume.HostPath)
+                {
+                    observation.ReferencedVolumes.insert(volume.Name);
+                }
+            }
+        }
+    }
+    const auto observed = m_session.ObserveComposeProject(observation, cancellation);
+    auto containers = m_session.ResolveComposeContainers(observed, cancellation);
     cancellation.Check();
 
     switch (action)
@@ -66,6 +104,7 @@ ComposeExecutionResult ComposeReconciler::Execute(
         };
 
     case WSLCComposeActionValidate:
+    case WSLCComposeActionForceKill:
     default:
         THROW_HR(E_INVALIDARG);
     }
@@ -74,6 +113,28 @@ ComposeExecutionResult ComposeReconciler::Execute(
         .AffectedContainers = ObserveContainers(containers),
         .Containers = std::move(containers),
     };
+}
+
+ComposeExecutionResult ComposeReconciler::ForceKill(std::string_view projectKey, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter)
+{
+    auto activity = m_session.CreateActivityToken();
+    auto observed = m_session.ObserveComposeProject(ComposeObservationRequest::ForAction(WSLCComposeActionForceKill, projectKey), cancellation);
+    std::erase_if(observed.Containers, [](const auto& container) { return container.State.State.Status != "running"; });
+    auto containers = m_session.ResolveComposeContainers(observed, cancellation);
+    for (size_t index = 0; index < containers.size(); ++index)
+    {
+        cancellation.Check();
+        const auto& container = containers[index];
+        if (progressReporter)
+        {
+            wil::unique_cotaskmem_ansistring name;
+            THROW_IF_FAILED(container->GetNameImpl(&name));
+            progressReporter("kill", name.get(), index + 1, containers.size(), "container");
+            cancellation.Check();
+        }
+        THROW_IF_FAILED_EXCEPT(container->KillImpl(WSLCSignalSIGKILL), WSLC_E_CONTAINER_NOT_RUNNING);
+    }
+    return {.AffectedContainers = ObserveContainers(containers)};
 }
 
 std::shared_ptr<ComposeReconciler::ProjectLock> ComposeReconciler::ResolveProjectLock(std::string_view projectKey)

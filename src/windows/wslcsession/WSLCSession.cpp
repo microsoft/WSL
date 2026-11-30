@@ -57,6 +57,83 @@ constexpr auto c_vmIdleGracePeriod = std::chrono::seconds(30);
 
 namespace {
 
+class DockerComposeResourceReader final : public wsl::windows::service::wslc::IComposeResourceReader
+{
+    using DockerHTTPException = wsl::windows::service::wslc::DockerHTTPException;
+
+public:
+    explicit DockerComposeResourceReader(wsl::windows::service::wslc::DockerHTTPClient& docker) : m_docker(docker)
+    {
+    }
+
+    std::vector<docker_schema::ContainerInfo> ListContainers(std::string_view projectName) override
+    {
+        try
+        {
+            return m_docker.ListContainers(true, -1, Filters(projectName));
+        }
+        CATCH_AND_THROW_DOCKER_USER_ERROR("Failed to discover Compose containers");
+    }
+
+    std::optional<docker_schema::InspectContainer> InspectContainer(const std::string& idOrName) override
+    {
+        return Inspect([&]() { return m_docker.InspectContainer(idOrName); });
+    }
+
+    std::vector<docker_schema::Network> ListNetworks(std::string_view projectName) override
+    {
+        try
+        {
+            return m_docker.ListNetworks(Filters(projectName));
+        }
+        CATCH_AND_THROW_DOCKER_USER_ERROR("Failed to discover Compose networks");
+    }
+
+    std::optional<docker_schema::Network> InspectNetwork(const std::string& idOrName) override
+    {
+        return Inspect([&]() { return m_docker.InspectNetwork(idOrName); });
+    }
+
+    std::vector<docker_schema::Volume> ListVolumes(std::string_view projectName) override
+    {
+        try
+        {
+            return m_docker.ListVolumes(Filters(projectName));
+        }
+        CATCH_AND_THROW_DOCKER_USER_ERROR("Failed to discover Compose volumes");
+    }
+
+    std::optional<docker_schema::Volume> InspectVolume(const std::string& name) override
+    {
+        return Inspect([&]() { return m_docker.InspectVolume(name); });
+    }
+
+private:
+    static std::map<std::string, std::vector<std::string>> Filters(std::string_view projectName)
+    {
+        return {{"label", {std::format("{}={}", wsl::windows::service::wslc::compose::label::c_project, projectName)}}};
+    }
+
+    template <typename TInspect>
+    static std::optional<std::invoke_result_t<TInspect>> Inspect(TInspect&& inspect)
+    {
+        try
+        {
+            return std::invoke(std::forward<TInspect>(inspect));
+        }
+        catch (const wsl::windows::service::wslc::DockerHTTPException& error)
+        {
+            if (error.StatusCode() == 404)
+            {
+                return std::nullopt;
+            }
+            THROW_DOCKER_USER_ERROR_MSG(error, "Failed to inspect a Compose resource");
+        }
+    }
+
+    wsl::windows::service::wslc::DockerHTTPClient& m_docker;
+};
+
 // Validates the target path for a NEW session (one with no existing storage VHD): if the path
 // already exists it must be an empty directory, so session storage is never mixed with unrelated
 // user files. A non-existent path is fine (it will be created). Enforced eagerly at session
@@ -2484,32 +2561,13 @@ try
     std::set<std::string> activeProjects;
     for (const auto& container : containers)
     {
-        const auto projectLabel = container.Labels.find(compose::label::c_project);
-        if (projectLabel == container.Labels.end())
+        const auto project = ComposeResourceIdentity::ProjectName(container.Labels);
+        if (!project)
         {
             continue;
         }
 
-        if (!ComposeNormalizer::IsValidProjectKey(projectLabel->second))
-        {
-            continue;
-        }
-
-        const auto& projectKey = projectLabel->second;
-        const auto metadataVersionLabel = container.Labels.find(compose::label::c_metadataVersion);
-        const auto metadataVersion =
-            metadataVersionLabel == container.Labels.end() ? std::string{"<missing>"} : metadataVersionLabel->second;
-        if (metadataVersion != compose::label::c_metadataVersionValue)
-        {
-            LOG_HR_MSG(
-                HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
-                "Skipping WSLC Compose project '%hs' because container '%hs' uses unsupported metadata version '%hs'",
-                projectKey.c_str(),
-                container.Id.c_str(),
-                metadataVersion.c_str());
-            continue;
-        }
-
+        const auto& projectKey = *project;
         auto [entry, inserted] = projectSummaries.try_emplace(projectKey);
         if (inserted)
         {
@@ -2559,68 +2617,44 @@ try
 }
 CATCH_RETURN();
 
-std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::DiscoverComposeContainers(std::string_view projectKey)
+ComposeObservedState WSLCSession::ObserveComposeProject(const ComposeObservationRequest& request, const ComposeCancellation& cancellation)
 {
-    const std::string projectKeyValue{projectKey};
     auto lease = AcquireLease();
+    DockerComposeResourceReader reader{m_runtime.Docker()};
+    return ComposeDiscovery::Observe(reader, request, [&]() { cancellation.Check(); });
+}
 
+std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::ResolveComposeContainers(const ComposeObservedState& observed, const ComposeCancellation& cancellation)
+{
+    cancellation.Check();
+    auto lease = AcquireLease();
     const std::map<std::string, std::vector<std::string>> filters{
         {"label",
          {
-             std::format("{}={}", compose::label::c_project, projectKeyValue),
+             std::format("{}={}", compose::label::c_project, observed.ProjectName),
          }},
     };
-
-    // Discovery needs typed labels and recovery of uncached containers.
     const auto dockerContainers = ListDockerContainers(true, -1, filters);
-
-    struct ComposeContainer
-    {
-        std::string Service;
-        uint64_t ContainerNumber;
-        Microsoft::WRL::ComPtr<WSLCContainer> Container;
-    };
-
-    std::vector<ComposeContainer> composeContainers;
-    composeContainers.reserve(dockerContainers.size());
-
+    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> result;
+    result.reserve(observed.Containers.size());
     std::unique_lock containersLock{m_containersLock};
     // Create-event publication retains the implementation backing the creator's COM wrapper.
     WaitForConflictingCreateToComplete(containersLock);
     std::erase_if(m_containers, [](const auto& entry) { return entry.second->State() == WslcContainerStateDeleted; });
-    // Every project-label match must have supported WSLC metadata and an unambiguous resource identity.
-    for (const auto& dockerContainer : dockerContainers)
+    for (const auto& resource : observed.Containers)
     {
-        const auto metadataVersion = dockerContainer.Labels.find(compose::label::c_metadataVersion);
-        THROW_HR_IF_MSG(
-            HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
-            metadataVersion == dockerContainer.Labels.end() || metadataVersion->second != compose::label::c_metadataVersionValue,
-            "WSLC Compose project '%hs' contains container '%hs' with an unsupported metadata version",
-            projectKeyValue.c_str(),
-            dockerContainer.Id.c_str());
-
-        const auto service = dockerContainer.Labels.find(compose::label::c_service);
-        const auto containerNumber = dockerContainer.Labels.find(compose::label::c_containerNumber);
-        THROW_HR_IF_MSG(
-            HRESULT_FROM_WIN32(ERROR_INVALID_DATA),
-            service == dockerContainer.Labels.end() || service->second.empty() ||
-                containerNumber == dockerContainer.Labels.end() || containerNumber->second.empty(),
-            "WSLC Compose project '%hs' contains container '%hs' with incomplete resource identity",
-            projectKeyValue.c_str(),
-            dockerContainer.Id.c_str());
-
-        uint64_t parsedContainerNumber{};
-        const auto parseResult = std::from_chars(
-            containerNumber->second.data(), containerNumber->second.data() + containerNumber->second.size(), parsedContainerNumber);
-        THROW_HR_IF_MSG(
-            HRESULT_FROM_WIN32(ERROR_INVALID_DATA),
-            parseResult.ec != std::errc{} || parseResult.ptr != containerNumber->second.data() + containerNumber->second.size() ||
-                parsedContainerNumber == 0,
-            "WSLC Compose project '%hs' contains container '%hs' with invalid container number '%hs'",
-            projectKeyValue.c_str(),
-            dockerContainer.Id.c_str(),
-            containerNumber->second.c_str());
-
+        cancellation.Check();
+        const auto current = std::ranges::find(dockerContainers, resource.State.Id, &docker_schema::ContainerInfo::Id);
+        if (current == dockerContainers.end())
+        {
+            continue;
+        }
+        const auto& dockerContainer = *current;
+        THROW_HR_WITH_USER_ERROR_IF(
+            HRESULT_FROM_WIN32(ERROR_RETRY),
+            Localization::MessageWslcComposeObservationChanged(observed.ProjectName),
+            ComposeResourceIdentity::Parse(
+                ComposeResourceKind::Container, dockerContainer.Labels, observed.ProjectName, dockerContainer.Id) != resource.Key);
         auto existing = m_containers.find(dockerContainer.Id);
         if (existing == m_containers.end())
         {
@@ -2633,27 +2667,8 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::DiscoverComposeC
             existing = m_containers.emplace(container->ID(), std::move(container)).first;
         }
 
-        composeContainers.emplace_back(service->second, parsedContainerNumber, existing->second->GetComWrapper());
+        result.emplace_back(existing->second->GetComWrapper());
     }
-
-    // Resource identity gives lifecycle execution and results a stable order across Docker enumerations.
-    const auto compareResourceIdentity = [](const ComposeContainer& left, const ComposeContainer& right) {
-        return std::tie(left.Service, left.ContainerNumber) < std::tie(right.Service, right.ContainerNumber);
-    };
-    std::ranges::sort(composeContainers, compareResourceIdentity);
-    const auto duplicate = std::ranges::adjacent_find(composeContainers, [](const ComposeContainer& left, const ComposeContainer& right) {
-        return left.Service == right.Service && left.ContainerNumber == right.ContainerNumber;
-    });
-    THROW_HR_IF_MSG(
-        HRESULT_FROM_WIN32(ERROR_INVALID_DATA),
-        duplicate != composeContainers.end(),
-        "WSLC Compose project '%hs' contains duplicate resource identity '%hs'",
-        projectKeyValue.c_str(),
-        duplicate == composeContainers.end() ? "" : std::format("{}:{}", duplicate->Service, duplicate->ContainerNumber).c_str());
-
-    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> result;
-    result.reserve(composeContainers.size());
-    std::ranges::transform(composeContainers, std::back_inserter(result), [](auto& entry) { return std::move(entry.Container); });
     return result;
 }
 
@@ -2679,8 +2694,9 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeCon
     {
         bool networkExists;
         {
-            std::lock_guard networksLock(m_networksLock);
-            networkExists = m_networks.contains(networkName);
+            auto lease = AcquireLease();
+            DockerComposeResourceReader reader{m_runtime.Docker()};
+            networkExists = reader.InspectNetwork(networkName).has_value();
         }
 
         if (networkExists)
@@ -2699,13 +2715,15 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeCon
 
     WSLCNetworkOptions networkOptions{};
     networkOptions.Name = networkName.c_str();
-    const std::array networkLabels{
-        WSLCLabel{.Key = compose::label::c_project, .Value = spec.ProjectName.c_str()},
-        WSLCLabel{.Key = compose::label::c_network, .Value = "default"},
-        WSLCLabel{.Key = compose::label::c_metadataVersion, .Value = compose::label::c_metadataVersionValue},
-    };
-    networkOptions.Labels = networkLabels.data();
-    networkOptions.LabelsCount = static_cast<ULONG>(networkLabels.size());
+    const auto networkLabels =
+        ComposeResourceIdentity::Labels({.ProjectName = spec.ProjectName, .Kind = ComposeResourceKind::Network, .LogicalName = "default"});
+    std::vector<WSLCLabel> networkLabelEntries;
+    for (const auto& [key, value] : networkLabels)
+    {
+        networkLabelEntries.push_back({.Key = key.c_str(), .Value = value.c_str()});
+    }
+    networkOptions.Labels = networkLabelEntries.data();
+    networkOptions.LabelsCount = gsl::narrow<ULONG>(networkLabelEntries.size());
     if (progressReporter)
     {
         progressReporter("create", networkName, 1, 1, "network");
@@ -2742,10 +2760,11 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeCon
 
         ServiceContainerLauncher launcher(
             definition.Image, definition.Name, definition.Command, definition.Environment, networkName, WSLCProcessFlagsStdin);
-        launcher.AddLabel(compose::label::c_project, spec.ProjectName);
-        launcher.AddLabel(compose::label::c_service, definition.ServiceName);
-        launcher.AddLabel(compose::label::c_containerNumber, "1");
-        launcher.AddLabel(compose::label::c_metadataVersion, compose::label::c_metadataVersionValue);
+        for (const auto& [key, value] : ComposeResourceIdentity::Labels(
+                 {.ProjectName = spec.ProjectName, .Kind = ComposeResourceKind::Container, .LogicalName = definition.ServiceName, .ContainerNumber = 1}))
+        {
+            launcher.AddLabel(key, value);
+        }
         if (!definition.WorkingDirectory.empty())
         {
             launcher.SetWorkingDirectory(std::string{definition.WorkingDirectory});
@@ -3858,28 +3877,33 @@ try
 
     std::lock_guard networksLock(m_networksLock);
 
-    // Only session-managed networks can be deleted.
-    const auto network = ResolveNetworkLockHeld(nameOrId);
-    THROW_HR_WITH_USER_ERROR_IF(WSLC_E_NETWORK_NOT_FOUND, Localization::MessageWslcNetworkNotFound(nameOrId), !network.Managed);
-
-    auto it = m_networks.find(network.Name);
-    const auto& name = it->first;
-    const auto& id = it->second.Id;
-
+    ResolvedNetwork network;
     if (ExpectedComposeProject.has_value())
     {
-        const auto& labels = it->second.Labels;
-        const auto hasLabel = [&](const std::string& key, std::string_view expected) {
-            const auto label = labels.find(key);
-            return label != labels.end() && label->second == expected;
-        };
-        THROW_HR_WITH_USER_ERROR_IF(
-            HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS),
-            Localization::MessageWslcComposeNetworkConflict(name),
-            !hasLabel(compose::label::c_project, *ExpectedComposeProject) || !hasLabel(compose::label::c_network, "default") ||
-                !hasLabel(compose::label::c_metadataVersion, compose::label::c_metadataVersionValue));
+        DockerComposeResourceReader reader{m_runtime.Docker()};
+        const auto current = reader.InspectNetwork(nameOrId);
+        if (!current)
+        {
+            m_networks.erase(nameOrId);
+            THROW_HR_WITH_USER_ERROR(WSLC_E_NETWORK_NOT_FOUND, Localization::MessageWslcNetworkNotFound(nameOrId));
+        }
+        const auto expectedLabels = ComposeResourceIdentity::Labels(
+            {.ProjectName = std::string{*ExpectedComposeProject}, .Kind = ComposeResourceKind::Network, .LogicalName = "default"});
+        const bool owned = std::ranges::all_of(expectedLabels, [&](const auto& entry) {
+            const auto label = current->Labels.find(entry.first);
+            return label != current->Labels.end() && label->second == entry.second;
+        });
+        THROW_HR_WITH_USER_ERROR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), Localization::MessageWslcComposeNetworkConflict(nameOrId), !owned);
+        network = {.Name = current->Name, .Id = current->Id, .Managed = true};
+    }
+    else
+    {
+        network = ResolveNetworkLockHeld(nameOrId);
+        THROW_HR_WITH_USER_ERROR_IF(WSLC_E_NETWORK_NOT_FOUND, Localization::MessageWslcNetworkNotFound(nameOrId), !network.Managed);
     }
 
+    const auto& name = network.Name;
+    const auto& id = network.Id;
     try
     {
         m_runtime.Docker().RemoveNetwork(id);
@@ -3894,7 +3918,7 @@ try
     }
 
     WSL_LOG("NetworkDeleted", TraceLoggingValue(name.c_str(), "NetworkName"), TraceLoggingValue(id.c_str(), "NetworkId"));
-    m_networks.erase(it);
+    m_networks.erase(name);
 
     return S_OK;
 }
