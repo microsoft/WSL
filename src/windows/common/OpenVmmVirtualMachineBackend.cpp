@@ -120,16 +120,17 @@ wil::unique_handle OpenVirtualDiskForRawAccess(const std::filesystem::path& Path
     return disk;
 }
 
-// Fails unless Token may open Path for the access that a disk or persistent memory device needs. This authorizes
-// requests that don't open the file as the requester: OpenVMM opens persistent memory by path as the VM owner, and an
-// existing disk attachment can be reused by another requester.
-void CheckFileAccess(const std::filesystem::path& Path, bool ReadOnly, HANDLE Token)
+// Fails unless Token may open the image of an attached disk for the access the disk needs, so that another requester
+// can reuse the attachment. The image is already open for raw access and can't be opened again, so this checks its
+// security descriptor instead, including the mandatory integrity label so that an unelevated requester can't write an
+// image labeled at a higher integrity level.
+void CheckAttachedDiskAccess(const std::filesystem::path& Path, bool ReadOnly, HANDLE Token)
 {
     wil::unique_hlocal_security_descriptor securityDescriptor;
     THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
         Path.c_str(),
         SE_FILE_OBJECT,
-        OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION,
         nullptr,
         nullptr,
         nullptr,
@@ -148,6 +149,22 @@ void CheckFileAccess(const std::filesystem::path& Path, bool ReadOnly, HANDLE To
     THROW_IF_WIN32_BOOL_FALSE(AccessCheck(
         securityDescriptor.get(), identificationToken.get(), desiredAccess, &mapping, &privileges, &privilegesLength, &grantedAccess, &accessStatus));
     THROW_HR_IF(E_ACCESSDENIED, !accessStatus);
+}
+
+// Fails unless Token can open Path for the access a persistent memory device needs. OpenVMM opens the file by path as the
+// VM owner, so the file is first opened as the requester, which applies every access check Windows makes on an open.
+void CheckFileOpenAccess(const std::filesystem::path& Path, bool ReadOnly, HANDLE Token)
+{
+    auto runAsUser = wil::impersonate_token(Token);
+    const wil::unique_hfile file{CreateFileW(
+        Path.c_str(),
+        FILE_GENERIC_READ | (ReadOnly ? 0 : FILE_GENERIC_WRITE),
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr)};
+    THROW_LAST_ERROR_IF(!file);
 }
 
 // OpenVMM attaches every disk as its own virtio-blk device.
@@ -969,7 +986,7 @@ VmDiskAttachment OpenVmmVirtualMachineBackend::AttachDisk(const VmDiskRequest& R
     }
     if (!Request.Placement && existing != m_attachedDisks.end())
     {
-        CheckFileAccess(path, Request.ReadOnly, token);
+        CheckAttachedDiskAccess(path, Request.ReadOnly, token);
         WSL_LOG(
             "OpenVmmAttachDiskReused",
             TraceLoggingValue(m_description.Identity.VmId, "vmId"),
@@ -1066,7 +1083,7 @@ VmPersistentMemoryDevice OpenVmmVirtualMachineBackend::AddPersistentMemory(const
     // does by opening it in a device host running as the requester.
     const auto token = Request.UserToken ? Request.UserToken->get() : m_description.Identity.UserToken.get();
     THROW_HR_IF_MSG(E_UNEXPECTED, !token, "UserToken not set for the persistent memory request");
-    CheckFileAccess(Request.Path, Request.ReadOnly, token);
+    CheckFileOpenAccess(Request.Path, Request.ReadOnly, token);
 
     auto lock = m_lock.lock_exclusive();
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_STATE), !m_vm || m_state == VmState::Stopped);
