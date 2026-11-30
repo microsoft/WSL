@@ -265,7 +265,8 @@ class Plan9ProtocolTests
         VERIFY_IS_TRUE(std::ranges::equal(c_versionResponse, response));
     }
 
-    WSL2_TEST_METHOD(VsockRejectsGuestConnections)
+    // Requires the system distribution, which needs GUI applications, and an AF_HYPERV connection to the VM. OpenVMM supports neither.
+    OPENVMM_UNSUPPORTED_WSL2_TEST_METHOD(VsockRejectsGuestConnections)
     {
         WslKeepAlive keepAlive;
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--system -u root --exec modprobe vsock_loopback"), 0u);
