@@ -36,6 +36,8 @@ public:
 
 private:
     using PortKey = std::tuple<bool, int, int, uint16_t>; // loopback0, address family, protocol, port
+    using RelayKey = std::pair<int, uint16_t>;            // protocol, port
+    using RelayOwners = std::pair<uint32_t, uint32_t>;    // wildcard binds, 127.0.0.1 binds
 
     void HandlePortNotification(SOCKADDR_INET addr, int protocol, bool allocate);
     void ModifyPort(bool loopbackDevice, const SOCKADDR_INET& hostAddress, int protocol, bool allocate);
@@ -58,6 +60,7 @@ private:
     networking::unique_notify_handle m_networkNotifyHandle;
     wil::srwlock m_lock;
     _Guarded_by_(m_lock) std::map<PortKey, VmPortBindingId> m_portBindings;
+    _Guarded_by_(m_lock) std::map<RelayKey, RelayOwners> m_relayOwners;
     std::optional<GnsPortTrackerChannel> m_gnsPortTrackerChannel;
 };
 

@@ -281,26 +281,72 @@ void OpenVmmConsommeNetworking::HandlePortNotification(SOCKADDR_INET addr, int p
 
     // Relay host 127.0.0.1 to the guest through loopback0. Linux drops inbound packets addressed to ::1 on non-loopback
     // interfaces, so IPv6 binds aren't relayed.
-    std::optional<SOCKADDR_INET> relayAddress;
-    if (m_enableLocalhostRelay && ipv4)
+    if (!m_enableLocalhostRelay || !ipv4)
     {
-        relayAddress = addr;
-        relayAddress->Ipv4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        ModifyPort(true, *relayAddress, protocol, allocate);
+        // As with Consomme on HCS, a wildcard bind also reserves the port on the host's addresses, and forwards it to the guest.
+        if (unspecified)
+        {
+            ModifyPort(false, addr, protocol, allocate);
+        }
+
+        return;
     }
 
-    // As with Consomme on HCS, a wildcard bind also reserves the port on the host's addresses, and forwards it to the guest.
+    // Wildcard and 127.0.0.1 binds of the same port share the relay, and the guest can report a new bind before the
+    // release of an earlier one. As with Consomme on HCS, count each kind of owner: the first owner binds the relay and
+    // the last unbinds it.
+    const RelayKey key{protocol, addr.Ipv4.sin_port};
+    const auto entry = allocate ? m_relayOwners.try_emplace(key).first : m_relayOwners.find(key);
+    THROW_HR_IF_MSG(E_UNEXPECTED, entry == m_relayOwners.end(), "Untracked loopback relay port: protocol=%d port=%hu", protocol, key.second);
+
+    auto& [wildcardOwners, loopbackOwners] = entry->second;
+    auto& owners = unspecified ? wildcardOwners : loopbackOwners;
+    THROW_HR_IF_MSG(
+        E_UNEXPECTED,
+        !allocate && owners == 0,
+        "No %hs owner for loopback relay port: protocol=%d port=%hu",
+        unspecified ? "wildcard" : "loopback",
+        protocol,
+        key.second);
+
+    // A failed first bind must not leave an empty entry.
+    auto removeEmpty = wil::scope_exit([&] {
+        if (wildcardOwners == 0 && loopbackOwners == 0)
+        {
+            m_relayOwners.erase(entry);
+        }
+    });
+
+    const auto totalOwners = wildcardOwners + loopbackOwners;
+    const bool modifyRelay = allocate ? totalOwners == 0 : totalOwners == 1;
+    auto relayAddress = addr;
+    relayAddress.Ipv4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (modifyRelay)
+    {
+        ModifyPort(true, relayAddress, protocol, allocate);
+    }
+
     if (unspecified)
     {
         auto revertRelay = wil::scope_exit([&] {
-            if (relayAddress && allocate)
+            if (modifyRelay && allocate)
             {
-                LOG_IF_FAILED(wil::ResultFromException([&] { ModifyPort(true, *relayAddress, protocol, false); }));
+                LOG_IF_FAILED(wil::ResultFromException([&] { ModifyPort(true, relayAddress, protocol, false); }));
             }
         });
 
         ModifyPort(false, addr, protocol, allocate);
         revertRelay.release();
+    }
+
+    // Change ownership only after the port operations succeed.
+    if (allocate)
+    {
+        ++owners;
+    }
+    else
+    {
+        --owners;
     }
 }
 
