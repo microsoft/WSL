@@ -70,6 +70,58 @@ std::filesystem::path PrepareCrashDumpPath(const VmCrashCaptureRequest& Request,
     return Request.SavedStateFolder.value() / std::format(L"{}{}-{}{}", c_savedStatePrefix, std::time(nullptr), vmId, c_savedStateExtension);
 }
 
+// Returns the service's temp directory. For SYSTEM, this is a directory that only SYSTEM and administrators can modify.
+std::filesystem::path GetServiceTempPath()
+{
+    std::wstring tempPath(MAX_PATH + 1, L'\0');
+    const auto length = GetTempPath2W(static_cast<DWORD>(tempPath.size()), tempPath.data());
+    THROW_LAST_ERROR_IF(length == 0);
+    tempPath.resize(length);
+    return tempPath;
+}
+
+// Creates a directory for OpenVMM to write saved state to when it runs elevated for an unelevated VM owner. Only SYSTEM
+// and administrators can modify it, so the owner can't redirect OpenVMM's write to a location that only an administrator
+// can write.
+std::filesystem::path CreateCrashDumpStagingDirectory()
+{
+    GUID directoryId{};
+    THROW_IF_FAILED(CoCreateGuid(&directoryId));
+    auto directory =
+        GetServiceTempPath() /
+        (L"wsl-openvmm-" + wsl::shared::string::GuidToString<wchar_t>(directoryId, wsl::shared::string::GuidToStringFlags::None));
+
+    wil::unique_hlocal_security_descriptor security;
+    THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", SDDL_REVISION_1, &security, nullptr));
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.get(), FALSE};
+    THROW_IF_WIN32_BOOL_FALSE(CreateDirectoryW(directory.c_str(), &attributes));
+    return directory;
+}
+
+// Copies saved state that OpenVMM wrote to its staging directory into the VM owner's folder. The copy is created as the
+// owner, so the owner's access to the folder applies.
+void CopyStagedCrashDump(const std::filesystem::path& StagedPath, const std::filesystem::path& DumpPath, HANDLE UserToken)
+{
+    const wil::unique_hfile staged{
+        CreateFileW(StagedPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    if (!staged)
+    {
+        const auto error = GetLastError();
+        THROW_WIN32_IF(error, error != ERROR_FILE_NOT_FOUND);
+        return;
+    }
+
+    wil::unique_hfile dump;
+    {
+        const auto runAsUser = wil::impersonate_token(UserToken);
+        dump.reset(CreateFileW(DumpPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+        THROW_LAST_ERROR_IF(!dump);
+    }
+
+    wsl::windows::common::relay::InterruptableRelay(staged.get(), dump.get());
+}
+
 std::filesystem::path GetVsockListenerPath(const std::filesystem::path& VsockPath, GuestServicePort Port)
 {
     return std::format(L"{}_{:08x}{}", VsockPath.native(), Port.Value, c_vsockServiceIdSuffix);
@@ -395,6 +447,10 @@ OpenVmmVirtualMachineBackend::~OpenVmmVirtualMachineBackend() noexcept
     {
         LOG_IF_FAILED(wil::RemoveDirectoryRecursiveNoThrow(m_fileSystemResources.SocketDirectory.c_str()));
     }
+    if (m_crashDumpStagingDirectory)
+    {
+        LOG_IF_FAILED(wil::RemoveDirectoryRecursiveNoThrow(m_crashDumpStagingDirectory->c_str()));
+    }
     WSL_LOG(
         "OpenVmmDestroyVmEnd",
         TraceLoggingValue(m_description.Identity.VmId, "vmId"),
@@ -456,16 +512,17 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     using namespace wsl::windows::common;
     const auto executable = wslutil::GetBasePath() / L"openvmm.exe";
 
+    m_processToken = CreateProcessToken(Request.Identity.UserToken.get());
+    const bool elevatedForOwner =
+        security::IsTokenElevated(m_processToken.get()) && !security::IsTokenElevated(Request.Identity.UserToken.get());
+
     auto id = wsl::shared::string::GuidToString<wchar_t>(Request.Identity.VmId, wsl::shared::string::GuidToStringFlags::None);
     std::erase(id, L'-');
+    // The service and OpenVMM create and delete sockets in this directory, so it's created in the service's temp
+    // directory, which the VM owner can't modify. Otherwise the owner could replace the directory with a junction and
+    // redirect those operations. The owner reaches the sockets through the traverse checking bypass that every user has.
     // An exclusive directory creation prevents shortened path IDs from aliasing another VM.
-    // TODO: Use a short socket root when the user's temp path exceeds the AF_UNIX UTF-8 path limit.
-    const auto socketRoot = filesystem::GetTempFolderPath(Request.Identity.UserToken.get());
-    {
-        const auto runAsUser = wil::impersonate_token(Request.Identity.UserToken.get());
-        wil::CreateDirectoryDeep(socketRoot.c_str());
-    }
-    m_fileSystemResources.SocketDirectory = socketRoot / (L"ov-" + id.substr(0, 16));
+    m_fileSystemResources.SocketDirectory = GetServiceTempPath() / (L"ov-" + id.substr(0, 16));
     m_fileSystemResources.RpcSocketPath = m_fileSystemResources.SocketDirectory / L"r";
     m_fileSystemResources.VsockPath = m_fileSystemResources.SocketDirectory / L"v";
     constexpr size_t c_guidStringLength = 38;
@@ -478,9 +535,12 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         "OpenVMM guest socket path exceeds the AF_UNIX limit: %hs",
         vsockPath.c_str());
 
+    // OpenVMM creates sockets in the directory, as an administrator when it runs elevated for the owner and as the owner
+    // otherwise. The owner connects to the sockets, which needs read and write access to the socket files.
     const auto tokenUser = wil::get_token_information<TOKEN_USER>(Request.Identity.UserToken.get());
     const auto sid = wslutil::SidToString(tokenUser->User.Sid);
-    const auto sddl = std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get());
+    const auto sddl = elevatedForOwner ? std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OIIO;GRGW;;;{})", sid.get())
+                                       : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get());
     wil::unique_hlocal_security_descriptor security;
     THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &security, nullptr));
     SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.get(), FALSE};
@@ -492,10 +552,7 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         m_attachedDisks.emplace(attachment.Id.Value, AttachedDisk{attachment, instanceId});
     }
     m_nextDiskId = Request.BootDisks.size() + 1;
-    {
-        const auto runAsUser = wil::impersonate_token(Request.Identity.UserToken.get());
-        THROW_IF_WIN32_BOOL_FALSE(CreateDirectoryW(m_fileSystemResources.SocketDirectory.c_str(), &attributes));
-    }
+    THROW_IF_WIN32_BOOL_FALSE(CreateDirectoryW(m_fileSystemResources.SocketDirectory.c_str(), &attributes));
     m_fileSystemResources.DirectoryCreated = true;
 
     UniqueConfig config;
@@ -513,7 +570,16 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     {
         m_crashDumpPath = PrepareCrashDumpPath(Request.CrashCapture.value(), Request.Identity);
         m_maxSavedStateCount = Request.CrashCapture->MaxSavedStateCount;
-        THROW_IF_FAILED(WslOpenVmmConfigSetCrashDumpPath(config.get(), m_crashDumpPath->c_str()));
+        // OpenVMM writes saved state itself, so when it runs elevated for an unelevated owner, it writes to a staging
+        // directory, and the saved state is copied to the owner's folder as the owner when the VM exits.
+        auto writePath = m_crashDumpPath.value();
+        if (elevatedForOwner)
+        {
+            m_crashDumpStagingDirectory = CreateCrashDumpStagingDirectory();
+            writePath = m_crashDumpStagingDirectory.value() / m_crashDumpPath->filename();
+        }
+
+        THROW_IF_FAILED(WslOpenVmmConfigSetCrashDumpPath(config.get(), writePath.c_str()));
     }
     for (const auto& [tag, attachment] : m_description.NetworkAdapters)
     {
@@ -560,8 +626,6 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     m_job = helpers::CreateKillOnCloseJob();
     const auto commandLine =
         std::format(L"\"{}\" --rpc \"path={},transport=grpc\"", executable.native(), m_fileSystemResources.RpcSocketPath.native());
-
-    m_processToken = CreateProcessToken(Request.Identity.UserToken.get());
 
     // Allow the in-process virtio-fs server to create NT symlinks.
     //
@@ -675,6 +739,14 @@ void OpenVmmVirtualMachineBackend::OnProcessExit(std::optional<DWORD> ExitCode) 
     if (m_crashDumpPath)
     {
         LOG_IF_FAILED(wil::ResultFromException([&] {
+            if (m_crashDumpStagingDirectory)
+            {
+                CopyStagedCrashDump(
+                    m_crashDumpStagingDirectory.value() / m_crashDumpPath->filename(),
+                    *m_crashDumpPath,
+                    m_description.Identity.UserToken.get());
+            }
+
             wsl::windows::common::vm::openvmm::ApplyCrashDumpRetention(
                 *m_crashDumpPath, m_maxSavedStateCount, m_description.Identity.UserToken.get());
         }));
@@ -1094,10 +1166,18 @@ void OpenVmmVirtualMachineBackend::DetachDisk(VmDiskId Disk)
 VmPersistentMemoryDevice OpenVmmVirtualMachineBackend::AddPersistentMemory(const VmPersistentMemoryRequest& Request)
 {
     ExecutionContext context(Context::OpenVmm);
-    // OpenVMM opens persistent memory by path as the VM owner, so check that the requester can open the file, as HCS
-    // does by opening it in a device host running as the requester.
+    // OpenVMM opens persistent memory by path, so check that the requester can open the file, as HCS does by opening it
+    // in a device host running as the requester.
     const auto token = Request.UserToken ? Request.UserToken->get() : m_description.Identity.UserToken.get();
     THROW_HR_IF_MSG(E_UNEXPECTED, !token, "UserToken not set for the persistent memory request");
+    // OpenVMM reopens the file after this check. When it runs elevated for an unelevated owner, the owner could replace
+    // the file in between so that OpenVMM maps a file that only an administrator can access.
+    // TODO: Pass the checked file handle to OpenVMM once it accepts one for persistent memory.
+    THROW_HR_IF_MSG(
+        c_notSupported,
+        wsl::windows::common::security::IsTokenElevated(m_processToken.get()) &&
+            !wsl::windows::common::security::IsTokenElevated(m_description.Identity.UserToken.get()),
+        "OpenVMM can't add persistent memory while it runs elevated for an unelevated VM owner");
     CheckFileOpenAccess(Request.Path, Request.ReadOnly, token);
 
     auto lock = m_lock.lock_exclusive();

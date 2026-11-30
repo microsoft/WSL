@@ -158,6 +158,8 @@ private:
     wil::unique_threadpool_wait m_processExitWait;
     SessionFileSystemResources m_fileSystemResources;
     std::optional<std::filesystem::path> m_crashDumpPath;
+    // Where OpenVMM writes saved state when it runs elevated for an unelevated owner.
+    std::optional<std::filesystem::path> m_crashDumpStagingDirectory;
     std::uint32_t m_maxSavedStateCount = 0;
     wil::shared_event m_exitEvent{wil::EventOptions::ManualReset};
     wil::shared_event m_crashEvent{wil::EventOptions::ManualReset};
