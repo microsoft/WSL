@@ -20,6 +20,7 @@ Abstract:
 #include "notifications.h"
 #include "WslInstall.h"
 #include "WslCoreInstance.h"
+#include "UnixSocketRelay.h"
 #include "resource.h"
 #include <winrt\Windows.ApplicationModel.Background.h>
 #include <nlohmann\json.hpp>
@@ -1212,11 +1213,10 @@ HRESULT LxssUserSessionImpl::ExportDistribution(_In_opt_ LPCGUID DistroGuid, _In
             {
                 auto vmContext = _RunUtilityVmSetup(configuration, LxMiniInitMessageExport, Flags);
 
-                wsl::windows::common::relay::ScopedRelay stdErrRelay(
-                    wil::unique_handle{reinterpret_cast<HANDLE>(vmContext.errorSocket.release())}, ErrorHandle);
+                wsl::windows::common::relay::ScopedSocketRelay stdErrRelay(std::move(vmContext.errorSocket), ErrorHandle);
 
                 // Relay the filesystem file contents to the tar.gz handle.
-                wsl::windows::common::relay::InterruptableRelay(
+                wsl::windows::common::relay::InterruptableSocketRelay(
                     reinterpret_cast<HANDLE>(vmContext.tarSocket.get()), FileHandle, clientProcess.get(), LXSS_RELAY_BUFFER_SIZE);
 
                 // Wait for the utility VM to finish expanding the tar and ensure that
@@ -1668,7 +1668,7 @@ HRESULT LxssUserSessionImpl::RegisterDistribution(
                 // Create a process in the utility VM to expand the tar file from a socket.
                 auto vmContext = _RunUtilityVmSetup(configuration, LxMiniInitMessageImport);
 
-                std::optional<wsl::windows::common::relay::ScopedRelay> errorRelay;
+                std::optional<wsl::windows::common::relay::ScopedSocketRelay> errorRelay;
                 if (ErrorHandle != nullptr)
                 {
                     errorRelay.emplace(std::move(vmContext.errorSocket), ErrorHandle);

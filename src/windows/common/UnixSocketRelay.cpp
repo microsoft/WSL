@@ -127,18 +127,42 @@ DWORD ReadUnixSocket(SOCKET Socket, gsl::span<gsl::byte> Buffer, WSAEVENT CloseE
 void RelaySocket(_In_ HANDLE InputHandle, _In_opt_ HANDLE OutputHandle, _In_opt_ HANDLE ExitHandle, _In_ size_t BufferSize)
 {
     wsl::windows::common::wslutil::SetThreadDescription(L"Socket IO Relay");
-    const auto socket = reinterpret_cast<SOCKET>(InputHandle);
-    if (IsUnixSocket(socket))
-    {
-        wsl::windows::common::relay::UnixSocketRelay(socket, OutputHandle, ExitHandle, BufferSize);
-    }
-    else
-    {
-        wsl::windows::common::relay::InterruptableRelay(InputHandle, OutputHandle, ExitHandle, BufferSize);
-    }
+    wsl::windows::common::relay::InterruptableSocketRelay(InputHandle, OutputHandle, ExitHandle, BufferSize);
 }
 
 } // namespace
+
+void wsl::windows::common::relay::InterruptableSocketRelay(_In_ HANDLE InputHandle, _In_opt_ HANDLE OutputHandle, _In_opt_ HANDLE ExitHandle, _In_ size_t BufferSize)
+{
+    const auto socket = reinterpret_cast<SOCKET>(InputHandle);
+    if (IsUnixSocket(socket))
+    {
+        UnixSocketRelay(socket, OutputHandle, ExitHandle, BufferSize);
+    }
+    else
+    {
+        InterruptableRelay(InputHandle, OutputHandle, ExitHandle, BufferSize);
+    }
+}
+
+wsl::windows::common::relay::ScopedSocketRelay::ScopedSocketRelay(_In_ wil::unique_socket&& Socket, _In_opt_ HANDLE OutputHandle, _In_ size_t BufferSize) :
+    m_thread(CreateSocketThread(wil::unique_handle{reinterpret_cast<HANDLE>(Socket.release())}, OutputHandle, m_exitEvent.get(), BufferSize))
+{
+}
+
+wsl::windows::common::relay::ScopedSocketRelay::~ScopedSocketRelay()
+{
+    m_exitEvent.SetEvent();
+    Sync();
+}
+
+void wsl::windows::common::relay::ScopedSocketRelay::Sync()
+{
+    if (m_thread.joinable())
+    {
+        m_thread.join();
+    }
+}
 
 std::thread wsl::windows::common::relay::CreateSocketThread(
     _In_ wil::unique_handle&& InputHandle, _In_opt_ HANDLE OutputHandle, _In_opt_ HANDLE ExitHandle, _In_ size_t BufferSize)
