@@ -169,6 +169,13 @@ class HcsVirtualMachineBackendTests
         VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::TcpPortBinding)));
         VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::UdpPortBinding)));
         VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::Ipv6PortBinding)));
+        VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::NetworkAdapterHotAdd)));
+        VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::Plan9FileSystem)));
+        VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::ElevatedFileSystemOnUnelevatedVm)));
+        VERIFY_ARE_EQUAL(
+            wsl::windows::common::helpers::IsVirtioSerialConsoleSupported(),
+            capabilities.Features.test(static_cast<size_t>(VmFeature::VirtioConsole)));
+        VERIFY_IS_FALSE(capabilities.Features.test(static_cast<size_t>(VmFeature::SavedStateWrittenOnCrash)));
         backend->Terminate();
     }
 

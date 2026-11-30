@@ -184,6 +184,14 @@ private:
 
     PSID GetConsolePipeClientSid(BackendKind Backend);
 
+    std::unique_ptr<wsl::core::INetworkingEngine> CreateHcsNetworkingEngine(
+        wsl::core::GnsChannel&& GnsChannel,
+        wil::unique_socket&& DnsTunnelingSocket,
+        wsl::windows::common::hcs::unique_hcn_network&& NatNetwork,
+        bool Ipv6Available);
+
+    std::unique_ptr<wsl::core::INetworkingEngine> CreateOpenVmmNetworkingEngine(wsl::core::GnsChannel&& GnsChannel, bool Ipv6Available);
+
     static std::pair<int, LX_MINI_MOUNT_STEP> GetMountResult(_In_ wsl::shared::SocketChannel& Channel);
 
     void Initialize(const GUID& VmId, const wil::shared_handle& UserToken);
@@ -255,6 +263,8 @@ private:
     ULONG m_systemDistroDeviceId = ULONG_MAX;
     ULONG m_kernelModulesDeviceId = ULONG_MAX;
     std::unique_ptr<IVirtualMachineBackend> m_backend;
+    // The backend's capabilities, which don't change while the VM is running.
+    VmPlatformCapabilities m_backendCapabilities{};
     VmGuestListener m_guestListener;
     std::function<void(GUID)> m_onExit;
     wsl::shared::SocketChannel m_miniInitChannel;

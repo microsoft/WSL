@@ -123,10 +123,20 @@ enum class VmFeature
     Ipv6PortBinding,
     ScopedIpv6PortBinding,
     SavedStateOnCrash,
+    // The backend provides virtio console ports.
+    VirtioConsole,
+    // Saved state is written only when the guest crashes, so requesting it leaves no file in the folder otherwise.
+    SavedStateWrittenOnCrash,
+    // Network adapters can be added after the VM is created.
+    NetworkAdapterHotAdd,
+    // The backend can serve Plan 9 file system devices.
+    Plan9FileSystem,
+    // File system devices can be served with a token at a higher integrity level than the VM's.
+    ElevatedFileSystemOnUnelevatedVm,
     Count
 };
 
-static_assert(static_cast<size_t>(VmFeature::Count) == 18);
+static_assert(static_cast<size_t>(VmFeature::Count) == 23);
 
 enum class VmDiskTransport
 {
@@ -186,6 +196,9 @@ struct VmProcessorRequest
 struct VmMmioRequest
 {
     std::uint64_t HighWindowSizeBytes = 0;
+    // The guest address width the high MMIO window must fit below. Backends that place the window at the top of the
+    // address space place it below this limit; backends that place it above RAM check the layout against the address
+    // width the guest reports instead.
     std::optional<std::uint8_t> MaximumGuestAddressBits;
 };
 

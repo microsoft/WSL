@@ -613,10 +613,15 @@ VmPlatformCapabilities HcsVirtualMachineBackend::QueryCapabilities()
           VmFeature::UserModeNatNetwork,
           VmFeature::TcpPortBinding,
           VmFeature::UdpPortBinding,
-          VmFeature::Ipv6PortBinding})
+          VmFeature::Ipv6PortBinding,
+          VmFeature::NetworkAdapterHotAdd,
+          VmFeature::Plan9FileSystem,
+          VmFeature::ElevatedFileSystemOnUnelevatedVm})
     {
         capabilities.Features.set(static_cast<size_t>(feature));
     }
+
+    capabilities.Features.set(static_cast<size_t>(VmFeature::VirtioConsole), wsl::windows::common::helpers::IsVirtioSerialConsoleSupported());
 
     try
     {

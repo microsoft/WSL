@@ -252,18 +252,13 @@ VmDescription wsl::windows::common::vm::openvmm::ValidateCreateRequest(const VmC
             Request.Memory.PageReportingOrder.has_value() || Request.Memory.HostingProcessNameSuffix.has_value());
 
     THROW_HR_IF(E_INVALIDARG, (Request.Mmio.HighWindowSizeBytes % c_mib) != 0);
-    if (Request.Mmio.MaximumGuestAddressBits)
-    {
-        // OpenVMM allocates the high MMIO gap dynamically, immediately above
-        // guest RAM, so the request fits only if RAM plus the gap stays within
-        // the address range the guest can reach.
-        const auto bits = *Request.Mmio.MaximumGuestAddressBits;
-        THROW_HR_IF(E_INVALIDARG, (bits == 0) || (bits >= 64));
-        THROW_HR_IF_MSG(
-            c_notSupported,
-            (description.Memory.SizeBytes + Request.Mmio.HighWindowSizeBytes) > (1ULL << bits),
-            "OpenVMM cannot fit the high MMIO gap below the guest address limit");
-    }
+    // OpenVMM places the high MMIO gap directly above guest RAM and checks that the whole layout fits the address width
+    // the guest reports, so a maximum address width, which positions the window for backends that place it at the top
+    // of the address space, doesn't apply.
+    THROW_HR_IF(
+        E_INVALIDARG,
+        Request.Mmio.MaximumGuestAddressBits &&
+            ((*Request.Mmio.MaximumGuestAddressBits == 0) || (*Request.Mmio.MaximumGuestAddressBits >= 64)));
 
     if (Request.CrashCapture && Request.CrashCapture->SavedStateFolder)
     {
@@ -691,6 +686,9 @@ VmPlatformCapabilities OpenVmmVirtualMachineBackend::QueryCapabilities()
     capabilities.DiskTransport = VmDiskTransport::VirtioBlk;
     for (const auto feature :
          {VmFeature::SerialConsole,
+          VmFeature::VirtioConsole,
+          VmFeature::SavedStateOnCrash,
+          VmFeature::SavedStateWrittenOnCrash,
           VmFeature::VirtioFsFileBacked,
           VmFeature::UserModeNatNetwork,
           VmFeature::TcpPortBinding,

@@ -359,8 +359,11 @@ class OpenVmmVirtualMachineBackendTests
 
         request.Mmio.HighWindowSizeBytes = c_mib;
         VERIFY_ARE_EQUAL(S_OK, DescribeResult(request));
+        // OpenVMM checks the layout against the guest's address width itself, so a smaller maximum doesn't apply.
         request.Mmio.MaximumGuestAddressBits = 20;
-        VERIFY_ARE_EQUAL(c_notSupported, DescribeResult(request));
+        VERIFY_ARE_EQUAL(S_OK, DescribeResult(request));
+        request.Mmio.MaximumGuestAddressBits = 64;
+        VERIFY_ARE_EQUAL(E_INVALIDARG, DescribeResult(request));
         request.Mmio.MaximumGuestAddressBits.reset();
         request.Mmio.HighWindowSizeBytes = c_mib + 1;
         VERIFY_ARE_EQUAL(E_INVALIDARG, DescribeResult(request));
@@ -1170,6 +1173,9 @@ class OpenVmmVirtualMachineBackendTests
         decltype(capabilities.Features) expectedFeatures;
         for (const auto feature :
              {VmFeature::SerialConsole,
+              VmFeature::VirtioConsole,
+              VmFeature::SavedStateOnCrash,
+              VmFeature::SavedStateWrittenOnCrash,
               VmFeature::VirtioFsFileBacked,
               VmFeature::UserModeNatNetwork,
               VmFeature::TcpPortBinding,
