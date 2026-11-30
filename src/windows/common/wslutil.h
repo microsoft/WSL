@@ -269,6 +269,8 @@ bool IsVhdFile(_In_ const std::filesystem::path& path);
 
 bool IsVirtualMachinePlatformInstalled();
 
+int LaunchElevated(_In_ LPCWSTR CommandLine);
+
 // Returns true if the Windows Hypervisor Platform is enabled, or if its state can't be queried.
 bool IsHypervisorPlatformInstalled();
 
