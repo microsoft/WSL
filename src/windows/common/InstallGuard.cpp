@@ -31,10 +31,7 @@ bool wsl::windows::common::install::IsExplicitInstallClient(std::wstring_view cl
     THROW_HR_IF(E_INVALIDARG, result.ec != std::errc{} || result.ptr != pidString.data() + pidString.size() || pid == 0);
 
     const wil::unique_process_handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)};
-    if (!process)
-    {
-        return false;
-    }
+    THROW_LAST_ERROR_IF_NULL(process.get());
 
     // Check if the process is msiexec or wsl.
     // TODO: Consider if we need additional validation. For example, checking for a MS signature,
