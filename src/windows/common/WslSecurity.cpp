@@ -140,6 +140,11 @@ std::pair<PSID, std::vector<char>> wsl::windows::common::security::GetAccountSid
     return std::make_pair(sid, std::move(buffer));
 }
 
+std::pair<PSID, std::vector<char>> wsl::windows::common::security::GetWslServiceSid()
+{
+    return wsl::windows::common::security::GetAccountSid(L"NT SERVICE\\WslService");
+}
+
 DWORD wsl::windows::common::security::GetUserBasicIntegrityLevel(_In_ HANDLE token)
 {
     // Get the integrity level.

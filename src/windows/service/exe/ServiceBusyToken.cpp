@@ -19,7 +19,7 @@ try
         return;
     }
 
-    auto [serviceSid, serviceSidBuffer] = wsl::windows::common::security::GetAccountSid(L"NT SERVICE\\WslService");
+    auto [serviceSid, serviceSidBuffer] = wsl::windows::common::security::GetWslServiceSid();
     wil::unique_hlocal_string serviceSidString;
     THROW_IF_WIN32_BOOL_FALSE(ConvertSidToStringSidW(serviceSid, &serviceSidString));
 

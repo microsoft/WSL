@@ -839,15 +839,9 @@ bool IsWslRunning(MSIHANDLE install)
     return IsServiceBusy();
 }
 
-bool IsExplicitInstall(MSIHANDLE install) noexcept
-try
+bool IsExplicitInstall(MSIHANDLE install)
 {
     return IsExplicitInstallClient(GetMsiProperty(install, L"CLIENTPROCESSID"));
-}
-catch (...)
-{
-    LOG_CAUGHT_EXCEPTION();
-    return false;
 }
 
 // Checks for running WSL instances and determines if the installation should proceed.

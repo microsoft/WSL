@@ -37,7 +37,7 @@ wil::unique_handle GetServiceImpersonationToken()
         token.get(), TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation, TokenImpersonation, impersonationToken.put()));
     VERIFY_IS_TRUE(wsl::windows::common::security::IsTokenLocalSystem(impersonationToken.get()));
 
-    auto [serviceSid, serviceSidBuffer] = wsl::windows::common::security::GetAccountSid(L"NT SERVICE\\WslService");
+    auto [serviceSid, serviceSidBuffer] = wsl::windows::common::security::GetWslServiceSid();
     BOOL isService{};
     VERIFY_WIN32_BOOL_SUCCEEDED(CheckTokenMembership(impersonationToken.get(), serviceSid, &isService));
     VERIFY_IS_TRUE(isService);
