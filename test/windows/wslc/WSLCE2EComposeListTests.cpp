@@ -89,8 +89,8 @@ services:
 
         result = RunWslc(L"compose list");
         result.Verify({.Stderr = L"", .ExitCode = 0});
-        VERIFY_IS_TRUE(result.StdoutContainsSubstring(L"NAME"));
-        VERIFY_IS_TRUE(result.StdoutContainsSubstring(L"STATUS"));
+        VERIFY_IS_TRUE(result.StdoutContainsSubstring(Localization::WSLCCLI_TableHeaderName()));
+        VERIFY_IS_TRUE(result.StdoutContainsSubstring(Localization::WSLCCLI_TableHeaderStatus()));
         VERIFY_IS_TRUE(result.StdoutContainsSubstring(ProjectName));
         VERIFY_IS_TRUE(result.StdoutContainsSubstring(std::format(L"{}(1)", Localization::WSLCCLI_ContainerStateRunning())));
 

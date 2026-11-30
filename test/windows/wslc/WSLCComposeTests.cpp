@@ -364,6 +364,13 @@ class WSLCComposeTests
         return true;
     }
 
+    TEST_METHOD(ComposeListRejectsInvalidFlags)
+    {
+        constexpr auto c_invalidFlags = static_cast<WSLCListComposeProjectsFlags>(0x2);
+        wil::unique_cotaskmem_array_ptr<WSLCComposeProjectSummary> projects;
+        VERIFY_ARE_EQUAL(E_INVALIDARG, m_defaultSession->ListComposeProjects(c_invalidFlags, &projects, projects.size_address<ULONG>()));
+    }
+
     TEST_METHOD(ComposeSessionBasicLifecycle)
     {
         const auto projectPath = std::filesystem::current_path() / "compose-basic";

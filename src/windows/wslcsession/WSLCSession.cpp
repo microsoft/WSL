@@ -2458,19 +2458,18 @@ try
 }
 CATCH_RETURN();
 
-HRESULT WSLCSession::ListComposeProjects(const WSLCComposeProjectListOptions* options, WSLCComposeProjectSummary** projects, ULONG* count)
+HRESULT WSLCSession::ListComposeProjects(WSLCListComposeProjectsFlags flags, WSLCComposeProjectSummary** projects, ULONG* count)
 try
 {
     WSLCExecutionContext context(this);
-    RETURN_HR_IF_NULL(E_POINTER, options);
     RETURN_HR_IF_NULL(E_POINTER, projects);
     RETURN_HR_IF_NULL(E_POINTER, count);
 
     *projects = nullptr;
     *count = 0;
+    RETURN_HR_IF_MSG(E_INVALIDARG, WI_IsAnyFlagSet(flags, ~WSLCListComposeProjectsFlagsValid), "Invalid flags: 0x%x", flags);
 
     auto lease = AcquireLease();
-    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_STATE), !m_runtime.HasDocker());
 
     const std::map<std::string, std::vector<std::string>> filters{
         {"label",
@@ -2479,12 +2478,7 @@ try
          }},
     };
 
-    std::vector<docker_schema::ContainerInfo> containers;
-    try
-    {
-        containers = m_runtime.Docker().ListContainers(true, -1, filters);
-    }
-    CATCH_AND_THROW_DOCKER_USER_ERROR("Failed to list compose projects");
+    const auto containers = ListDockerContainers(true, -1, filters);
 
     std::map<std::string, WSLCComposeProjectSummary> projectSummaries;
     std::set<std::string> activeProjects;
@@ -2547,7 +2541,7 @@ try
         }
     }
 
-    if (!options->All)
+    if (!WI_IsFlagSet(flags, WSLCListComposeProjectsFlagsAll))
     {
         std::erase_if(projectSummaries, [&](const auto& entry) { return !activeProjects.contains(entry.first); });
     }

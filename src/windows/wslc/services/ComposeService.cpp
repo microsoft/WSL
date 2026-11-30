@@ -206,11 +206,9 @@ std::wstring ComposeService::FormatProjectStatus(const WSLCComposeProjectSummary
 
 std::vector<models::ComposeProjectInformation> ComposeService::List(models::Session& session, bool all, models::FormatType format)
 {
-    WSLCComposeProjectListOptions options{};
-    options.All = all;
-
+    const auto flags = all ? WSLCListComposeProjectsFlagsAll : WSLCListComposeProjectsFlagsNone;
     wil::unique_cotaskmem_array_ptr<WSLCComposeProjectSummary> projects;
-    THROW_IF_FAILED(session.Get()->ListComposeProjects(&options, &projects, projects.size_address<ULONG>()));
+    THROW_IF_FAILED(session.Get()->ListComposeProjects(flags, &projects, projects.size_address<ULONG>()));
 
     std::vector<models::ComposeProjectInformation> result;
     result.reserve(projects.size());

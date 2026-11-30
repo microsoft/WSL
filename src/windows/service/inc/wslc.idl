@@ -759,10 +759,13 @@ typedef struct _WSLCComposeOperationResult
     ULONG AffectedContainersCount;
 } WSLCComposeOperationResult;
 
-typedef struct _WSLCComposeProjectListOptions
+typedef enum _WSLCListComposeProjectsFlags
 {
-    BOOL All;
-} WSLCComposeProjectListOptions;
+    WSLCListComposeProjectsFlagsNone = 0,
+    WSLCListComposeProjectsFlagsAll = 0x1,
+} WSLCListComposeProjectsFlags;
+
+cpp_quote("#define WSLCListComposeProjectsFlagsValid (WSLCListComposeProjectsFlagsAll)")
 
 typedef struct _WSLCComposeProjectSummary
 {
@@ -1034,7 +1037,7 @@ interface IWSLCSession : IUnknown
         [in, unique, system_handle(sh_event)] HANDLE CancelEvent,
         [out] WSLCComposeOperationResult* Result);
     HRESULT ListComposeProjects(
-        [in] const WSLCComposeProjectListOptions* Options,
+        [in] WSLCListComposeProjectsFlags Flags,
         [out, size_is(, *Count)] WSLCComposeProjectSummary** Projects,
         [out] ULONG* Count);
     // Used only for testing. Fails the next CreateNetwork after dockerd created the network, so the

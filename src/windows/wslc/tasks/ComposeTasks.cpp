@@ -6,6 +6,7 @@
 #include "ComposeTasks.h"
 #include "TableData.h"
 #include "TableRenderer.h"
+#include <filesystem.hpp>
 
 using namespace wsl::windows::wslc::argument;
 using namespace wsl::windows::wslc::execution;
@@ -17,7 +18,7 @@ namespace wsl::windows::wslc::task {
 
 namespace {
 
-    bool TryResolveComposePath(const std::filesystem::path& value, std::filesystem::path& result)
+    std::optional<std::filesystem::path> TryResolveComposePath(const std::filesystem::path& value)
     {
         std::error_code error;
         const bool isFile = std::filesystem::is_regular_file(value, error);
@@ -25,7 +26,7 @@ namespace {
         {
             if (error.value() == ERROR_FILE_NOT_FOUND || error.value() == ERROR_PATH_NOT_FOUND)
             {
-                return false;
+                return std::nullopt;
             }
 
             const auto errorResult = HRESULT_FROM_WIN32(error.value());
@@ -35,10 +36,10 @@ namespace {
         }
         if (!isFile)
         {
-            return false;
+            return std::nullopt;
         }
 
-        result = std::filesystem::absolute(value, error);
+        auto result = wsl::windows::common::filesystem::GetCanonicalPath(value, error);
         if (error)
         {
             const auto errorResult = HRESULT_FROM_WIN32(error.value());
@@ -47,27 +48,26 @@ namespace {
                 Localization::MessageWslcFailedToOpenFile(value.wstring(), wsl::windows::common::wslutil::GetSystemErrorString(errorResult)));
         }
 
-        return true;
+        return result;
     }
 
     std::wstring ComposePath(CLIExecutionContext& context)
     {
         const std::filesystem::path value{context.Args.GetValue<ArgType::Path>()};
-        std::filesystem::path result;
+        const auto result = TryResolveComposePath(value);
         THROW_HR_WITH_USER_ERROR_IF(
             HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND),
             Localization::MessageWslcComposeProjectPathNotFound(value.wstring()),
-            !TryResolveComposePath(value, result));
-        return result.wstring();
+            !result.has_value());
+        return result->wstring();
     }
 
     ComposeProjectReference ComposeProject(CLIExecutionContext& context, models::Session& session)
     {
         const std::filesystem::path value{context.Args.GetValue<ArgType::Project>()};
-        std::filesystem::path path;
-        if (TryResolveComposePath(value, path))
+        if (auto path = TryResolveComposePath(value))
         {
-            return ComposeProjectReference{std::move(path)};
+            return ComposeProjectReference{std::move(*path)};
         }
 
         const auto projectKey =
