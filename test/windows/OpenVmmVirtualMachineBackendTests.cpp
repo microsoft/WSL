@@ -946,10 +946,14 @@ class OpenVmmVirtualMachineBackendTests
         THROW_IF_WIN32_ERROR(SetNamedSecurityInfoW(
             vhdPath.wstring().data(), SE_FILE_OBJECT, LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, sacl));
 
-        auto backend = OpenVmmVirtualMachineBackend::Create(CreateRunnableRequest());
+        // The VM owner is elevated, so it can open the image for write despite the label.
+        auto request = CreateRunnableRequest();
+        request.Identity.UserToken = wil::shared_handle{GetElevatedTestToken().release()};
+        auto backend = OpenVmmVirtualMachineBackend::Create(request);
         auto guest = StartGuest(*backend);
         VmDiskRequest disk{};
         disk.Source = VmVirtualDiskSource{vhdPath};
+        disk.ReadOnly = false;
         const auto attached = backend->AttachDisk(disk);
 
         // The unelevated token's user can write the image, but its integrity level is below the label.
@@ -1040,16 +1044,45 @@ class OpenVmmVirtualMachineBackendTests
                             VERIFY_IS_TRUE(CanBindPort(notification.Port, INADDR_ANY, protocol));
                         }
 
-                        // An IPv4-mapped bind reserves the same host ports as the IPv4 bind.
+                        // An IPv4-mapped bind reserves the same host ports as the IPv4 bind. A second wildcard bind
+                        // conflicts with the first, while 127.0.0.1 binds share the relay until the last one is released.
                         if (test.Family == AF_INET6 && (relayed || test.Ipv4Wildcard))
                         {
-                            notification.Af = AF_INET;
-                            notification.Address32[0] = notification.Address32[3];
-                            VERIFY_ARE_NOT_EQUAL(0, channel.Transaction(notification).Result);
+                            auto duplicate = notification;
+                            duplicate.Af = AF_INET;
+                            duplicate.Address32[0] = notification.Address32[3];
+                            if (test.Ipv4Wildcard)
+                            {
+                                VERIFY_ARE_NOT_EQUAL(0, channel.Transaction(duplicate).Result);
+                            }
+                            else
+                            {
+                                VERIFY_ARE_EQUAL(0, channel.Transaction(duplicate).Result);
+                                duplicate.Allocate = false;
+                                VERIFY_ARE_EQUAL(0, channel.Transaction(duplicate).Result);
+                                VERIFY_IS_FALSE(CanBindPort(notification.Port, INADDR_LOOPBACK, protocol));
+                            }
+                        }
+
+                        // A 127.0.0.1 bind shares the relay with a wildcard bind, which can be released first.
+                        std::optional<LX_GNS_PORT_ALLOCATION_REQUEST> loopbackOwner;
+                        if (relayed && test.Ipv4Wildcard)
+                        {
+                            loopbackOwner = notification;
+                            loopbackOwner->Af = AF_INET;
+                            loopbackOwner->Address32[0] = htonl(INADDR_LOOPBACK);
+                            VERIFY_ARE_EQUAL(0, channel.Transaction(*loopbackOwner).Result);
                         }
 
                         notification.Allocate = false;
                         VERIFY_ARE_EQUAL(0, channel.Transaction(notification).Result);
+                        if (loopbackOwner)
+                        {
+                            VERIFY_IS_FALSE(CanBindPort(notification.Port, INADDR_LOOPBACK, protocol));
+                            loopbackOwner->Allocate = false;
+                            VERIFY_ARE_EQUAL(0, channel.Transaction(*loopbackOwner).Result);
+                        }
+
                         VERIFY_IS_TRUE(CanBindPort(notification.Port, INADDR_ANY, protocol));
                         VERIFY_IS_TRUE(CanBindPort(notification.Port, INADDR_LOOPBACK, protocol));
                         VERIFY_IS_TRUE(CanBindPortIpv6Any(notification.Port, protocol));
