@@ -70,13 +70,17 @@ std::filesystem::path PrepareCrashDumpPath(const VmCrashCaptureRequest& Request,
     return Request.SavedStateFolder.value() / std::format(L"{}{}-{}{}", c_savedStatePrefix, std::time(nullptr), vmId, c_savedStateExtension);
 }
 
-// Returns the service's temp directory. For SYSTEM, this is a directory that only SYSTEM and administrators can modify.
+// Returns a temp directory where users can't modify other accounts' entries. SystemTemp, which only SYSTEM and
+// administrators can modify, is used when the system has it.
 std::filesystem::path GetServiceTempPath()
 {
-    std::wstring tempPath(MAX_PATH + 1, L'\0');
-    const auto length = GetTempPath2W(static_cast<DWORD>(tempPath.size()), tempPath.data());
-    THROW_LAST_ERROR_IF(length == 0);
-    tempPath.resize(length);
+    const std::filesystem::path windowsDirectory = wil::GetWindowsDirectoryW<std::wstring>();
+    auto tempPath = windowsDirectory / L"SystemTemp";
+    if (!wsl::windows::common::filesystem::FileExists(tempPath.c_str()))
+    {
+        tempPath = windowsDirectory / L"Temp";
+    }
+
     return tempPath;
 }
 
