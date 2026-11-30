@@ -9625,5 +9625,48 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             cleanup.release();
         }
     }
+
+    WSL2_TEST_METHOD(DebugShellPipeSecurity)
+    {
+        namespace registry = wsl::windows::common::registry;
+        namespace wslutil = wsl::windows::common::wslutil;
+
+        WslKeepAlive keepAlive;
+
+        const auto token = wil::open_current_access_token();
+        VERIFY_IS_TRUE(wsl::windows::common::security::IsTokenElevated(token.get()));
+
+        const auto tokenInfo = wil::get_token_information<TOKEN_USER>(token.get());
+        const auto parent = registry::OpenLxssMachineKey();
+        {
+            const auto key = registry::OpenKey(parent.get(), registry::c_debugShellKey, KEY_READ);
+            VERIFY_IS_TRUE(registry::IsKeyVolatile(key.get()));
+            VERIFY_IS_FALSE(wslutil::GetDebugShellPipeName(tokenInfo->User.Sid).empty());
+        }
+
+        const auto nonElevatedToken = GetNonElevatedToken(TokenImpersonation);
+        VERIFY_IS_FALSE(wsl::windows::common::security::IsTokenElevated(nonElevatedToken.get()));
+
+        wil::unique_handle primaryToken;
+        VERIFY_WIN32_BOOL_SUCCEEDED(
+            DuplicateTokenEx(nonElevatedToken.get(), TOKEN_ALL_ACCESS, nullptr, SecurityImpersonation, TokenPrimary, &primaryToken));
+
+        // Validate that launching the debug shell with a non-elevated token fails and that the registry key is not accessible.
+        const auto [output, error] = LxsstuLaunchWslAndCaptureOutput(L"--debug-shell", 1, nullptr, primaryToken.get());
+        VERIFY_ARE_EQUAL(wsl::shared::Localization::MessageAdministratorAccessRequiredForDebugShell() + L"\r\n", output);
+        VERIFY_IS_TRUE(error.empty());
+
+        const auto impersonate = wil::impersonate_token(nonElevatedToken.get());
+        for (const REGSAM access : std::array<REGSAM, 6>{KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE, KEY_CREATE_SUB_KEY, WRITE_DAC, DELETE})
+        {
+            wil::unique_hkey key;
+            VERIFY_ARE_EQUAL(static_cast<LSTATUS>(ERROR_ACCESS_DENIED), RegOpenKeyExW(parent.get(), registry::c_debugShellKey, 0, access, &key));
+        }
+
+        VERIFY_THROWS_SPECIFIC(wslutil::GetDebugShellPipeName(tokenInfo->User.Sid), wil::ResultException, [](const wil::ResultException& error) {
+            return error.GetErrorCode() == E_ACCESSDENIED;
+        });
+    }
 };
+
 } // namespace UnitTests
