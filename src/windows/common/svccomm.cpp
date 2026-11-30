@@ -16,6 +16,7 @@ Abstract:
 #include "svccomm.hpp"
 #include "registry.hpp"
 #include "relay.hpp"
+#include "UnixSocketRelay.h"
 
 #pragma hdrstop
 

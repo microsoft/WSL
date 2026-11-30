@@ -18,6 +18,7 @@ Abstract:
 #include "helpers.hpp"
 #include "socket.hpp"
 #include "relay.hpp"
+#include "UnixSocketRelay.h"
 #include "LxssServerPort.h"
 #include "LxssMessagePort.h"
 #include <gsl/algorithm>
