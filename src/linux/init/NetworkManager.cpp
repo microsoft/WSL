@@ -283,8 +283,7 @@ void NetworkManager::EnableLoopbackRouting(Interface& interface)
 */
 void NetworkManager::InitializeLoopbackConfiguration(Interface& gelnic, wsl::shared::hns::CreateDeviceFlags flags)
 {
-    // IPv6 sysctls don't exist if the kernel was booted with ipv6.disable=1.
-    if (WI_IsFlagSet(flags, wsl::shared::hns::CreateDeviceFlags::DisableDAD) && std::filesystem::exists("/proc/sys/net/ipv6"))
+    if (WI_IsFlagSet(flags, wsl::shared::hns::CreateDeviceFlags::DisableDAD))
     {
         try
         {
