@@ -2148,7 +2148,7 @@ std::tuple<std::wstring, std::wstring, std::wstring> WslCoreVm::AddVirtioFsShare
             VmFileSystemShareRequest request{};
             request.HostPath = sharePath;
             request.Name = shareName;
-            request.ReadOnly = false;
+            request.ReadOnly = readOnly;
             request.Options = VmVirtioFsShareOptions{mountOptions};
             share = m_backend->AddFileSystemShare(device.Id, request);
         }
