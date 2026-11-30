@@ -16,7 +16,10 @@ Abstract:
 #include "wslcsdk.h"
 #include "WSLCCompat.h"
 #include "IOCallback.h"
+#include "Localization.h"
 #include <stdint.h>
+#include <string_view>
+#include <tuple>
 #include <utility>
 #include <wil/com.h> // COM helpers
 // #include <wil/resource.h> // handle wrappers
@@ -187,4 +190,32 @@ auto CheckAndGetInternalTypeUniquePointer(T* value)
 {
     THROW_HR_IF_NULL(E_POINTER, value);
     return std::unique_ptr<std::remove_pointer_t<decltype(GetInternalType(value))>>{GetInternalType(value)};
+}
+
+inline constexpr std::tuple<uint32_t, uint32_t, uint32_t> c_wslcNestedVirtualizationFeatureMinimumVersion{3, 1, 0};
+
+inline HRESULT CheckWslRuntimeVersionSupport(
+    const WSLCCompatVersion& version, const std::tuple<uint32_t, uint32_t, uint32_t>& minimumVersion, std::wstring_view featureName, PWSTR* errorMessage)
+{
+    if (errorMessage)
+    {
+        *errorMessage = nullptr;
+    }
+
+    const std::tuple<uint32_t, uint32_t, uint32_t> currentVersion{version.Major, version.Minor, version.Revision};
+    if (currentVersion < minimumVersion)
+    {
+        if (errorMessage)
+        {
+            const auto message = wsl::shared::Localization::MessageWslcOperationRequiresWslVersion(
+                std::format("{}.{}.{}", version.Major, version.Minor, version.Revision),
+                featureName,
+                std::format("{}.{}.{}", std::get<0>(minimumVersion), std::get<1>(minimumVersion), std::get<2>(minimumVersion)));
+            *errorMessage = wil::make_unique_string<wil::unique_cotaskmem_string>(message.c_str()).release();
+        }
+
+        return WSLC_E_RUNTIME_UPDATE_NEEDED;
+    }
+
+    return S_OK;
 }

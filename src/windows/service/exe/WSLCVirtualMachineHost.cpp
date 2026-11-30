@@ -22,9 +22,12 @@ Abstract:
 #include "DnsResolver.h"
 #include "GnsChannel.h"
 #include "HcsVirtualMachineBackend.h"
+#include "ExecutionContext.h"
+#include "Localization.h"
 #include "NatNetworking.h"
 #include "ConsommeNetworking.h"
 #include "string.hpp"
+#include "wslpolicies.h"
 
 using namespace wsl::windows::common;
 using helpers::WindowsBuildNumbers;
@@ -99,6 +102,17 @@ WSLCVirtualMachineHost::WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* S
     request.Identity = {vmId, userToken};
     request.Owner = Settings->DisplayName ? Settings->DisplayName : L"WSLC";
     request.Processor.Count = Settings->CpuCount;
+    if (FeatureEnabled(WslcFeatureFlagsNestedVirtualization))
+    {
+        wsl::windows::policies::EnsureWslContainerNestedVirtualizationAllowed();
+        THROW_HR_WITH_USER_ERROR_IF(
+            HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
+            wsl::shared::Localization::MessageNestedVirtualizationNotSupported(),
+            !hcs::IsNestedVirtualizationSupported());
+
+        request.Processor.NestedVirtualization = VmFeatureRequest::Required;
+    }
+
     request.Processor.PerfmonPmu = VmFeatureRequest::Preferred;
     request.Processor.PerfmonLbr = VmFeatureRequest::Preferred;
     request.Memory.SizeBytes = static_cast<UINT64>(Settings->MemoryMb & ~0x1UL) * _1MB;
