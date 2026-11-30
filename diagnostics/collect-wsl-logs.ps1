@@ -97,7 +97,8 @@ function Remove-SensitiveUserInfo {
         return
     }
 
-    $content = [System.IO.File]::ReadAllText($FilePath, $Encoding)
+    $resolvedPath = (Resolve-Path -LiteralPath $FilePath).ProviderPath
+    $content = [System.IO.File]::ReadAllText($resolvedPath, $Encoding)
     if ([string]::IsNullOrEmpty($content))
     {
         return
@@ -105,16 +106,18 @@ function Remove-SensitiveUserInfo {
 
     if (-not [string]::IsNullOrEmpty($env:USERPROFILE))
     {
-        foreach ($profilePath in @($env:USERPROFILE, $env:USERPROFILE.Replace('\', '\\'), $env:USERPROFILE.Replace('\', '/')))
+        $trimmedProfile = $env:USERPROFILE.TrimEnd('\', '/')
+        foreach ($profilePath in @($trimmedProfile, $trimmedProfile.Replace('\', '\\'), $trimmedProfile.Replace('\', '/')))
         {
-            $content = [regex]::Replace($content, [regex]::Escape($profilePath), '<USERPROFILE>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            $pattern = [regex]::Escape($profilePath) + '(?=[\\/"]|\s|$)'
+            $content = [regex]::Replace($content, $pattern, '<USERPROFILE>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
         }
     }
 
     $content = [regex]::Replace($content, '([A-Za-z]:\\+Users\\+)([^\\"\r\n]+)', '${1}<USERNAME>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
     $content = [regex]::Replace($content, '([A-Za-z]:/+Users/+)([^/"\r\n]+)', '${1}<USERNAME>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
 
-    [System.IO.File]::WriteAllText($FilePath, $content, $Encoding)
+    [System.IO.File]::WriteAllText($resolvedPath, $content, $Encoding)
 }
 
 $folder = "WslLogs-" + (Get-Date -Format "yyyy-MM-dd_HH-mm-ss")
