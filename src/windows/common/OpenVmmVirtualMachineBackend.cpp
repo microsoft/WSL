@@ -527,7 +527,7 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     // redirect those operations. The owner reaches the sockets through the traverse checking bypass that every user has.
     // An exclusive directory creation prevents shortened path IDs from aliasing another VM.
     m_fileSystemResources.SocketDirectory = GetServiceTempPath() / (L"ov-" + id.substr(0, 16));
-    m_fileSystemResources.RpcSocketPath = m_fileSystemResources.SocketDirectory / L"r";
+    m_fileSystemResources.RpcSocketPath = m_fileSystemResources.SocketDirectory / L"m" / L"r";
     m_fileSystemResources.VsockPath = m_fileSystemResources.SocketDirectory / L"v";
     constexpr size_t c_guidStringLength = 38;
     constexpr size_t c_guestSocketSuffixLength = 1 + c_guidStringLength;
@@ -540,14 +540,15 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         vsockPath.c_str());
 
     // OpenVMM creates sockets in the directory, as an administrator when it runs elevated for the owner and as the owner
-    // otherwise. The owner connects to the sockets, which needs read and write access to the socket files.
+    // otherwise. The owner connects to the guest's sockets, which needs read and write access to the socket files.
     const auto tokenUser = wil::get_token_information<TOKEN_USER>(Request.Identity.UserToken.get());
     const auto sid = wslutil::SidToString(tokenUser->User.Sid);
-    const auto sddl = elevatedForOwner ? std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OIIO;GRGW;;;{})", sid.get())
-                                       : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get());
-    wil::unique_hlocal_security_descriptor security;
-    THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &security, nullptr));
-    SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.get(), FALSE};
+    const auto createDirectory = [](const std::filesystem::path& Path, const std::wstring& Sddl) {
+        wil::unique_hlocal_security_descriptor security;
+        THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(Sddl.c_str(), SDDL_REVISION_1, &security, nullptr));
+        SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.get(), FALSE};
+        THROW_IF_WIN32_BOOL_FALSE(CreateDirectoryW(Path.c_str(), &attributes));
+    };
     for (const auto& disk : Request.BootDisks)
     {
         const auto& attachment = m_description.BootDisks.at(disk.Key);
@@ -556,8 +557,18 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         m_attachedDisks.emplace(attachment.Id.Value, AttachedDisk{attachment, instanceId});
     }
     m_nextDiskId = Request.BootDisks.size() + 1;
-    THROW_IF_WIN32_BOOL_FALSE(CreateDirectoryW(m_fileSystemResources.SocketDirectory.c_str(), &attributes));
+    createDirectory(
+        m_fileSystemResources.SocketDirectory,
+        elevatedForOwner ? std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OIIO;GRGW;;;{})", sid.get())
+                         : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get()));
     m_fileSystemResources.DirectoryCreated = true;
+
+    // The management socket accepts any request for the VM. When OpenVMM runs elevated, only SYSTEM and administrators
+    // can reach it, so that the owner can't bypass the service's checks of the requester's token.
+    createDirectory(
+        m_fileSystemResources.RpcSocketPath.parent_path(),
+        elevatedForOwner ? std::wstring{L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"}
+                         : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get()));
 
     UniqueConfig config;
     THROW_IF_FAILED(WslOpenVmmCreateConfig(config.put()));

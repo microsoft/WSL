@@ -305,11 +305,11 @@ public:
     // uses the interactive shell's token instead.
     void DrvfsMountElevatedOnUnelevatedVm(DrvFsMode Mode)
     {
-        WINDOWS_11_TEST_ONLY(); // TODO: Enable on Windows 10 when virtio support is added
+        WINDOWS_11_TEST_ONLY();
         SKIP_TEST_ARM64();
 
-        const auto shellToken = GetUnelevatedShellToken();
-        if (!shellToken)
+        const auto [shell, shellToken] = GetUnelevatedShell();
+        if (!shell)
         {
             LogSkipped("Requires an interactive shell running as the test user's unelevated token");
             return;
@@ -318,13 +318,33 @@ public:
         WslShutdown();
         auto shutdown = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [] { WslShutdown(); });
 
-        // Keep the VM running under the shell's token. CreateProcessWithTokenW accepts a token that isn't derived from the
-        // test's own token.
+        // Keep the VM running under the shell's token. A process started as the shell's child runs with the shell's token.
+        SIZE_T attributeListSize{};
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &attributeListSize);
+        std::vector<std::byte> attributeListBuffer(attributeListSize);
+        const auto attributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributeListBuffer.data());
+        THROW_IF_WIN32_BOOL_FALSE(InitializeProcThreadAttributeList(attributeList, 1, 0, &attributeListSize));
+        auto deleteAttributeList = wil::scope_exit([&] { DeleteProcThreadAttributeList(attributeList); });
+        HANDLE parent = shell.get();
+        THROW_IF_WIN32_BOOL_FALSE(UpdateProcThreadAttribute(
+            attributeList, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, &parent, sizeof(parent), nullptr, nullptr));
+
         auto commandLine = LxssGenerateWslCommandLine(L"sleep 600");
-        STARTUPINFOW startupInfo{sizeof(startupInfo)};
+        STARTUPINFOEXW startupInfo{};
+        startupInfo.StartupInfo.cb = sizeof(startupInfo);
+        startupInfo.lpAttributeList = attributeList;
         wil::unique_process_information keepAlive;
-        THROW_IF_WIN32_BOOL_FALSE(CreateProcessWithTokenW(
-            shellToken.get(), 0, nullptr, commandLine.data(), CREATE_NO_WINDOW, nullptr, nullptr, &startupInfo, &keepAlive));
+        THROW_IF_WIN32_BOOL_FALSE(CreateProcessW(
+            nullptr,
+            commandLine.data(),
+            nullptr,
+            nullptr,
+            FALSE,
+            CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+            nullptr,
+            nullptr,
+            &startupInfo.StartupInfo,
+            &keepAlive));
 
         auto terminate =
             wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { THROW_IF_WIN32_BOOL_FALSE(TerminateProcess(keepAlive.hProcess, 0)); });
@@ -339,11 +359,59 @@ public:
             std::chrono::minutes(2));
 
         ValidateDrvfsMounts(CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, Mode);
+
+        if (LxsstuOpenVmmMode())
+        {
+            // OpenVMM runs elevated for the shell's token. The shell can connect to the guest's sockets, but not to the
+            // management socket, which accepts any request for the VM.
+            const auto [vmIdOutput, warnings] = LxsstuLaunchWslAndCaptureOutput(L"wslinfo --vm-id -n");
+            const auto vmId = wsl::shared::string::ToGuid(vmIdOutput);
+            VERIFY_IS_TRUE(vmId.has_value());
+            auto id = wsl::shared::string::GuidToString<wchar_t>(vmId.value(), wsl::shared::string::GuidToStringFlags::None);
+            std::erase(id, L'-');
+            const std::filesystem::path windowsDirectory = wil::GetWindowsDirectoryW<std::wstring>();
+            auto tempDirectory = windowsDirectory / L"SystemTemp";
+            if (!std::filesystem::exists(tempDirectory))
+            {
+                tempDirectory = windowsDirectory / L"Temp";
+            }
+
+            const auto socketDirectory = tempDirectory / (L"ov-" + id.substr(0, 16));
+            VERIFY_IS_TRUE(CanConnectToSocket(shellToken.get(), socketDirectory / L"v"));
+            VERIFY_IS_FALSE(CanConnectToSocket(shellToken.get(), socketDirectory / L"m" / L"r"));
+        }
     }
 
-    // Returns the token of the interactive shell if it runs as the test user's unelevated (UAC filtered) token, which has
-    // an elevated linked token, or nullptr otherwise.
-    static wil::unique_handle GetUnelevatedShellToken()
+    // Returns whether Token has the access to an AF_UNIX socket file that connecting to the socket requires.
+    static bool CanConnectToSocket(HANDLE Token, const std::filesystem::path& Path)
+    {
+        wil::unique_hlocal_security_descriptor descriptor;
+        THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
+            Path.c_str(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION,
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr,
+            wil::out_param_ptr<PSECURITY_DESCRIPTOR*>(descriptor)));
+
+        wil::unique_handle identificationToken;
+        THROW_IF_WIN32_BOOL_FALSE(DuplicateToken(Token, SecurityIdentification, &identificationToken));
+
+        GENERIC_MAPPING mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+        PRIVILEGE_SET privileges{};
+        DWORD privilegesLength = sizeof(privileges);
+        DWORD grantedAccess{};
+        BOOL accessStatus{};
+        THROW_IF_WIN32_BOOL_FALSE(AccessCheck(
+            descriptor.get(), identificationToken.get(), FILE_GENERIC_READ | FILE_GENERIC_WRITE, &mapping, &privileges, &privilegesLength, &grantedAccess, &accessStatus));
+        return accessStatus;
+    }
+
+    // Returns the interactive shell's process and token if the shell runs as the test user's unelevated (UAC filtered)
+    // token, which has an elevated linked token, or null handles otherwise.
+    static std::pair<wil::unique_handle, wil::unique_handle> GetUnelevatedShell()
     {
         DWORD processId{};
         GetWindowThreadProcessId(GetShellWindow(), &processId);
@@ -352,11 +420,11 @@ public:
             return {};
         }
 
-        const wil::unique_handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId)};
+        wil::unique_handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_CREATE_PROCESS, FALSE, processId)};
         THROW_LAST_ERROR_IF(!process);
 
         wil::unique_handle token;
-        THROW_IF_WIN32_BOOL_FALSE(OpenProcessToken(process.get(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, &token));
+        THROW_IF_WIN32_BOOL_FALSE(OpenProcessToken(process.get(), TOKEN_QUERY | TOKEN_DUPLICATE, &token));
         if (wil::get_token_information<TOKEN_ELEVATION_TYPE>(token.get()) != TokenElevationTypeLimited ||
             !EqualSid(
                 wil::get_token_information<TOKEN_USER>(token.get())->User.Sid,
@@ -365,7 +433,7 @@ public:
             return {};
         }
 
-        return token;
+        return {std::move(process), std::move(token)};
     }
 
     // The SystemDistroEnabled tests boot the system distro by enabling GUI applications, which OpenVMM doesn't support yet.
