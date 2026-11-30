@@ -909,10 +909,6 @@ For more information on Admin Protection, please visit https://aka.ms/apdevguide
     <value>The .wslconfig settings 'experimental.openVmm=true' and 'wsl2.nestedVirtualization=true' conflict because OpenVMM does not support nested virtualization. Set 'wsl2.nestedVirtualization=false' to use OpenVMM.</value>
     <comment>{Locked=".wslconfig"}Command line arguments, file names and string inserts should not be translated{Locked="experimental.openVmm=true"}{Locked="wsl2.nestedVirtualization=true"}{Locked="wsl2.nestedVirtualization=false"}{Locked="OpenVMM"}</comment>
   </data>
-  <data name="MessageElevatedDrvFsNotSupported" xml:space="preserve">
-    <value>WSL was started without administrator privileges, so this session accesses Windows drives without them. To access Windows drives as an administrator, run 'wsl.exe --shutdown' and then start WSL from an elevated prompt.</value>
-    <comment>{Locked="wsl.exe --shutdown"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
   <data name="MessageOpenVmmHypervisorNotPresent" xml:space="preserve">
     <value>OpenVMM could not find a hypervisor. Make sure virtualization is turned on in your computer's firmware settings.</value>
     <comment>{Locked="OpenVMM"}Command line arguments, file names and string inserts should not be translated</comment>

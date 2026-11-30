@@ -1835,18 +1835,7 @@ bool WslCoreVm::InitializeDrvFsLockHeld(_In_ HANDLE UserToken)
     // are usable.
     VerifyPlan9Servers();
 
-    auto elevated = wsl::windows::common::security::IsTokenElevated(UserToken);
-    // A backend that serves file systems by impersonating the token from a process running as the VM owner can't serve
-    // a token at a higher integrity level. An elevated session on an unelevated VM then uses the unelevated DrvFs, served
-    // under the VM owner's token.
-    if (elevated && !wsl::windows::common::security::IsTokenElevated(m_userToken.get()) &&
-        !m_backendCapabilities.Features.test(static_cast<size_t>(VmFeature::ElevatedFileSystemOnUnelevatedVm)))
-    {
-        EMIT_USER_WARNING(wsl::shared::Localization::MessageElevatedDrvFsNotSupported());
-        elevated = false;
-        UserToken = m_userToken.get();
-    }
-
+    const auto elevated = wsl::windows::common::security::IsTokenElevated(UserToken);
     if (elevated)
     {
         if (!m_adminDrvfsToken)

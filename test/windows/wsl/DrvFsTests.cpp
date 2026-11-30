@@ -300,6 +300,74 @@ public:
         ValidateDrvfsMounts(CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | CREATE_NEW_CONSOLE, Mode);
     }
 
+    // Starts the VM from an administrator's unelevated prompt and validates that elevated sessions still get elevated
+    // DrvFs. GetNonElevatedToken() is derived from the test's elevated token and has no elevated linked token, so this
+    // uses the interactive shell's token instead.
+    void DrvfsMountElevatedOnUnelevatedVm(DrvFsMode Mode)
+    {
+        WINDOWS_11_TEST_ONLY(); // TODO: Enable on Windows 10 when virtio support is added
+        SKIP_TEST_ARM64();
+
+        const auto shellToken = GetUnelevatedShellToken();
+        if (!shellToken)
+        {
+            LogSkipped("Requires an interactive shell running as the test user's unelevated token");
+            return;
+        }
+
+        WslShutdown();
+        auto shutdown = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [] { WslShutdown(); });
+
+        // Keep the VM running under the shell's token. CreateProcessWithTokenW accepts a token that isn't derived from the
+        // test's own token.
+        auto commandLine = LxssGenerateWslCommandLine(L"sleep 600");
+        STARTUPINFOW startupInfo{sizeof(startupInfo)};
+        wil::unique_process_information keepAlive;
+        THROW_IF_WIN32_BOOL_FALSE(CreateProcessWithTokenW(
+            shellToken.get(), 0, nullptr, commandLine.data(), CREATE_NO_WINDOW, nullptr, nullptr, &startupInfo, &keepAlive));
+
+        auto terminate =
+            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { THROW_IF_WIN32_BOOL_FALSE(TerminateProcess(keepAlive.hProcess, 0)); });
+
+        auto listCommandLine = LxssGenerateWslCommandLine(L"--list --running --quiet");
+        wsl::shared::retry::RetryWithTimeout<void>(
+            [&] {
+                const auto [output, error, exitCode] = LxsstuLaunchCommandAndCaptureOutputWithResult(listCommandLine.data());
+                THROW_HR_IF(E_PENDING, output.find(LXSS_DISTRO_NAME_TEST_L) == std::wstring::npos);
+            },
+            std::chrono::seconds(1),
+            std::chrono::minutes(2));
+
+        ValidateDrvfsMounts(CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, Mode);
+    }
+
+    // Returns the token of the interactive shell if it runs as the test user's unelevated (UAC filtered) token, which has
+    // an elevated linked token, or nullptr otherwise.
+    static wil::unique_handle GetUnelevatedShellToken()
+    {
+        DWORD processId{};
+        GetWindowThreadProcessId(GetShellWindow(), &processId);
+        if (processId == 0)
+        {
+            return {};
+        }
+
+        const wil::unique_handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId)};
+        THROW_LAST_ERROR_IF(!process);
+
+        wil::unique_handle token;
+        THROW_IF_WIN32_BOOL_FALSE(OpenProcessToken(process.get(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, &token));
+        if (wil::get_token_information<TOKEN_ELEVATION_TYPE>(token.get()) != TokenElevationTypeLimited ||
+            !EqualSid(
+                wil::get_token_information<TOKEN_USER>(token.get())->User.Sid,
+                wil::get_token_information<TOKEN_USER>(GetCurrentProcessToken())->User.Sid))
+        {
+            return {};
+        }
+
+        return token;
+    }
+
     // The SystemDistroEnabled tests boot the system distro by enabling GUI applications, which OpenVMM doesn't support yet.
     void DrvfsMountElevatedSystemDistroEnabled(DrvFsMode Mode)
     {
@@ -1426,6 +1494,11 @@ class WSL1 : public DrvFsTests
         WSL2_TEST_METHOD(DrvfsMountNonElevatedDifferentConsole) \
         { \
             DrvFsTests::DrvfsMountNonElevatedDifferentConsole(DrvFsMode::##_mode##); \
+        } \
+\
+        WSL2_TEST_METHOD(DrvfsMountElevatedOnUnelevatedVm) \
+        { \
+            DrvFsTests::DrvfsMountElevatedOnUnelevatedVm(DrvFsMode::##_mode##); \
         } \
 \
         OPENVMM_UNSUPPORTED_WSL2_TEST_METHOD(DrvfsMountElevatedSystemDistroEnabled) \

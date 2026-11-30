@@ -131,12 +131,10 @@ enum class VmFeature
     NetworkAdapterHotAdd,
     // The backend can serve Plan 9 file system devices.
     Plan9FileSystem,
-    // File system devices can be served with a token at a higher integrity level than the VM's.
-    ElevatedFileSystemOnUnelevatedVm,
     Count
 };
 
-static_assert(static_cast<size_t>(VmFeature::Count) == 23);
+static_assert(static_cast<size_t>(VmFeature::Count) == 22);
 
 enum class VmDiskTransport
 {

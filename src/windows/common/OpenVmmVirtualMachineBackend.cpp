@@ -75,19 +75,38 @@ std::filesystem::path GetVsockListenerPath(const std::filesystem::path& VsockPat
     return std::format(L"{}_{:08x}{}", VsockPath.native(), Port.Value, c_vsockServiceIdSuffix);
 }
 
-// OpenVMM runs under the VM identity and serves a virtio-fs share by impersonating the share's token.
-// Windows lets it impersonate only a token for the same user at no higher integrity level; anything
-// else would hand the VM process access that its identity does not have.
-void ValidateFileSystemToken(HANDLE Token, HANDLE Identity)
+// Returns the primary token that OpenVMM runs with. OpenVMM serves virtio-fs shares by impersonating each share's token,
+// which Windows allows only for a token at no higher integrity level than its own. So that a VM started by an
+// administrator's unelevated session can also serve the administrator's elevated sessions, OpenVMM runs as the
+// elevated token linked to that session's token. Other users only have unelevated sessions, so OpenVMM runs as them.
+wil::unique_handle CreateProcessToken(HANDLE UserToken)
+{
+    std::optional<wil::unique_token_linked_token> linkedToken;
+    if (wil::get_token_information<TOKEN_ELEVATION_TYPE>(UserToken) == TokenElevationTypeLimited)
+    {
+        linkedToken = wil::get_linked_token_information(UserToken);
+    }
+
+    wil::unique_handle processToken;
+    THROW_IF_WIN32_BOOL_FALSE(DuplicateTokenEx(
+        linkedToken ? linkedToken->LinkedToken : UserToken, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary, &processToken));
+
+    return processToken;
+}
+
+// OpenVMM serves a virtio-fs share by impersonating the share's token. Windows lets it impersonate only a token for the
+// same user at no higher integrity level than its own; anything else would hand the VM process access that it does not
+// have.
+void ValidateFileSystemToken(HANDLE Token, HANDLE ProcessToken)
 {
     // Each user session owns its own VM, so a share token always belongs to the VM owner.
-    WI_ASSERT(
-        EqualSid(wil::get_token_information<TOKEN_USER>(Token)->User.Sid, wil::get_token_information<TOKEN_USER>(Identity)->User.Sid));
+    WI_ASSERT(EqualSid(
+        wil::get_token_information<TOKEN_USER>(Token)->User.Sid, wil::get_token_information<TOKEN_USER>(ProcessToken)->User.Sid));
 
     THROW_HR_IF_MSG(
         E_ACCESSDENIED,
-        wsl::windows::common::security::GetUserBasicIntegrityLevel(Token) > wsl::windows::common::security::GetUserBasicIntegrityLevel(Identity),
-        "OpenVMM cannot serve virtio-fs at a higher integrity level than the VM");
+        wsl::windows::common::security::GetUserBasicIntegrityLevel(Token) > wsl::windows::common::security::GetUserBasicIntegrityLevel(ProcessToken),
+        "OpenVMM cannot serve virtio-fs at a higher integrity level than its own");
 }
 
 // Opens a VHD or VHDX as Token and attaches it for raw access, which lets OpenVMM access the image through the
@@ -542,22 +561,20 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     const auto commandLine =
         std::format(L"\"{}\" --rpc \"path={},transport=grpc\"", executable.native(), m_fileSystemResources.RpcSocketPath.native());
 
-    wil::unique_handle primaryToken;
-    THROW_IF_WIN32_BOOL_FALSE(DuplicateTokenEx(
-        Request.Identity.UserToken.get(), MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary, &primaryToken));
+    m_processToken = CreateProcessToken(Request.Identity.UserToken.get());
 
     // Allow the in-process virtio-fs server to create NT symlinks.
     //
-    // N.B. This has no effect for unelevated users, however symlink creation will
+    // N.B. This has no effect for standard users, however symlink creation will
     //      succeed even without this privilege if developer mode is enabled.
-    wsl::windows::common::security::EnableTokenPrivilege(primaryToken.get(), SE_CREATE_SYMBOLIC_LINK_NAME);
+    wsl::windows::common::security::EnableTokenPrivilege(m_processToken.get(), SE_CREATE_SYMBOLIC_LINK_NAME);
 
     helpers::unique_environment_block environment{nullptr};
-    THROW_LAST_ERROR_IF(!CreateEnvironmentBlock(&environment, primaryToken.get(), false));
+    THROW_LAST_ERROR_IF(!CreateEnvironmentBlock(&environment, m_processToken.get(), false));
 
     SubProcess process{executable.c_str(), commandLine.c_str()};
     process.SetFlags(CREATE_NO_WINDOW);
-    process.SetToken(primaryToken.get());
+    process.SetToken(m_processToken.get());
     process.SetEnvironment(environment.get());
     process.SetJobObject(m_job.get());
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
@@ -1140,7 +1157,7 @@ VmFileSystemDevice OpenVmmVirtualMachineBackend::CreateFileSystemDevice(const Vm
         "A single-share virtio-fs device takes its options from the share that it serves");
     const auto userToken = Request.UserToken.value_or(m_description.Identity.UserToken);
     THROW_HR_IF_MSG(E_UNEXPECTED, !userToken, "UserToken not set for the file system device request");
-    ValidateFileSystemToken(userToken.get(), m_description.Identity.UserToken.get());
+    ValidateFileSystemToken(userToken.get(), m_processToken.get());
 
     auto lock = m_lock.lock_exclusive();
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_STATE), !m_vm);
@@ -1216,7 +1233,7 @@ VmFileSystemShare OpenVmmVirtualMachineBackend::AddFileSystemShare(VmDeviceId De
     }
 
     THROW_HR_IF_MSG(E_UNEXPECTED, !userToken, "UserToken not set for the file system share");
-    ValidateFileSystemToken(userToken.get(), m_description.Identity.UserToken.get());
+    ValidateFileSystemToken(userToken.get(), m_processToken.get());
     std::filesystem::path hostPath;
     {
         const auto runAsUser = wil::impersonate_token(userToken.get());

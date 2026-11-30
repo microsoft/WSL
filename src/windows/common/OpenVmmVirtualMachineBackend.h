@@ -150,6 +150,8 @@ private:
     _Guarded_by_(m_lock) std::uint32_t m_nextPersistentMemoryIndex = 0;
     wil::srwlock m_terminationLock;
     UniqueVm m_vm;
+    // The token that the OpenVMM process runs with.
+    wil::unique_handle m_processToken;
     wil::unique_handle m_process;
     wil::unique_handle m_job;
     std::thread m_processLogThread;
