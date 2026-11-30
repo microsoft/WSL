@@ -642,7 +642,7 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
         {
             {
                 SlowOperationWatcher slowOperation{"CreateNatNetwork"};
-                natNetwork = wsl::core::NatNetworking::CreateNetwork(m_vmConfig);
+                natNetwork = wsl::core::NatNetworking::CreateNetwork(m_vmConfig, m_userToken.get(), true);
             }
             if (!natNetwork)
             {
@@ -667,7 +667,6 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
             else if (m_vmConfig.NetworkingMode == NetworkingMode::Nat)
             {
                 WI_ASSERT(natNetwork);
-
                 m_networkingEngine = std::make_unique<wsl::core::NatNetworking>(
                     system, std::move(natNetwork), std::move(gnsChannel), m_vmConfig, std::move(dnsTunnelingSocket));
             }

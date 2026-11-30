@@ -25,6 +25,77 @@ using wsl::windows::common::hcs::unique_hcn_endpoint;
 static wil::srwlock g_endpointsInUseLock;
 static std::vector<GUID> g_endpointsInUse;
 
+static bool TryClaimDefaultNatNetworkId(const std::wstring& callerSid) noexcept
+{
+    try
+    {
+        const auto key = wsl::windows::common::registry::OpenLxssMachineKey(KEY_QUERY_VALUE | KEY_SET_VALUE);
+        const auto savedSid = wsl::windows::common::registry::ReadOptionalString(key.get(), nullptr, c_defaultNatNetworkOwnerSid);
+        if (!savedSid || savedSid->empty())
+        {
+            wsl::windows::common::registry::WriteString(key.get(), nullptr, c_defaultNatNetworkOwnerSid, callerSid.c_str());
+            return true;
+        }
+
+        return *savedSid == callerSid;
+    }
+    CATCH_LOG();
+    return false;
+}
+
+static bool ValidateSavedNatRange(const GUID& networkId, const std::wstring& networkRange) noexcept
+{
+    try
+    {
+        ExecutionContext context(Context::HNS);
+
+        for (const auto& id : EnumerateNetworks())
+        {
+            if (IsEqualGUID(id, networkId))
+            {
+                continue;
+            }
+
+            const auto network = OpenNetwork(id);
+            const auto properties = QueryNetworkProperties(network.get()).first;
+            for (const auto& subnet : properties.Subnets)
+            {
+                const auto& prefix = subnet.AddressPrefix;
+                if (!prefix.empty() && !IsIpv6NetworkRange(prefix) && Ipv4NetworkPrefixesOverlap(networkRange, prefix))
+                {
+                    WSL_LOG(
+                        "SavedNetworkRangeOverlapsExistingNetwork",
+                        TraceLoggingValue(networkRange.c_str(), "savedNetworkRange"),
+                        TraceLoggingValue(prefix.c_str(), "existingNetworkRange"),
+                        TraceLoggingValue(id, "existingNetworkId"));
+                    return false;
+                }
+
+                for (const auto& ipSubnet : subnet.IpSubnets)
+                {
+                    const auto& ipPrefix = ipSubnet.IpAddressPrefix;
+                    if (!ipPrefix.empty() && !IsIpv6NetworkRange(ipPrefix) && Ipv4NetworkPrefixesOverlap(networkRange, ipPrefix))
+                    {
+                        WSL_LOG(
+                            "SavedNetworkRangeOverlapsExistingNetwork",
+                            TraceLoggingValue(networkRange.c_str(), "savedNetworkRange"),
+                            TraceLoggingValue(ipPrefix.c_str(), "existingNetworkRange"),
+                            TraceLoggingValue(id, "existingNetworkId"));
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+    }
+    catch (...)
+    {
+        LOG_CAUGHT_EXCEPTION_MSG("Failed to check saved network range: %ls", networkRange.c_str());
+        return false;
+    }
+}
+
 NatNetworking::NatNetworking(
     HCS_SYSTEM system,
     wsl::windows::common::hcs::unique_hcn_network&& network,
@@ -170,7 +241,7 @@ std::pair<wsl::core::networking::EphemeralHcnEndpoint, wsl::shared::hns::HNSEndp
     hnsEndpoint.SchemaVersion.Minor = 16;
 
     // Network Id
-    hnsEndpoint.HostComputeNetwork = GetNatNetworkId(m_config.FirewallConfig.Enabled());
+    hnsEndpoint.HostComputeNetwork = m_config.NatNetworkId;
 
     // Port name policy
     hns::EndpointPolicy<hns::PortnameEndpointPolicySetting> endpointPortNamePolicy{};
@@ -229,7 +300,7 @@ void NatNetworking::Initialize()
             // Unfortunately it's not possible to filter endpoints by IP address
             // (since internally HNS will convert the IP address field to an array of objects, and the objects themselves won't be equal
             // because the query will only have on field set), so we need to manually iterate through the endpoints on the network.
-            for (const auto& id : EnumerateEndpointsByNetworkId(GetNatNetworkId(m_config.FirewallConfig.Enabled())))
+            for (const auto& id : EnumerateEndpointsByNetworkId(m_config.NatNetworkId))
             {
                 wil::unique_cotaskmem_string openEndpointError;
                 wsl::windows::common::hcs::unique_hcn_endpoint openEndpoint;
@@ -499,7 +570,7 @@ void NatNetworking::TraceLoggingRundown() noexcept
 
     WSL_LOG(
         "NatNetworking::TraceLoggingRundown",
-        TraceLoggingValue(GetNatNetworkId(m_config.FirewallConfig.Enabled()), "networkId"),
+        TraceLoggingValue(m_config.NatNetworkId, "networkId"),
         TraceLoggingValue(m_endpoint.Id, "endpointId"),
         TRACE_NETWORKSETTINGS_OBJECT(m_networkSettings));
 }
@@ -621,10 +692,38 @@ std::optional<ULONGLONG> NatNetworking::FindNatInterfaceLuid(const SOCKADDR_INET
     return ipv4Connected ? natLuid.Value : std::optional<ULONGLONG>();
 }
 
-wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetwork(wsl::core::Config& config)
+wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetwork(wsl::core::Config& config, _In_ HANDLE userToken, bool loadSavedNatIpAddress)
 {
     wsl::windows::common::hcs::unique_hcn_network natNetwork;
     wil::ResultFromException(WI_DIAGNOSTICS_INFO, [&] {
+        config.LoadSavedNatSettings(userToken, loadSavedNatIpAddress);
+
+        // Prevent multiple VMs from creating / deleting each other's networks at the same time.
+        static wil::srwlock networkCreationLock;
+        auto lock = networkCreationLock.lock_exclusive();
+
+        const auto useLegacyNetworkId = TryClaimDefaultNatNetworkId(config.NatNetworkUserSid);
+        const auto newNatNetworkId =
+            useLegacyNetworkId ? GetNatNetworkId(config.FirewallConfig.Enabled())
+                               : GetUserNatNetworkId(config.FirewallConfig.Enabled(), config.NatNetworkUserSid);
+        if (!IsEqualGUID(config.NatNetworkId, newNatNetworkId))
+        {
+            if (!config.NatNetwork.empty() || !config.NatGateway.empty() || !config.NatIpAddress.empty())
+            {
+                WSL_LOG(
+                    "SavedNatAddressSettingsDiscardedForNetworkIdMismatch",
+                    TraceLoggingGuid(config.NatNetworkId, "savedNetworkId"),
+                    TraceLoggingGuid(newNatNetworkId, "selectedNetworkId"));
+            }
+
+            config.ClearNatAddressSettings();
+        }
+
+        config.NatNetworkId = newNatNetworkId;
+        config.NatNetworkName =
+            useLegacyNetworkId ? GetNatNetworkName(config.FirewallConfig.Enabled())
+                               : GetUserNatNetworkName(config.FirewallConfig.Enabled(), config.NatNetworkId);
+
         try
         {
             wsl::core::networking::ConfigureHyperVFirewall(config.FirewallConfig, wsl::windows::common::wslutil::c_vmOwner);
@@ -655,12 +754,13 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetwork(wsl::
             );
 
             const auto previousRange = std::move(config.NatNetwork);
-            config.NatGateway = {};
+            config.ClearNatAddressSettings();
             // Note that the firewall config is NOT cleared here as we MUST always configure firewall if it has been requested
             natNetwork = CreateNetworkInternal(config);
 
-            EMIT_USER_WARNING(wsl::shared::Localization::MessageFailedToCreateNetwork(
-                previousRange.c_str(), config.NatNetwork.c_str(), wsl::windows::common::wslutil::GetSystemErrorString(error).c_str()));
+            EMIT_USER_WARNING(
+                wsl::shared::Localization::MessageFailedToCreateNetwork(
+                    previousRange.c_str(), config.NatNetwork.c_str(), wsl::windows::common::wslutil::GetSystemErrorString(error).c_str()));
         }
     });
 
@@ -669,9 +769,16 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetwork(wsl::
 
 wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetworkInternal(wsl::core::Config& config)
 {
-    // Prevent multiple VMs from creating / deleting each other's networks at the same time.
-    static wil::srwlock networkCreationLock;
-    auto lock = networkCreationLock.lock_exclusive();
+    auto runAsSelf = wil::run_as_self();
+
+    if (!config.NatNetwork.empty() && !ValidateSavedNatRange(config.NatNetworkId, config.NatNetwork))
+    {
+        WSL_LOG(
+            "NatNetworking::CreateNetwork [DiscardSavedNetworkConstraints]",
+            TraceLoggingValue(config.NatNetwork.c_str(), "savedNetworkRange"),
+            TraceLoggingValue(config.NatGateway.c_str(), "savedGateway"));
+        config.ClearNatAddressSettings();
+    }
 
     HRESULT hr = S_OK;
     PCSTR executionStep = "";
@@ -683,8 +790,8 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetworkIntern
     WSL_LOG_TELEMETRY(
         "CreateNetworkBegin",
         PDT_ProductAndServicePerformance,
-        TraceLoggingValue(GetNatNetworkName(config.FirewallConfig.Enabled()), "NetworkName"),
-        TraceLoggingGuid(GetNatNetworkId(config.FirewallConfig.Enabled()), "NetworkGuid"),
+        TraceLoggingValue(config.NatNetworkName.c_str(), "NetworkName"),
+        TraceLoggingGuid(config.NatNetworkId, "NetworkGuid"),
         TraceLoggingValue("NAT", "networkingMode"),
         TraceLoggingValue(config.EnableDnsTunneling, "DnsTunnelingEnabled"),
         TraceLoggingValue(config.FirewallConfig.Enabled(), "HyperVFirewallEnabled"),
@@ -695,8 +802,8 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetworkIntern
         WSL_LOG_TELEMETRY(
             "CreateNetworkEnd",
             PDT_ProductAndServicePerformance,
-            TraceLoggingValue(GetNatNetworkName(config.FirewallConfig.Enabled()), "NetworkName"),
-            TraceLoggingGuid(GetNatNetworkId(config.FirewallConfig.Enabled()), "NetworkGuid"),
+            TraceLoggingValue(config.NatNetworkName.c_str(), "NetworkName"),
+            TraceLoggingGuid(config.NatNetworkId, "NetworkGuid"),
             TraceLoggingValue(TimeToCreateNetworkMs, "TimeToCreateNetworkMs"),
             TraceLoggingHResult(hr, "hr"),
             TraceLoggingValue(executionStep, "executionStep"),
@@ -706,11 +813,9 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetworkIntern
             TraceLoggingValue(config.EnableAutoProxy, "AutoProxyFeatureEnabled")); // the feature is enabled, but we don't know if proxy settings are actually configured
     });
 
-    auto runAsSelf = wil::run_as_self();
-
     // Send a HNS request to create the network.
     hns::Network settings{};
-    settings.Name = GetNatNetworkName(config.FirewallConfig.Enabled());
+    settings.Name = config.NatNetworkName;
     settings.Type = hns::NetworkMode::ICS;
     settings.IsolateSwitch = true;
     settings.Flags = hns::NetworkFlags::EnableDns | hns::NetworkFlags::EnableNonPersistent;
@@ -760,11 +865,10 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetworkIntern
                     {
                         executionStep = "HcnCreateNetwork";
                         wil::unique_cotaskmem_string error;
-                        HRESULT hns_hr =
-                            HcnCreateNetwork(GetNatNetworkId(config.FirewallConfig.Enabled()), ToJsonW(settings).c_str(), &network, &error);
+                        HRESULT hns_hr = HcnCreateNetwork(config.NatNetworkId, ToJsonW(settings).c_str(), &network, &error);
                         WSL_LOG(
                             "NatNetworking::CreateNetwork [HcnCreateNetwork]",
-                            TraceLoggingValue(GetNatNetworkId(config.FirewallConfig.Enabled()), "networkGuid"),
+                            TraceLoggingValue(config.NatNetworkId, "networkGuid"),
                             TraceLoggingValue(settings.Name.c_str(), "settingsName"),
                             TraceLoggingValue(JsonEnumToString(settings.Type).c_str(), "settingsType"),
                             TraceLoggingValue(
@@ -781,7 +885,7 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetworkIntern
                         if (networkAlreadyExisted)
                         {
                             executionStep = "HcnOpenNetwork";
-                            network = wsl::core::networking::OpenNetwork(GetNatNetworkId(config.FirewallConfig.Enabled()));
+                            network = wsl::core::networking::OpenNetwork(config.NatNetworkId);
                         }
                         else
                         {
@@ -795,7 +899,7 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetworkIntern
                         // attempts. If reopening fails, leave network empty so the next attempt can recreate it.
                         executionStep = "HcnOpenNetwork";
                         auto previousNetwork = std::move(network);
-                        network = wsl::core::networking::OpenNetwork(GetNatNetworkId(config.FirewallConfig.Enabled()));
+                        network = wsl::core::networking::OpenNetwork(config.NatNetworkId);
                     }
 
                     executionStep = "HcnQueryNetworkProperties";
@@ -834,13 +938,12 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetworkIntern
 
             wil::unique_cotaskmem_string error;
             network.reset();
-            const auto result = HcnDeleteNetwork(GetNatNetworkId(config.FirewallConfig.Enabled()), &error);
+            const auto result = HcnDeleteNetwork(config.NatNetworkId, &error);
             THROW_IF_FAILED_MSG(result, "HcnDeleteNetwork %ls", error.get());
 
             // Let HNS choose a new range instead of reusing the saved, conflicting subnet.
             settings.Subnets.clear();
-            config.NatNetwork.clear();
-            config.NatGateway.clear();
+            config.ClearNatAddressSettings();
         }
     }
     catch (...)
