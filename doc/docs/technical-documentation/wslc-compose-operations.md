@@ -81,16 +81,19 @@ The supported document input contains exactly one document.
 | `Attach` | Documents or project key | Return discovered container identities. The operation does not establish terminal streams. |
 | `Stop` | Documents or project key | Stop discovered containers with their configured default signal and the supplied per-container timeout, accepting containers that are already stopped. |
 | `Kill` | Documents or project key | Send the supplied signal to discovered containers that are running. Results contain only the signaled containers. |
+| `Restart` | Documents or project key | Restart discovered containers with their configured default signal and the supplied per-container timeout. Stopped containers are started. |
 
-`Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
-`LONG_MAX`. `Kill` requires `WSLCComposeActionOptionsTypeKill`. All other actions
-require `WSLCComposeActionOptionsTypeNone`.
-`Start`, `Attach`, `Stop`, and `Kill` fail with `ERROR_NOT_FOUND` when no
-containers match. `Kill` succeeds with an empty result when containers match but
-none are running.
-`Stop` and `Kill` attempt the remaining containers after a container failure and
-retain the first such failure and its error details; cancellation can interrupt
-the loop.
+`Stop` and `Restart` require their matching options variant
+(`WSLCComposeActionOptionsTypeStop`, `WSLCComposeActionOptionsTypeRestart`) and a
+timeout no greater than `LONG_MAX`. `Kill` requires
+`WSLCComposeActionOptionsTypeKill`. All other actions require
+`WSLCComposeActionOptionsTypeNone`.
+`Start`, `Attach`, `Stop`, `Kill`, and `Restart` fail with `ERROR_NOT_FOUND` when
+no containers match. `Kill` succeeds with an empty result when containers match
+but none are running.
+`Stop`, `Kill`, and `Restart` attempt the remaining containers after a container
+failure and retain the first such failure and its error details; cancellation can
+interrupt the loop.
 Progress observer failures do not interrupt execution.
 
 Execution holds a per-project lock from discovery through final observation.

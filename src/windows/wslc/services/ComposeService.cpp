@@ -215,4 +215,11 @@ size_t ComposeService::Kill(Terminal&, models::Session& session, const models::C
     return Execute(session, project, WSLCComposeActionKill, cancelEvent, options).value.AffectedContainersCount;
 }
 
+void ComposeService::Restart(Terminal&, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent)
+{
+    WSLCComposeActionOptions options{.Type = WSLCComposeActionOptionsTypeRestart};
+    options.Value.Restart.TimeoutSeconds = timeout;
+    Execute(session, project, WSLCComposeActionRestart, cancelEvent, options);
+}
+
 } // namespace wsl::windows::wslc::services

@@ -3966,7 +3966,13 @@ try
 {
     auto sessionLifetime = ResolveSession();
     WSLCExecutionContext context(&m_session, WarningCallback);
+    return RestartImpl(Signal, TimeoutSeconds);
+}
+CATCH_RETURN();
 
+HRESULT WSLCContainer::RestartImpl(WSLCSignal Signal, LONG TimeoutSeconds)
+try
+{
     // Hold a VM lease across both phases: the container is not Running in between, so nothing else
     // keeps the VM alive.
     auto vmLease = m_session.Runtime().AcquireVmLease();

@@ -217,6 +217,17 @@ void KillCompose(CLIExecutionContext& context)
     }
 }
 
+void RestartCompose(CLIExecutionContext& context)
+{
+    constexpr LONG c_defaultTimeout = 10;
+    const LONG timeout = context.Args.Contains(ArgType::Time) ? context.Args.GetValue<ArgType::Time>() : c_defaultTimeout;
+    THROW_HR_IF(E_INVALIDARG, timeout < 0);
+
+    auto& session = context.Data.Get<Data::Session>();
+    ComposeService::Restart(
+        context.Terminal, session, context.Data.Get<Data::ComposeProject>(), static_cast<ULONG>(timeout), context.CreateCancelEvent());
+}
+
 void UpCompose(CLIExecutionContext& context)
 {
     auto& session = context.Data.Get<Data::Session>();

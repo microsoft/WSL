@@ -41,6 +41,7 @@ private:
 void AttachCompose(CLIExecutionContext& context);
 void CreateCompose(CLIExecutionContext& context);
 void KillCompose(CLIExecutionContext& context);
+void RestartCompose(CLIExecutionContext& context);
 void StartCompose(CLIExecutionContext& context);
 void StopCompose(CLIExecutionContext& context);
 void UpCompose(CLIExecutionContext& context);

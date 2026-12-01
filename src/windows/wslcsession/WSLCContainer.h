@@ -424,6 +424,7 @@ public:
     HRESULT StartImpl(WSLCContainerStartFlags Flags, const WSLCProcessStartOptions* StartOptions, IWSLCProcess** Process = nullptr);
     HRESULT StopImpl(WSLCSignal Signal, LONG TimeoutSeconds);
     HRESULT KillImpl(WSLCSignal Signal);
+    HRESULT RestartImpl(WSLCSignal Signal, LONG TimeoutSeconds);
     HRESULT DeleteImpl(WSLCDeleteFlags Flags);
     HRESULT GetStateImpl(WSLCContainerState* State);
     HRESULT GetIdImpl(WSLCContainerId Id);

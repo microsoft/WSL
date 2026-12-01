@@ -620,6 +620,7 @@ typedef enum _WSLCComposeAction
     WSLCComposeActionAttach,
     WSLCComposeActionStop,
     WSLCComposeActionKill,
+    WSLCComposeActionRestart,
 } WSLCComposeAction;
 
 typedef enum _WSLCComposeProjectType
@@ -649,7 +650,7 @@ typedef struct _WSLCComposeDocumentCollection
 
 typedef struct _WSLCComposeProject
 {
-    // Documents supports every action; ProjectKey supports Start, Attach, Stop, and Kill.
+    // Documents supports every action; ProjectKey supports Start, Attach, Stop, Kill, and Restart.
     // ProjectKey is the exact normalized project name within the owning WSLC session.
     WSLCComposeProjectType Type;
 
@@ -669,6 +670,7 @@ typedef enum _WSLCComposeActionOptionsType
     WSLCComposeActionOptionsTypeNone,
     WSLCComposeActionOptionsTypeStop,
     WSLCComposeActionOptionsTypeKill,
+    WSLCComposeActionOptionsTypeRestart,
 } WSLCComposeActionOptionsType;
 
 typedef struct _WSLCComposeStopOptions
@@ -681,9 +683,14 @@ typedef struct _WSLCComposeKillOptions
     WSLCSignal Signal;
 } WSLCComposeKillOptions;
 
+typedef struct _WSLCComposeRestartOptions
+{
+    ULONG TimeoutSeconds;
+} WSLCComposeRestartOptions;
+
 typedef struct _WSLCComposeActionOptions
 {
-    // Stop and Kill require their matching variant; every other action requires None.
+    // Stop, Kill, and Restart require their matching variant; every other action requires None.
     WSLCComposeActionOptionsType Type;
 
     [switch_type(WSLCComposeActionOptionsType), switch_is(Type)]
@@ -695,6 +702,8 @@ typedef struct _WSLCComposeActionOptions
         WSLCComposeStopOptions Stop;
         [case(WSLCComposeActionOptionsTypeKill)]
         WSLCComposeKillOptions Kill;
+        [case(WSLCComposeActionOptionsTypeRestart)]
+        WSLCComposeRestartOptions Restart;
         [default];
     } Value;
 } WSLCComposeActionOptions;
