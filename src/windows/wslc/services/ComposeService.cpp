@@ -19,6 +19,7 @@ Abstract:
 #include <array>
 #include <ComposeLabels.h>
 #include <relay.hpp>
+#include <set>
 #include <WSLCContainerEntry.h>
 #include <WSLCProcessLauncher.h>
 
@@ -309,6 +310,20 @@ std::string ComposeService::GetServiceName(const models::ContainerInformation& c
     }
 
     return {};
+}
+
+std::vector<std::string> ComposeService::ListServices(const std::vector<models::ContainerInformation>& containers)
+{
+    std::set<std::string> services;
+    for (const auto& container : containers)
+    {
+        if (auto service = GetServiceName(container); !service.empty())
+        {
+            services.insert(std::move(service));
+        }
+    }
+
+    return {services.begin(), services.end()};
 }
 
 } // namespace wsl::windows::wslc::services

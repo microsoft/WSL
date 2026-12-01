@@ -38,11 +38,25 @@ private:
     ComposeProjectSelection m_selection;
 };
 
+// Adds the project's containers to Data::Containers. Stopped containers are included when --all is
+// passed, or when the command has no --all argument and allByDefault is set.
+struct GetComposeContainers : public Task
+{
+    GetComposeContainers(bool allByDefault) : m_allByDefault(allByDefault)
+    {
+    }
+
+    void operator()(CLIExecutionContext& context) const override;
+
+private:
+    bool m_allByDefault;
+};
+
 void AttachCompose(CLIExecutionContext& context);
 void CreateCompose(CLIExecutionContext& context);
 void FormatComposeOutput(CLIExecutionContext& context);
+void FormatComposePsOutput(CLIExecutionContext& context);
 void GetComposeProjects(CLIExecutionContext& context);
-void PsCompose(CLIExecutionContext& context);
 void RemoveCompose(CLIExecutionContext& context);
 void StartCompose(CLIExecutionContext& context);
 void StopCompose(CLIExecutionContext& context);

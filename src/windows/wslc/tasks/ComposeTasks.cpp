@@ -274,35 +274,21 @@ void StopCompose(CLIExecutionContext& context)
         context.Terminal, session, context.Data.Get<Data::ComposeProject>(), static_cast<ULONG>(timeout), context.CreateCancelEvent());
 }
 
-void PsCompose(CLIExecutionContext& context)
-{
-    auto& session = context.Data.Get<Data::Session>();
-    const auto projectKey =
-        ComposeService::ResolveProjectKey(session, context.Data.Get<Data::ComposeProject>(), context.CreateCancelEvent());
+namespace {
 
-    const auto containers = ComposeService::ListContainers(session, projectKey, context.Args.GetValue<ArgType::All>());
-    const bool trunc = !context.Args.GetValue<ArgType::NoTrunc>();
-
-    if (context.Args.GetValue<ArgType::Services>())
+    TableData FormatComposeServices(const std::vector<ContainerInformation>& containers)
     {
-        std::set<std::string> services;
-        for (const auto& container : containers)
+        TableData table{Localization::WSLCCLI_TableHeaderService()};
+        table.ShowHeader = false;
+        for (const auto& service : ComposeService::ListServices(containers))
         {
-            if (auto service = ComposeService::GetServiceName(container); !service.empty())
-            {
-                services.insert(std::move(service));
-            }
+            table.AddRow({MultiByteToWide(service)});
         }
 
-        for (const auto& service : services)
-        {
-            context.Terminal.Output(L"{}\n", MultiByteToWide(service));
-        }
-
-        return;
+        return table;
     }
 
-    if (context.Args.GetValue<ArgType::Quiet>())
+    TableData FormatComposeContainerIds(const std::vector<ContainerInformation>& containers, bool trunc)
     {
         TableData table{Localization::WSLCCLI_TableHeaderContainerId()};
         table.ShowHeader = false;
@@ -312,13 +298,10 @@ void PsCompose(CLIExecutionContext& context)
             table.AddRow({MultiByteToWide(ToContainerOutput(container, trunc, FormatType::Table).ID)});
         }
 
-        context.Data.Add<Data::Table>(std::move(table));
-        return;
+        return table;
     }
 
-    switch (context.Args.GetValue<ArgType::Format>(FormatType::Table))
-    {
-    case FormatType::Json:
+    std::vector<std::wstring> FormatComposeContainersJson(const std::vector<ContainerInformation>& containers, bool trunc)
     {
         std::vector<std::wstring> json;
         json.reserve(containers.size());
@@ -329,10 +312,10 @@ void PsCompose(CLIExecutionContext& context)
             json.push_back(MultiByteToWide(entry.dump(c_jsonCompactIndent)));
         }
 
-        context.Data.Add<Data::Json>(std::move(json));
-        break;
+        return json;
     }
-    case FormatType::Table:
+
+    TableData FormatComposeContainersTable(const std::vector<ContainerInformation>& containers, bool trunc)
     {
         using enum ColumnOverflow;
 
@@ -363,9 +346,47 @@ void PsCompose(CLIExecutionContext& context)
             table.AddRow(std::move(row));
         }
 
-        context.Data.Add<Data::Table>(std::move(table));
-        break;
+        return table;
     }
+
+} // namespace
+
+void GetComposeContainers::operator()(CLIExecutionContext& context) const
+{
+    auto& session = context.Data.Get<Data::Session>();
+    const auto projectKey =
+        ComposeService::ResolveProjectKey(session, context.Data.Get<Data::ComposeProject>(), context.CreateCancelEvent());
+
+    const bool all = context.Args.GetValue<ArgType::All>(m_allByDefault);
+    context.Data.Add<Data::Containers>(ComposeService::ListContainers(session, projectKey, all));
+}
+
+void FormatComposePsOutput(CLIExecutionContext& context)
+{
+    WI_ASSERT(context.Data.Contains(Data::Containers));
+    const auto& containers = context.Data.Get<Data::Containers>();
+    const bool trunc = !context.Args.GetValue<ArgType::NoTrunc>();
+
+    if (context.Args.GetValue<ArgType::Services>())
+    {
+        context.Data.Add<Data::Table>(FormatComposeServices(containers));
+        return;
+    }
+
+    if (context.Args.GetValue<ArgType::Quiet>())
+    {
+        context.Data.Add<Data::Table>(FormatComposeContainerIds(containers, trunc));
+        return;
+    }
+
+    switch (context.Args.GetValue<ArgType::Format>(FormatType::Table))
+    {
+    case FormatType::Json:
+        context.Data.Add<Data::Json>(FormatComposeContainersJson(containers, trunc));
+        break;
+    case FormatType::Table:
+        context.Data.Add<Data::Table>(FormatComposeContainersTable(containers, trunc));
+        break;
     default:
         THROW_HR(E_UNEXPECTED);
     }

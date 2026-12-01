@@ -47,7 +47,11 @@ std::wstring ComposePsCommand::LongDescription() const
 
 void ComposePsCommand::ExecuteInternal(CLIExecutionContext& context) const
 {
-    context << ResolveSession << ResolveComposeProject(ComposeProjectSelection::NamePreferred) << PsCompose << PrintFormattedOutput;
+    context << ResolveSession                                                //
+            << ResolveComposeProject(ComposeProjectSelection::NamePreferred) //
+            << GetComposeContainers(false)                                   //
+            << FormatComposePsOutput                                         //
+            << PrintFormattedOutput;
 }
 
 } // namespace wsl::windows::wslc
