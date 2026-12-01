@@ -147,6 +147,10 @@ nlohmann::json ComputeContainerStatsJson(const wsl::windows::common::docker_sche
     };
 }
 
+} // namespace
+
+namespace wsl::windows::wslc::task {
+
 // Builds the representation of a container, shared by the table and json output so the two cannot
 // drift. Every value is emitted as a string apart from the platform object, and the id is truncated
 // unless --no-trunc is passed. RunningFor, Size and Status are the only fields that vary with the
@@ -179,10 +183,6 @@ ContainerOutputInformation ToContainerOutput(const ContainerInformation& contain
 
     return entry;
 }
-
-} // namespace
-
-namespace wsl::windows::wslc::task {
 
 using namespace wsl::windows::wslc::cli;
 using namespace wsl::windows::cli::table;

@@ -15,7 +15,9 @@ Abstract:
 #include "precomp.h"
 #include "ComposeService.h"
 #include "ConsoleService.h"
+#include "ContainerService.h"
 #include <array>
+#include <ComposeLabels.h>
 #include <relay.hpp>
 #include <WSLCContainerEntry.h>
 #include <WSLCProcessLauncher.h>
@@ -272,6 +274,41 @@ void ComposeService::Remove(Terminal& terminal, models::Session& session, const 
     {
         terminal.Info(L"{}\n", wsl::shared::Localization::WSLCCLI_ComposeNoStoppedContainers());
     }
+}
+
+std::string ComposeService::ResolveProjectKey(models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
+{
+    if (const auto* projectKey = std::get_if<std::string>(&project.Value))
+    {
+        return *projectKey;
+    }
+
+    return Execute(session, project, WSLCComposeActionValidate, cancelEvent).value.ProjectKey;
+}
+
+std::vector<models::ContainerInformation> ComposeService::ListContainers(models::Session& session, const std::string& projectKey, bool all)
+{
+    const std::vector<std::pair<std::string, std::string>> filters{
+        {"label", std::format("{}={}", wsl::windows::service::wslc::compose::label::c_project, projectKey)}};
+
+    auto containers = ContainerService::List(session, all, -1, filters);
+    std::ranges::sort(containers, {}, &models::ContainerInformation::Name);
+    return containers;
+}
+
+std::string ComposeService::GetServiceName(const models::ContainerInformation& container)
+{
+    // Labels are reported as a comma separated list of key=value pairs.
+    const auto prefix = std::format("{}=", wsl::windows::service::wslc::compose::label::c_service);
+    for (const auto& label : wsl::shared::string::Split(container.Labels, ','))
+    {
+        if (label.starts_with(prefix))
+        {
+            return label.substr(prefix.size());
+        }
+    }
+
+    return {};
 }
 
 } // namespace wsl::windows::wslc::services
