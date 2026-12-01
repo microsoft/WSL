@@ -283,15 +283,7 @@ void LogsCompose(CLIExecutionContext& context)
         return;
     }
 
-    // Zero means unset for Since, Until and Tail.
-    ComposeLogsOptions options;
-    options.Follow = context.Args.GetValue<ArgType::Follow>();
-    options.Timestamps = context.Args.GetValue<ArgType::Timestamps>();
-    options.Since = context.Args.Contains(ArgType::Since) ? context.Args.GetValue<ArgType::Since>() : 0;
-    options.Until = context.Args.Contains(ArgType::Until) ? context.Args.GetValue<ArgType::Until>() : 0;
-    options.Tail = context.Args.Contains(ArgType::Tail) ? context.Args.GetValue<ArgType::Tail>() : 0;
-
-    ComposeService::Logs(context.Data.Get<Data::Session>(), containers, options);
+    ComposeService::Logs(context.Data.Get<Data::Session>(), containers, GetLogsOptions(context));
 }
 
 namespace {

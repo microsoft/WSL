@@ -322,13 +322,9 @@ std::vector<std::string> ComposeService::ListServices(const std::vector<models::
     return {services.begin(), services.end()};
 }
 
-void ComposeService::Logs(models::Session& session, const std::vector<models::ContainerInformation>& containers, const ComposeLogsOptions& options)
+void ComposeService::Logs(models::Session& session, const std::vector<models::ContainerInformation>& containers, const models::ContainerLogsOptions& options)
 {
     [[maybe_unused]] auto operation = session.BeginContainerOperation();
-
-    WSLCLogsFlags flags = WSLCLogsFlagsNone;
-    WI_SetFlagIf(flags, WSLCLogsFlagsFollow, options.Follow);
-    WI_SetFlagIf(flags, WSLCLogsFlagsTimestamps, options.Timestamps);
 
     size_t width = 0;
     for (const auto& container : containers)
@@ -356,12 +352,9 @@ void ComposeService::Logs(models::Session& session, const std::vector<models::Co
     common::io::MultiHandleWait io;
     for (const auto& container : containers)
     {
-        wil::com_ptr<IWSLCContainer> containerInstance;
-        THROW_IF_FAILED(session.Get()->OpenContainer(container.Id.c_str(), &containerInstance));
-
         wsl::windows::common::wslutil::COMOutputHandle stdoutHandle;
         wsl::windows::common::wslutil::COMOutputHandle stderrHandle;
-        THROW_IF_FAILED(containerInstance->Logs(flags, &stdoutHandle, &stderrHandle, options.Since, options.Until, options.Tail));
+        ContainerService::OpenLogs(session, container.Id, options, stdoutHandle, stderrHandle);
 
         auto prefix = std::format("{:<{}} | ", container.Name, width);
         io.AddHandle(std::make_unique<common::io::LineBasedReadHandle>(
