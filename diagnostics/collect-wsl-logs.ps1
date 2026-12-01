@@ -4,7 +4,8 @@
 Param (
     $LogProfile = $null,
     [switch]$Dump = $false,
-    [switch]$RestartWslReproMode = $false
+    [switch]$RestartWslReproMode = $false,
+    [switch]$NoSanitize = $false
    )
 
 Set-StrictMode -Version Latest
@@ -85,12 +86,32 @@ function Collect-WindowsNetworkState {
     try { Get-NetUdpEndpoint | Out-File -FilePath "$Folder/Get-NetUdpEndpoint_$ReproStep.log" -Append } catch {}
 }
 
+function Get-UserAlias {
+    param (
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [Parameter(Mandatory = $true)]
+        [hashtable]$AliasMap
+    )
+
+    if (-not $AliasMap.ContainsKey($Name))
+    {
+        $AliasMap[$Name] = "User{0:D3}" -f ($AliasMap.Count + 1)
+    }
+
+    return $AliasMap[$Name]
+}
+
 function Remove-SensitiveUserInfo {
     param (
         [Parameter(Mandatory = $true)]
         [string]$FilePath,
+        [Parameter(Mandatory = $true)]
+        [hashtable]$AliasMap,
         [System.Text.Encoding]$Encoding = [System.Text.Encoding]::UTF8
     )
+
+    $ErrorActionPreference = 'Stop'
 
     if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf))
     {
@@ -107,18 +128,51 @@ function Remove-SensitiveUserInfo {
     if (-not [string]::IsNullOrEmpty($env:USERPROFILE))
     {
         $trimmedProfile = $env:USERPROFILE.TrimEnd('\', '/')
-        foreach ($profilePath in @($trimmedProfile, $trimmedProfile.Replace('\', '\\'), $trimmedProfile.Replace('\', '/')))
+        if ($trimmedProfile -notmatch '^[A-Za-z]:[\\/]+Users[\\/]+([^\\/]+)$')
         {
-            $pattern = [regex]::Escape($profilePath) + '(?=[\\/"]|\s|$)'
-            $content = [regex]::Replace($content, $pattern, '<USERPROFILE>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            $profileLeaf = Split-Path -Path $trimmedProfile -Leaf
+            $profileParent = Split-Path -Path $trimmedProfile -Parent
+            if (-not [string]::IsNullOrEmpty($profileLeaf) -and -not [string]::IsNullOrEmpty($profileParent))
+            {
+                $alias = Get-UserAlias -Name $profileLeaf -AliasMap $AliasMap
+                $profileVariants = @(
+                    @{ Source = $trimmedProfile; Target = "$profileParent\$alias" },
+                    @{ Source = $trimmedProfile.Replace('\', '\\'); Target = "$($profileParent.Replace('\', '\\'))\\$alias" },
+                    @{ Source = $trimmedProfile.Replace('\', '/'); Target = "$($profileParent.Replace('\', '/'))/$alias" }
+                )
+                foreach ($variant in $profileVariants)
+                {
+                    $pattern = [regex]::Escape($variant.Source) + '(?=[\\/"]|\r|\n|$)'
+                    $content = [regex]::Replace($content, $pattern, { param($m) $variant.Target }, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+                }
+            }
         }
     }
 
-    $content = [regex]::Replace($content, '([A-Za-z]:\\+Users\\+)([^\\"\r\n]+)', '${1}<USERNAME>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-    $content = [regex]::Replace($content, '([A-Za-z]:/+Users/+)([^/"\r\n]+)', '${1}<USERNAME>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    $userPathPattern = '([A-Za-z]:(?:\\+|/+)Users(?:\\+|/+))([^\\/"\r\n]+)'
+    $content = [regex]::Replace($content, $userPathPattern, {
+        param($match)
+        $prefix = $match.Groups[1].Value
+        $userName = $match.Groups[2].Value
+        $alias = Get-UserAlias -Name $userName -AliasMap $AliasMap
+        return "$prefix$alias"
+    }, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+
+    $attributes = [System.IO.File]::GetAttributes($resolvedPath)
+    if ($attributes -band [System.IO.FileAttributes]::ReadOnly)
+    {
+        [System.IO.File]::SetAttributes($resolvedPath, $attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly))
+    }
 
     [System.IO.File]::WriteAllText($resolvedPath, $content, $Encoding)
 }
+
+$sanitize = -not $NoSanitize
+if ($NoSanitize)
+{
+    Write-Warning "Sanitization is disabled (-NoSanitize). The collected archive may contain unredacted personal information."
+}
+$userAliasMap = @{}
 
 $folder = "WslLogs-" + (Get-Date -Format "yyyy-MM-dd_HH-mm-ss")
 mkdir -p $folder | Out-Null
@@ -175,6 +229,7 @@ WPRP profile        : $wprpProfileDisplay
 WPRP file           : $wprpFile
 Dump                : $Dump
 RestartWslReproMode : $RestartWslReproMode
+Sanitize            : $sanitize
 Collected           : $(Get-Date -Format "yyyy-MM-dd HH:mm:ss K")
 "@ | Out-File -FilePath "$folder/collection-info.txt" -Encoding utf8
 
@@ -216,13 +271,23 @@ if ($LogProfile -eq "networking")
 }
 
 reg.exe export HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Lxss $folder/HKCU.txt 2>&1 | Out-Null
-Remove-SensitiveUserInfo -FilePath "$folder/HKCU.txt" -Encoding ([System.Text.Encoding]::Unicode)
+if ($sanitize)
+{
+    Remove-SensitiveUserInfo -FilePath "$folder/HKCU.txt" -AliasMap $userAliasMap -Encoding ([System.Text.Encoding]::Unicode)
+}
 reg.exe export HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Lxss $folder/HKLM.txt 2>&1 | Out-Null
 reg.exe export HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\P9NP $folder/P9NP.txt 2>&1 | Out-Null
 reg.exe export HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\WinSock2 $folder/Winsock2.txt 2>&1 | Out-Null
 reg.exe export "HKEY_CLASSES_ROOT\CLSID\{e66b0f30-e7b4-4f8c-acfd-d100c46c6278}" $folder/wslsupport-proxy.txt 2>&1 | Out-Null
 reg.exe export "HKEY_CLASSES_ROOT\CLSID\{a9b7a1b9-0671-405c-95f1-e0612cb4ce7e}" $folder/wslsupport-impl.txt 2>&1 | Out-Null
-Get-ItemProperty -Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion" | Select-Object -Property * -ExcludeProperty RegisteredOwner, RegisteredOrganization > $folder/windows-version.txt
+if ($sanitize)
+{
+    Get-ItemProperty -Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion" | Select-Object -Property * -ExcludeProperty RegisteredOwner, RegisteredOrganization > $folder/windows-version.txt
+}
+else
+{
+    Get-ItemProperty -Path "Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion" > $folder/windows-version.txt
+}
 
 Get-Service wslservice -ErrorAction Ignore | Format-list * -Force  > $folder/wslservice.txt
 
@@ -230,7 +295,10 @@ $wslconfig = "$env:USERPROFILE/.wslconfig"
 if (Test-Path $wslconfig)
 {
     Copy-Item $wslconfig $folder | Out-Null
-    Remove-SensitiveUserInfo -FilePath "$folder/.wslconfig"
+    if ($sanitize)
+    {
+        Remove-SensitiveUserInfo -FilePath "$folder/.wslconfig" -AliasMap $userAliasMap
+    }
 }
 
 get-appxpackage MicrosoftCorporationII.WindowsSubsystemforLinux -ErrorAction Ignore > $folder/appxpackage.txt
