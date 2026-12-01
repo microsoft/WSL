@@ -23,6 +23,15 @@ namespace wsl::windows::wslc::services {
 
 using namespace wsl::windows::wslc::cli;
 
+struct ComposeLogsOptions
+{
+    bool Follow{};
+    bool Timestamps{};
+    LONGLONG Since{};
+    LONGLONG Until{};
+    ULONGLONG Tail{};
+};
+
 struct ComposeService
 {
     static std::wstring FormatProjectStatus(const WSLCComposeProjectSummary& project, models::FormatType format);
@@ -43,5 +52,6 @@ struct ComposeService
 
     // Returns the distinct service names of the containers, sorted.
     static std::vector<std::string> ListServices(const std::vector<models::ContainerInformation>& containers);
+    static void Logs(models::Session& session, const std::vector<models::ContainerInformation>& containers, const ComposeLogsOptions& options);
 };
 } // namespace wsl::windows::wslc::services

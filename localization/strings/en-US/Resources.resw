@@ -2796,6 +2796,12 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   <data name="WSLCCLI_ComposeNoStoppedContainers" xml:space="preserve">
     <value>No stopped containers</value>
   </data>
+  <data name="WSLCCLI_ComposeLogsDesc" xml:space="preserve">
+    <value>Show logs from a compose session.</value>
+  </data>
+  <data name="WSLCCLI_ComposeLogsLongDesc" xml:space="preserve">
+    <value>Show output from all containers in a compose session.</value>
+  </data>
   <data name="WSLCCLI_ComposePsDesc" xml:space="preserve">
     <value>List containers in a compose session.</value>
   </data>
