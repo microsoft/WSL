@@ -619,7 +619,17 @@ std::pair<ULONG, std::string> WSLCVirtualMachine::AttachDisk(_In_ PCWSTR Path, _
     std::string Device;
 
     // Delegate to IWSLCVirtualMachine for the privileged HCS operation
-    THROW_IF_FAILED(m_vm->AttachDisk(Path, ReadOnly, &Lun));
+    const auto result = m_vm->AttachDisk(Path, ReadOnly, &Lun);
+    if (FAILED(result))
+    {
+        // Forward the service's user-facing error (e.g. which disk failed to attach and why).
+        if (auto comError = wslutil::GetCOMErrorInfo(); comError && comError->Message)
+        {
+            THROW_HR_WITH_USER_ERROR(result, comError->Message.get());
+        }
+
+        THROW_HR(result);
+    }
 
     // Detach on failure so the service-side state stays consistent.
     auto detachOnFailure = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LOG_IF_FAILED(m_vm->DetachDisk(Lun)); });

@@ -5214,6 +5214,8 @@ sys.exit(1 if queries else 0)
         // Validate error paths.
         VERIFY_ARE_EQUAL(m_defaultSession->FormatVirtualDisk(L"DoesNotExist.vhdx"), E_INVALIDARG);
         VERIFY_ARE_EQUAL(m_defaultSession->FormatVirtualDisk(L"C:\\DoesNotExist.vhdx"), HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
+        ValidateCOMErrorMessage(wsl::shared::Localization::MessageFailedToAttachDisk(
+            L"C:\\DoesNotExist.vhdx", GetSystemErrorString(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))));
     }
 
     // Exercises behavior that all volume drivers must implement identically:
