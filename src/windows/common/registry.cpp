@@ -106,7 +106,8 @@ wil::unique_hkey wsl::windows::common::registry::OpenOrCreateDebugShellKey()
     // P blocks inherited permissions; only SYSTEM (SY) and Administrators (BA) get full key access (KA).
     // CI propagates these grants to subkeys.
     wil::unique_hlocal_security_descriptor descriptor;
-    THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)", SDDL_REVISION_1, &descriptor, nullptr));
+    THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"D:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)", SDDL_REVISION_1, &descriptor, nullptr));
 
     SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor.get(), FALSE};
 

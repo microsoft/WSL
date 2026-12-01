@@ -9638,11 +9638,21 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
         const auto tokenInfo = wil::get_token_information<TOKEN_USER>(token.get());
         const auto parent = registry::OpenLxssMachineKey();
+        const auto pipeName = wslutil::GetDebugShellPipeName(tokenInfo->User.Sid);
         {
             const auto key = registry::OpenKey(parent.get(), registry::c_debugShellKey, KEY_READ);
             VERIFY_IS_TRUE(registry::IsKeyVolatile(key.get()));
-            VERIFY_IS_FALSE(wslutil::GetDebugShellPipeName(tokenInfo->User.Sid).empty());
+            VERIFY_IS_FALSE(pipeName.empty());
         }
+
+        keepAlive.Reset();
+        WslShutdown();
+        VERIFY_IS_TRUE(wslutil::GetDebugShellPipeName(tokenInfo->User.Sid).empty());
+
+        keepAlive.Set();
+        const auto restartedPipeName = wslutil::GetDebugShellPipeName(tokenInfo->User.Sid);
+        VERIFY_IS_FALSE(restartedPipeName.empty());
+        VERIFY_ARE_NOT_EQUAL(pipeName, restartedPipeName);
 
         const auto nonElevatedToken = GetNonElevatedToken(TokenImpersonation);
         VERIFY_IS_FALSE(wsl::windows::common::security::IsTokenElevated(nonElevatedToken.get()));

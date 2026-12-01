@@ -1487,13 +1487,7 @@ int RunDebugShell()
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), pipePath.empty());
 
         pipe.reset(CreateFileW(
-            pipePath.c_str(),
-            GENERIC_READ | GENERIC_WRITE,
-            0,
-            nullptr,
-            OPEN_EXISTING,
-            FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
-            nullptr));
+            pipePath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr));
         THROW_LAST_ERROR_IF(!pipe);
     }
     catch (...)
