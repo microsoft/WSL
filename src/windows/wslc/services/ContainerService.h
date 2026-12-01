@@ -84,7 +84,14 @@ struct ContainerService
     static void CopyToContainer(models::Session& session, const std::string& id, const std::string& destPath, HANDLE inputHandle, ULONGLONG contentSize);
     static void CopyFromContainer(models::Session& session, const std::string& id, const std::string& srcPath, bool followLink, HANDLE outputHandle);
     static wsl::windows::common::wslc_schema::InspectContainer Inspect(models::Session& session, const std::string& id, bool size = false);
-    static void Logs(models::Session& session, const std::string& id, bool follow, bool timestamps, bool details, LONGLONG since, LONGLONG until, ULONGLONG tail = 0);
+    // Opens the container's log streams. The stderr handle stays empty for tty containers.
+    static void OpenLogs(
+        models::Session& session,
+        const std::string& id,
+        const models::ContainerLogsOptions& options,
+        wsl::windows::common::wslutil::COMOutputHandle& stdoutHandle,
+        wsl::windows::common::wslutil::COMOutputHandle& stderrHandle);
+    static void Logs(models::Session& session, const std::string& id, const models::ContainerLogsOptions& options);
     static wsl::windows::common::docker_schema::ContainerStats Stats(models::Session& session, const std::string& id);
     static models::PruneContainersResult Prune(models::Session& session, const std::vector<std::pair<std::string, std::string>>& filters);
 };
