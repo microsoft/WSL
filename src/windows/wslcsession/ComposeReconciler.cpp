@@ -265,6 +265,7 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ComposeReconciler::Kill(
         }
     }
 
+    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> signaled;
     HRESULT firstFailure = S_OK;
     for (size_t index = 0; index < running.size(); ++index)
     {
@@ -273,15 +274,33 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ComposeReconciler::Kill(
         ReportContainerProgress(progressReporter, cancellation, "kill", *container.Get(), index, running.size());
 
         const HRESULT result = container->KillImpl(signal);
-        // A container can exit between the state check and the signal.
-        if (result != WSLC_E_CONTAINER_NOT_RUNNING)
+        if (SUCCEEDED(result))
         {
-            RecordContainerFailure(result, firstFailure, primaryError);
+            signaled.push_back(container);
+            continue;
         }
+
+        // A container can exit, or exit and be removed, between the state check and the signal.
+        if (result == WSLC_E_CONTAINER_NOT_RUNNING)
+        {
+            continue;
+        }
+
+        if (result == WSLC_E_CONTAINER_DELETED || result == RPC_E_DISCONNECTED)
+        {
+            // A disconnected wrapper retains its terminal state; disconnection alone does not establish deletion.
+            WSLCContainerState state{};
+            if (SUCCEEDED(container->GetStateImpl(&state)) && state == WslcContainerStateDeleted)
+            {
+                continue;
+            }
+        }
+
+        RecordContainerFailure(result, firstFailure, primaryError);
     }
 
     THROW_IF_FAILED(firstFailure);
-    return running;
+    return signaled;
 }
 
 } // namespace wsl::windows::service::wslc
