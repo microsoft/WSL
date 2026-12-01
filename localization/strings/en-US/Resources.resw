@@ -2862,7 +2862,7 @@ Example: tar -cf - files | wslc container cp - CONTAINER:/path</value>
     <value>Start one or more stopped containers.</value>
   </data>
   <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
-    <value>You cannot start and attach multiple containers at once.</value>
+    <value>Multiple containers cannot be attached at once.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>Display container resource usage statistics.</value>
