@@ -71,9 +71,10 @@ The collection contains one or more documents, merged in order. Each document is
 validated on its own so errors name the document that contains them. Later
 documents override scalar settings and `command`, merge `environment` by
 variable name and `volumes` by container path, and append `ports` that are not
-already present. The `!reset` tag clears a setting or removes a service, and
-`!override` replaces a setting or service instead of merging it. Required
-settings such as `image` are checked after merging.
+already present. The `!reset` tag clears a setting, removes an environment
+variable, or removes a service or the whole `services` map, and `!override`
+replaces a setting, a service, or the whole `services` map instead of merging
+it. Required settings such as `image` are checked after merging.
 
 ## Actions and execution
 

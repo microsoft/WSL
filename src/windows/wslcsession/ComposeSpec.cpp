@@ -27,6 +27,29 @@ namespace {
         THROW_HR_WITH_USER_ERROR(E_INVALIDARG, message);
     }
 
+    enum class ComposeMergeMode
+    {
+        Merge,
+        Override,
+        Reset,
+    };
+
+    ComposeMergeMode GetMergeMode(const YAML::Node& node)
+    {
+        const auto& tag = node.Tag();
+        if (tag == "!reset")
+        {
+            return ComposeMergeMode::Reset;
+        }
+
+        if (tag == "!override")
+        {
+            return ComposeMergeMode::Override;
+        }
+
+        return ComposeMergeMode::Merge;
+    }
+
     std::vector<std::string> ParseComposeStringList(
         const std::filesystem::path& path, const std::string& serviceName, const YAML::Node& node, std::string_view property)
     {
@@ -81,7 +104,18 @@ namespace {
         result.reserve(node.size());
         for (const auto& entry : node)
         {
-            if (!entry.first.IsScalar() || (!entry.second.IsScalar() && !entry.second.IsNull()))
+            if (!entry.first.IsScalar())
+            {
+                ThrowInvalidComposeFile(Localization::MessageWslcComposeEnvironmentScalarsExpected(path.wstring(), serviceName));
+            }
+
+            // ApplyEnvironment removes variables tagged !reset.
+            if (GetMergeMode(entry.second) == ComposeMergeMode::Reset)
+            {
+                continue;
+            }
+
+            if (!entry.second.IsScalar() && !entry.second.IsNull())
             {
                 ThrowInvalidComposeFile(Localization::MessageWslcComposeEnvironmentScalarsExpected(path.wstring(), serviceName));
             }
@@ -173,29 +207,6 @@ namespace {
             .HostPort = parsePort(std::string_view{value}.substr(0, separator), true),
             .ContainerPort = parsePort(std::string_view{value}.substr(separator + 1), false),
         };
-    }
-
-    enum class ComposeMergeMode
-    {
-        Merge,
-        Override,
-        Reset,
-    };
-
-    ComposeMergeMode GetMergeMode(const YAML::Node& node)
-    {
-        const auto& tag = node.Tag();
-        if (tag == "!reset")
-        {
-            return ComposeMergeMode::Reset;
-        }
-
-        if (tag == "!override")
-        {
-            return ComposeMergeMode::Override;
-        }
-
-        return ComposeMergeMode::Merge;
     }
 
     // A service accumulated across documents, with the document that first defined it for error reporting.
@@ -299,6 +310,32 @@ namespace {
         }
     }
 
+    // Merges environment entries by name and removes variables tagged !reset.
+    void ApplyEnvironment(const std::filesystem::path& path, const std::string& serviceName, const YAML::Node& node, std::vector<std::string>& target)
+    {
+        ApplyList(
+            node,
+            target,
+            [&](const YAML::Node& environment) { return ParseComposeEnvironment(path, serviceName, environment); },
+            [](const std::string& entry) { return EnvironmentKey(entry); });
+
+        if (!node || !node.IsMap() || GetMergeMode(node) == ComposeMergeMode::Reset)
+        {
+            return;
+        }
+
+        for (const auto& entry : node)
+        {
+            if (GetMergeMode(entry.second) != ComposeMergeMode::Reset)
+            {
+                continue;
+            }
+
+            const auto name = entry.first.as<std::string>();
+            std::erase_if(target, [&](const std::string& value) { return EnvironmentKey(value) == name; });
+        }
+    }
+
     void ApplyComposeService(
         const std::filesystem::path& path,
         const std::filesystem::path& baseDirectory,
@@ -359,11 +396,7 @@ namespace {
             return ParseComposeStringList(path, serviceName, node, "command");
         });
 
-        ApplyList(
-            settings["environment"],
-            definition.Environment,
-            [&](const YAML::Node& node) { return ParseComposeEnvironment(path, serviceName, node); },
-            [](const std::string& entry) { return EnvironmentKey(entry); });
+        ApplyEnvironment(path, serviceName, settings["environment"], definition.Environment);
 
         ApplyList(
             settings["volumes"],
@@ -411,6 +444,17 @@ namespace {
 
         const auto servicesNode = root["services"];
         if (!servicesNode)
+        {
+            return;
+        }
+
+        const auto servicesMode = GetMergeMode(servicesNode);
+        if (servicesMode != ComposeMergeMode::Merge)
+        {
+            services.clear();
+        }
+
+        if (servicesMode == ComposeMergeMode::Reset)
         {
             return;
         }

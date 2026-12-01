@@ -1848,6 +1848,7 @@ secrets:
         const auto projectPath = std::filesystem::current_path() / projectName;
         const auto composePath = projectPath / "compose.yaml";
         const auto overridePath = projectPath / "overrides" / "override.yaml";
+        const auto resetPath = projectPath / "reset.yaml";
         const auto networkName = projectName + "_default";
         const std::array containerNames{projectName + "-added-1", projectName + "-replaced-1", projectName + "-web-1"};
 
@@ -1885,6 +1886,7 @@ secrets:
             "    environment:\n"
             "      KEEP: base\n"
             "      REPLACE: base\n"
+            "      RESET: base\n"
             "    volumes:\n"
             "      - ./base:/data\n"
             "      - ./keep:/keep:ro\n"
@@ -1917,7 +1919,9 @@ secrets:
             "  added:\n"
             "    image: alpine:latest\n");
 
-        ComposeRequestStorage request{std::vector{composePath, overridePath}, WSLCComposeActionCreate};
+        WriteFileContent(resetPath, "services:\n  web:\n    environment:\n      RESET: !reset null\n");
+
+        ComposeRequestStorage request{std::vector{composePath, overridePath, resetPath}, WSLCComposeActionCreate};
         const auto result = ExecuteCompose(*m_defaultSession, request);
 
         VERIFY_ARE_EQUAL(3u, result.value.AffectedContainersCount);
@@ -1943,6 +1947,7 @@ secrets:
         VERIFY_IS_TRUE(hasEnv(web, "REPLACE=override"));
         VERIFY_IS_TRUE(hasEnv(web, "ADDED=override"));
         VERIFY_IS_FALSE(hasEnv(web, "REPLACE=base"));
+        VERIFY_IS_FALSE(std::ranges::any_of(*web.Config.Env, [](const std::string& entry) { return entry.starts_with("RESET="); }));
 
         // Relative sources in every document resolve against the project directory.
         VERIFY_ARE_EQUAL(2u, web.Mounts.size());
@@ -2008,6 +2013,34 @@ secrets:
         WriteFileContent(overridePath, "services:\n  web:\n    image: alpine:latest\n");
         ComposeRequestStorage request{std::vector{composePath, overridePath}, WSLCComposeActionValidate};
         ExecuteCompose(*m_defaultSession, request);
+    }
+
+    TEST_METHOD(ComposeMultipleDocumentsServicesMergeTags)
+    {
+        const auto projectPath = std::filesystem::current_path() / "compose-services-merge-tags";
+        const auto composePath = projectPath / "compose.yaml";
+        const auto overridePath = projectPath / "compose.override.yaml";
+        VERIFY_IS_TRUE(std::filesystem::create_directory(projectPath));
+        auto cleanup = wil::scope_exit([&] {
+            std::error_code error;
+            std::filesystem::remove_all(projectPath, error);
+        });
+
+        // The base service has no image, so it fails validation unless the override drops it.
+        WriteFileContent(composePath, "services:\n  incomplete:\n    environment:\n      A: b\n");
+
+        WriteFileContent(overridePath, "services: !override\n  web:\n    image: alpine:latest\n");
+        ComposeRequestStorage overrideRequest{std::vector{composePath, overridePath}, WSLCComposeActionValidate};
+        ExecuteCompose(*m_defaultSession, overrideRequest);
+
+        WriteFileContent(overridePath, "services: !reset {}\n");
+        ComposeRequestStorage resetRequest{std::vector{composePath, overridePath}, WSLCComposeActionValidate};
+        const auto result = WaitForCompose(*m_defaultSession, resetRequest);
+        VERIFY_ARE_EQUAL(E_INVALIDARG, result.value.Result);
+        VERIFY_ARE_EQUAL(WSLCComposeOperationStatusFailed, result.value.Status);
+        VERIFY_IS_NOT_NULL(result.value.ErrorMessage);
+        VERIFY_ARE_EQUAL(
+            wsl::shared::Localization::MessageWslcComposeServicesMapExpected(composePath.wstring()), std::wstring{result.value.ErrorMessage});
     }
 
     TEST_METHOD(ComposeInvalidDocumentEnvelopeRejectedBeforeExecution)
