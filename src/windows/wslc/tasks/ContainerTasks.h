@@ -24,7 +24,6 @@ namespace wsl::windows::wslc::task {
 wsl::windows::wslc::models::ContainerOutputInformation ToContainerOutput(
     const wsl::windows::wslc::models::ContainerInformation& container, bool truncate, wsl::windows::wslc::models::FormatType format);
 
-// Reads the logs arguments. Arguments the command does not define resolve to their unset value.
 wsl::windows::wslc::models::ContainerLogsOptions GetLogsOptions(CLIExecutionContext& context);
 
 struct AttachContainer : public Task
