@@ -53,7 +53,6 @@ public:
     (_In_ USHORT HostPort, _In_ USHORT GuestPort, _In_ int Protocol, _In_ LPCSTR ListenAddress) override;
     IFACEMETHOD(GetTerminationReason)(_Out_ WSLCVirtualMachineTerminationReason* Reason, _Out_ LPWSTR* Details) override;
 
-    // ISupportErrorInfo: enables IErrorInfo marshaling across COM boundaries.
     IFACEMETHOD(InterfaceSupportsErrorInfo)(_In_ REFIID riid) override;
 
 private:
