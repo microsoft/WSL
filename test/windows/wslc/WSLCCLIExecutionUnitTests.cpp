@@ -1095,7 +1095,7 @@ class WSLCCLIExecutionUnitTests
 
     TEST_METHOD(ComposeProject_EnvironmentFiles)
     {
-        ScopedTempDirectory directory;
+        ScopedTempDirectory directory{L"ComposeProject_EnvironmentFiles"};
         const auto projectDirectory = directory.Path() / L"project";
         directory.AddFile(L"project\\compose.yml");
 
