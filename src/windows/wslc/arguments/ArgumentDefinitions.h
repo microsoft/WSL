@@ -47,6 +47,9 @@ _(CapAdd,           "cap-add",              NO_ALIAS,         Kind::Value,      
 _(CapDrop,          "cap-drop",             NO_ALIAS,         Kind::Value,      NoConversion, Localization::WSLCCLI_CapDropArgDescription()) \
 _(CIDFile,          "cidfile",              NO_ALIAS,         Kind::Value,      NoConversion, Localization::WSLCCLI_CIDFileArgDescription()) \
 _(Command,          "command",              NO_ALIAS,         Kind::Positional, NoConversion, Localization::WSLCCLI_CommandArgDescription()) \
+_(ComposeFile,      "file",                 L"f",             Kind::Value,      NoConversion, Localization::WSLCCLI_ComposeFileArgDescription()) \
+_(ComposeProjectDirectory, "project-directory", NO_ALIAS,     Kind::Value,      NoConversion, Localization::WSLCCLI_ComposeProjectDirectoryArgDescription()) \
+_(ComposeProjectName, "project-name",       L"p",             Kind::Value,      NoConversion, Localization::WSLCCLI_ComposeProjectNameArgDescription()) \
 _(ContainerId,      "container-id",         NO_ALIAS,         Kind::Positional, NoConversion, Localization::WSLCCLI_ContainerIdArgDescription()) \
 _(Cpus,             "cpus",                 NO_ALIAS,         Kind::Value,      int64_t,      Localization::WSLCCLI_CpusArgDescription()) \
 _(Force,            "force",                L"f",             Kind::Flag,       NoConversion, Localization::WSLCCLI_ForceArgDescription()) \
@@ -118,7 +121,6 @@ _(Password,         "password",             L"p",             Kind::Value,      
 _(PasswordStdin,    "password-stdin",       NO_ALIAS,         Kind::Flag,       NoConversion, Localization::WSLCCLI_LoginPasswordStdinArgDescription()) \
 _(Path,             "path",                 NO_ALIAS,         Kind::Positional, NoConversion, Localization::WSLCCLI_PathArgDescription()) \
 _(Progress,         "progress",             NO_ALIAS,         Kind::Value,      ProgressMode, Localization::WSLCCLI_ProgressArgDescription()) \
-_(Project,          "project",              NO_ALIAS,         Kind::Positional, NoConversion, Localization::WSLCCLI_ComposeProjectArgDescription()) \
 _(Publish,          "publish",              L"p",             Kind::Value,      NoConversion, Localization::WSLCCLI_PublishArgDescription()) \
 _(PublishAll,       "publish-all",          L"P",             Kind::Flag,       NoConversion, Localization::WSLCCLI_PublishAllArgDescription()) \
 _(Pull,             "pull",                 NO_ALIAS,         Kind::Value,      PullPolicy,   Localization::WSLCCLI_PullArgDescription()) \

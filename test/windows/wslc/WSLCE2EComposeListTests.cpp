@@ -56,7 +56,7 @@ services:
             AlpineTestImage().NameAndTag()));
         result.Verify({.Stderr = L"", .ExitCode = 0});
 
-        result = RunWslc(std::format(L"compose create \"{}\"", composePath.wstring()));
+        result = RunWslc(std::format(L"compose -f \"{}\" create", composePath.wstring()));
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
 
         result = RunWslc(L"compose list --format json");
@@ -72,7 +72,7 @@ services:
         VERIFY_ARE_EQUAL(std::string{"created(1)"}, project->Status);
         VERIFY_IS_FALSE(ContainsComposeProject(projects, WideToMultiByte(DockerProjectName)));
 
-        result = RunWslc(std::format(L"compose start {}", ProjectName));
+        result = RunWslc(std::format(L"compose -p {} start", ProjectName));
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
 
         result = RunWslc(L"compose ls --format json");
@@ -94,7 +94,7 @@ services:
         VERIFY_IS_TRUE(result.StdoutContainsSubstring(ProjectName));
         VERIFY_IS_TRUE(result.StdoutContainsSubstring(std::format(L"{}(1)", Localization::WSLCCLI_ContainerStateRunning())));
 
-        result = RunWslc(std::format(L"compose stop {}", ProjectName));
+        result = RunWslc(std::format(L"compose -p {} stop", ProjectName));
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
 
         result = RunWslc(L"compose list --all --format json");
@@ -146,9 +146,9 @@ services:
                 WideToMultiByte(SecondaryContainerName),
                 WideToMultiByte(AlpineTestImage().NameAndTag())));
 
-        auto result = RunWslc(std::format(L"compose create \"{}\"", composePath.wstring()));
+        auto result = RunWslc(std::format(L"compose -f \"{}\" create", composePath.wstring()));
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
-        result = RunWslc(std::format(L"compose start {}", ProjectName));
+        result = RunWslc(std::format(L"compose -p {} start", ProjectName));
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
         result = RunWslc(std::format(L"container stop {}", SecondaryContainerName));
         result.Verify({.Stderr = L"", .ExitCode = 0});
@@ -163,7 +163,7 @@ services:
             VERIFY_ARE_EQUAL(std::string{"exited(1), running(1)"}, project->Status);
         }
 
-        result = RunWslc(std::format(L"compose stop {}", ProjectName));
+        result = RunWslc(std::format(L"compose -p {} stop", ProjectName));
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
         result = RunWslc(L"compose list --format json");
         result.Verify({.Stderr = L"", .ExitCode = 0});

@@ -48,30 +48,30 @@ services:
                 WideToMultiByte(ContainerName),
                 WideToMultiByte(AlpineTestImage().NameAndTag())));
 
-        auto result = RunWslc(std::format(L"compose create \"{}\"", composePath.wstring()));
+        auto result = RunWslc(std::format(L"compose -f \"{}\" create", composePath.wstring()));
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
 
-        result = RunWslc(std::format(L"compose start \"{}\"", composePath.wstring()));
+        result = RunWslc(std::format(L"compose -f \"{}\" start", composePath.wstring()));
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
 
-        result = RunWslc(std::format(L"compose remove \"{}\"", composePath.wstring()));
+        result = RunWslc(std::format(L"compose -f \"{}\" remove", composePath.wstring()));
         result.Verify({.Stderr = wsl::shared::Localization::WSLCCLI_ComposeNoStoppedContainers() + L"\r\n", .ExitCode = 0});
         VerifyComposeProjectStatus(ProjectName, L"running(1)");
 
-        result = RunWslc(std::format(L"compose stop \"{}\"", composePath.wstring()));
+        result = RunWslc(std::format(L"compose -f \"{}\" stop", composePath.wstring()));
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
 
-        result = RunWslc(std::format(L"compose delete \"{}\"", composePath.wstring()));
+        result = RunWslc(std::format(L"compose -f \"{}\" delete", composePath.wstring()));
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
         VerifyComposeProjectAbsent(ProjectName);
 
-        result = RunWslc(std::format(L"compose create \"{}\"", composePath.wstring()));
+        result = RunWslc(std::format(L"compose -f \"{}\" create", composePath.wstring()));
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
         VerifyComposeProjectStatus(ProjectName, L"created(1)");
 
         VERIFY_IS_TRUE(std::filesystem::remove_all(projectDirectory) > 0);
 
-        result = RunWslc(std::format(L"compose rm {}", ProjectArgument));
+        result = RunWslc(std::format(L"compose -p {} rm", ProjectName));
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
         VerifyComposeProjectAbsent(ProjectName);
     }
@@ -84,7 +84,6 @@ private:
     }
 
     inline static const std::wstring ProjectName = L"wslc-e2e-compose-remove";
-    inline static const std::wstring ProjectArgument = L"WSLC-E2E-COMPOSE-REMOVE";
     inline static const std::wstring ContainerName = L"wslc-compose-remove-owned";
 };
 

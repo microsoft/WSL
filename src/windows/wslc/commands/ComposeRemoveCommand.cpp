@@ -23,13 +23,6 @@ using namespace wsl::shared;
 
 namespace wsl::windows::wslc {
 
-std::vector<Argument> ComposeRemoveCommand::GetArguments() const
-{
-    return {
-        Argument::Create(ArgType::Project, {.Required = true}),
-    };
-}
-
 std::wstring ComposeRemoveCommand::ShortDescription() const
 {
     return Localization::WSLCCLI_ComposeRemoveDesc();
@@ -42,7 +35,7 @@ std::wstring ComposeRemoveCommand::LongDescription() const
 
 void ComposeRemoveCommand::ExecuteInternal(CLIExecutionContext& context) const
 {
-    context << ResolveSession << RemoveCompose;
+    context << ResolveSession << ResolveComposeProject(ComposeProjectSelection::NameWithoutFiles) << RemoveCompose;
 }
 
 } // namespace wsl::windows::wslc

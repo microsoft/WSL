@@ -274,12 +274,12 @@ class WSLCCLICommandUnitTests
         VERIFY_ARE_EQUAL(ComposeStopCommand::CommandName, subcommands[5]->Name());
         VERIFY_ARE_EQUAL(ComposeUpCommand::CommandName, subcommands[6]->Name());
 
-        VERIFY_ARE_EQUAL(ArgType::Project, subcommands[0]->GetArguments()[0].Type());
-        VERIFY_ARE_EQUAL(ArgType::Path, subcommands[1]->GetArguments()[0].Type());
-        VERIFY_ARE_EQUAL(ArgType::Project, subcommands[3]->GetArguments()[0].Type());
-        VERIFY_ARE_EQUAL(ArgType::Project, subcommands[4]->GetArguments()[0].Type());
-        VERIFY_ARE_EQUAL(ArgType::Project, subcommands[5]->GetArguments()[0].Type());
-        VERIFY_ARE_EQUAL(ArgType::Path, subcommands[6]->GetArguments()[0].Type());
+        VERIFY_IS_TRUE(subcommands[0]->GetArguments().empty());
+        VERIFY_IS_TRUE(subcommands[1]->GetArguments().empty());
+        VERIFY_IS_TRUE(subcommands[3]->GetArguments().empty());
+        VERIFY_IS_TRUE(subcommands[4]->GetArguments().empty());
+        VERIFY_ARE_EQUAL(ArgType::Time, subcommands[5]->GetArguments()[0].Type());
+        VERIFY_IS_TRUE(subcommands[6]->GetArguments().empty());
         VERIFY_ARE_EQUAL(2u, subcommands[3]->Aliases().size());
         VERIFY_ARE_EQUAL(std::wstring_view{L"delete"}, subcommands[3]->Aliases()[0]);
         VERIFY_ARE_EQUAL(std::wstring_view{L"rm"}, subcommands[3]->Aliases()[1]);
