@@ -2856,10 +2856,13 @@ Példa: tar -cf - files | wslc container cp - CONTAINER:/path</value>
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>Indítson el egy tárolót.</value>
+    <value>Egy vagy több leállított tároló elindítása.</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>Elindít egy tárolót.</value>
+    <value>Egy vagy több leállított tároló elindítása.</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>Egyszerre több tároló nem csatolható.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>Tároló erőforrás-használati statisztikák megjelenítése.</value>
