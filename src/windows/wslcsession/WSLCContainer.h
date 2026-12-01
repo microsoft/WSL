@@ -423,6 +423,7 @@ public:
     // Internal entry points share the caller's execution context.
     HRESULT StartImpl(WSLCContainerStartFlags Flags, const WSLCProcessStartOptions* StartOptions, IWSLCProcess** Process = nullptr);
     HRESULT StopImpl(WSLCSignal Signal, LONG TimeoutSeconds);
+    HRESULT KillImpl(WSLCSignal Signal);
     HRESULT DeleteImpl(WSLCDeleteFlags Flags);
     HRESULT GetStateImpl(WSLCContainerState* State);
     HRESULT GetIdImpl(WSLCContainerId Id);
