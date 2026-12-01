@@ -172,7 +172,7 @@ if ($LogProfile -eq "networking")
     {
         # The WSL HNS network is created once per boot. Resetting it to collect network creation logs.
         # Note: The below HNS command applies only to WSL in NAT mode
-        Get-HnsNetwork | Where-Object {$_.Name -eq 'WSL' -Or $_.Name -eq 'WSL (Hyper-V firewall)'} | Remove-HnsNetwork
+        Get-HnsNetwork | Where-Object {$_.Name -eq 'WSL' -Or $_.Name -eq 'WSL (Hyper-V firewall)' -Or $_.Name -cmatch '^WSL(?:-Firewall)?-[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$'} | Remove-HnsNetwork
 
         # Stop WSL
         net.exe stop WslService
