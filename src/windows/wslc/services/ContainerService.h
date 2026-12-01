@@ -84,7 +84,6 @@ struct ContainerService
     static void CopyToContainer(models::Session& session, const std::string& id, const std::string& destPath, HANDLE inputHandle, ULONGLONG contentSize);
     static void CopyFromContainer(models::Session& session, const std::string& id, const std::string& srcPath, bool followLink, HANDLE outputHandle);
     static wsl::windows::common::wslc_schema::InspectContainer Inspect(models::Session& session, const std::string& id, bool size = false);
-    // Opens the container's log streams. The stderr handle stays empty for tty containers.
     static void OpenLogs(
         models::Session& session,
         const std::string& id,
