@@ -9395,7 +9395,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_IS_TRUE(std::filesystem::create_directory(directory));
         auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(directory); });
 
-        wil::unique_mutex mutex{L"Global\\WslInstallLog"};
+        wil::unique_mutex mutex{wsl::windows::common::install::c_installLogMutexName};
 
         // Windows mutexes are recursive, so try to lock it in a separate thread to verify that it's not locked.
         const auto verifyReleased = [&]() {

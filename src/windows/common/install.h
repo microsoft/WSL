@@ -17,6 +17,8 @@ Abstract:
 
 namespace wsl::windows::common::install {
 
+inline constexpr auto c_installLogMutexName = L"Global\\WslInstallLog";
+
 int CallMsiPackage();
 
 void MsiMessageCallback(INSTALLMESSAGE type, LPCWSTR message);

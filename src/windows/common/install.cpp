@@ -532,7 +532,7 @@ CATCH_LOG();
 void wsl::windows::common::install::WriteInstallLogImpl(const std::wstring& Path, const std::string& Content)
 {
     // Wait up to 10 seconds for the log file mutex
-    wil::unique_mutex mutex{L"Global\\WslInstallLog"};
+    wil::unique_mutex mutex{c_installLogMutexName};
     auto lock = mutex.acquire(nullptr, 10 * 1000);
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_TIMEOUT), !lock);
 
