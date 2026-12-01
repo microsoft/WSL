@@ -70,6 +70,12 @@ struct ComposeRequestStorage
         request.ActionOptions.Value.Stop.TimeoutSeconds = timeout;
     }
 
+    void SetKillSignal(WSLCSignal signal)
+    {
+        request.ActionOptions.Type = WSLCComposeActionOptionsTypeKill;
+        request.ActionOptions.Value.Kill.Signal = signal;
+    }
+
     void SetProjectDirectory(std::filesystem::path directory)
     {
         projectDirectory = std::move(directory);
@@ -1420,6 +1426,39 @@ services:
                 VERIFY_ARE_EQUAL(WSLC_E_CONTAINER_NOT_FOUND, m_defaultSession->OpenContainer(id.c_str(), &reopened));
             }
         }
+    }
+
+    TEST_METHOD(ComposeKillSignalsOnlyRunningContainers)
+    {
+        const std::string projectKey = "compose-kill";
+        const auto createContainer = [&](const char* number, bool start) {
+            WSLCContainerLauncher launcher(
+                "alpine:latest", std::format("{}-service-{}", projectKey, number), {"/bin/cat"}, {}, "host", WSLCProcessFlagsStdin);
+            launcher.AddLabel("com.microsoft.wslc.compose.project", projectKey);
+            launcher.AddLabel("com.microsoft.wslc.compose.service", "service");
+            launcher.AddLabel("com.microsoft.wslc.compose.container-number", number);
+            launcher.AddLabel("com.microsoft.wslc.compose.metadata-version", "1");
+            launcher.SetContainerFlags(WSLCContainerFlagsInit);
+            return start ? launcher.Launch(*m_defaultSession) : launcher.Create(*m_defaultSession);
+        };
+
+        auto running = createContainer("1", true);
+        auto process = running.GetInitProcess();
+        auto created = createContainer("2", false);
+
+        ComposeRequestStorage request{projectKey, WSLCComposeActionKill};
+        request.SetKillSignal(WSLCSignalSIGHUP);
+        const auto result = ExecuteCompose(*m_defaultSession, request);
+        VERIFY_ARE_EQUAL(WSLCSignalSIGHUP + 128, process.Wait(c_waitTimeoutMs));
+        VERIFY_ARE_EQUAL(1u, result.value.AffectedContainersCount);
+        VERIFY_ARE_EQUAL(running.Id(), std::string{result.value.AffectedContainers[0].Id});
+
+        const auto secondResult = ExecuteCompose(*m_defaultSession, request);
+        VERIFY_ARE_EQUAL(0u, secondResult.value.AffectedContainersCount);
+
+        WSLCContainerState state{};
+        VERIFY_SUCCEEDED(created.Get().GetState(&state));
+        VERIFY_ARE_EQUAL(WslcContainerStateCreated, state);
     }
 
     TEST_METHOD(ComposeDiscoveryValidatesAndSortsContainerNumbers)

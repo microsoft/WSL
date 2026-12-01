@@ -22,6 +22,9 @@ WSLCComposeOperation::Request WSLCComposeOperation::CaptureRequest(const WSLCCom
     case WSLCComposeActionStop:
         THROW_HR_IF(E_INVALIDARG, request.ActionOptions.Type != WSLCComposeActionOptionsTypeStop);
         break;
+    case WSLCComposeActionKill:
+        THROW_HR_IF(E_INVALIDARG, request.ActionOptions.Type != WSLCComposeActionOptionsTypeKill);
+        break;
     case WSLCComposeActionValidate:
     case WSLCComposeActionCreate:
     case WSLCComposeActionUp:

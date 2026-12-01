@@ -206,6 +206,17 @@ void StopCompose(CLIExecutionContext& context)
         context.Terminal, session, context.Data.Get<Data::ComposeProject>(), static_cast<ULONG>(timeout), context.CreateCancelEvent());
 }
 
+void KillCompose(CLIExecutionContext& context)
+{
+    const auto signal = context.Args.GetValue<ArgType::Signal>(WSLCSignalSIGKILL);
+
+    auto& session = context.Data.Get<Data::Session>();
+    if (ComposeService::Kill(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), signal, context.CreateCancelEvent()) == 0)
+    {
+        context.Terminal.Warn(L"{}\n", Localization::WSLCCLI_ComposeKillNoContainers());
+    }
+}
+
 void UpCompose(CLIExecutionContext& context)
 {
     auto& session = context.Data.Get<Data::Session>();
