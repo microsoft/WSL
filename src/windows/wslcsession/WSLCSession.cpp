@@ -703,16 +703,22 @@ void WSLCSession::ConfigureStorage(const WSLCSessionInitSettings& Settings, PSID
         }
     });
 
-    std::error_code existsError;
-    const bool vhdExists = std::filesystem::exists(m_storageVhdPath, existsError);
-    THROW_IF_WIN32_ERROR_MSG(existsError.value(), "exists failed for %ls", m_storageVhdPath.c_str());
+    auto result =
+        wil::ResultFromException([&]() { diskDevice = m_runtime.Vm().AttachDisk(m_storageVhdPath.c_str(), false).second; });
 
-    if (vhdExists)
+    if (FAILED(result))
     {
-        diskDevice = m_runtime.Vm().AttachDisk(m_storageVhdPath.c_str(), false).second;
-    }
-    else
-    {
+        THROW_HR_IF_MSG(
+            result,
+            result != HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND) && result != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND),
+            "Failed to attach vhd: %ls",
+            m_storageVhdPath.c_str());
+
+        if (auto* context = ExecutionContext::Current())
+        {
+            context->ClearError();
+        }
+
         // No existing VHD — this is a new session. Reject if the caller forbade creation.
         THROW_HR_WITH_USER_ERROR_IF(
             HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND),

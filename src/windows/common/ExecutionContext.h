@@ -140,6 +140,8 @@ public:
 
     const std::optional<Error>& ReportedError() const noexcept;
 
+    void ClearError() noexcept;
+
     void SetErrorStringImpl(std::wstring&& string, std::wstring&& source);
 
     ULONGLONG CurrentContext() const noexcept;
