@@ -102,6 +102,54 @@ function Get-UserAlias {
     return $AliasMap[$Name]
 }
 
+function Protect-UserText {
+    param (
+        [Parameter(Mandatory = $true)]
+        [AllowEmptyString()]
+        [string]$Text,
+        [Parameter(Mandatory = $true)]
+        [hashtable]$AliasMap
+    )
+
+    if ([string]::IsNullOrEmpty($Text))
+    {
+        return $Text
+    }
+
+    if (-not [string]::IsNullOrEmpty($env:USERPROFILE))
+    {
+        $trimmedProfile = $env:USERPROFILE.TrimEnd('\', '/')
+        if ($trimmedProfile -notmatch '^[A-Za-z]:[\\/]+Users[\\/]+([^\\/]+)$')
+        {
+            $profileLeaf = Split-Path -Path $trimmedProfile -Leaf
+            $profileParent = Split-Path -Path $trimmedProfile -Parent
+            if (-not [string]::IsNullOrEmpty($profileLeaf) -and -not [string]::IsNullOrEmpty($profileParent))
+            {
+                $alias = Get-UserAlias -Name $profileLeaf -AliasMap $AliasMap
+                $profileVariants = @(
+                    @{ Source = $trimmedProfile; Target = "$profileParent\$alias" },
+                    @{ Source = $trimmedProfile.Replace('\', '\\'); Target = "$($profileParent.Replace('\', '\\'))\\$alias" },
+                    @{ Source = $trimmedProfile.Replace('\', '/'); Target = "$($profileParent.Replace('\', '/'))/$alias" }
+                )
+                foreach ($variant in $profileVariants)
+                {
+                    $pattern = [regex]::Escape($variant.Source) + '(?=[\\/"]|[ \t]*(?:[#;\r\n\0]|$))'
+                    $Text = [regex]::Replace($Text, $pattern, { param($m) $variant.Target }, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+                }
+            }
+        }
+    }
+
+    $userPathPattern = '([A-Za-z]:(?:\\+|/+)Users(?:\\+|/+))([^\\/"\r\n\0]+)'
+    return [regex]::Replace($Text, $userPathPattern, {
+        param($match)
+        $prefix = $match.Groups[1].Value
+        $userName = $match.Groups[2].Value
+        $alias = Get-UserAlias -Name $userName -AliasMap $AliasMap
+        return "$prefix$alias"
+    }, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+}
+
 function Remove-SensitiveUserInfo {
     param (
         [Parameter(Mandatory = $true)]
@@ -125,38 +173,36 @@ function Remove-SensitiveUserInfo {
         return
     }
 
-    if (-not [string]::IsNullOrEmpty($env:USERPROFILE))
-    {
-        $trimmedProfile = $env:USERPROFILE.TrimEnd('\', '/')
-        if ($trimmedProfile -notmatch '^[A-Za-z]:[\\/]+Users[\\/]+([^\\/]+)$')
-        {
-            $profileLeaf = Split-Path -Path $trimmedProfile -Leaf
-            $profileParent = Split-Path -Path $trimmedProfile -Parent
-            if (-not [string]::IsNullOrEmpty($profileLeaf) -and -not [string]::IsNullOrEmpty($profileParent))
-            {
-                $alias = Get-UserAlias -Name $profileLeaf -AliasMap $AliasMap
-                $profileVariants = @(
-                    @{ Source = $trimmedProfile; Target = "$profileParent\$alias" },
-                    @{ Source = $trimmedProfile.Replace('\', '\\'); Target = "$($profileParent.Replace('\', '\\'))\\$alias" },
-                    @{ Source = $trimmedProfile.Replace('\', '/'); Target = "$($profileParent.Replace('\', '/'))/$alias" }
-                )
-                foreach ($variant in $profileVariants)
-                {
-                    $pattern = [regex]::Escape($variant.Source) + '(?=[\\/"]|\r|\n|$)'
-                    $content = [regex]::Replace($content, $pattern, { param($m) $variant.Target }, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-                }
-            }
-        }
-    }
+    $content = Protect-UserText -Text $content -AliasMap $AliasMap
 
-    $userPathPattern = '([A-Za-z]:(?:\\+|/+)Users(?:\\+|/+))([^\\/"\r\n]+)'
-    $content = [regex]::Replace($content, $userPathPattern, {
+    $hexStringPattern = '=(hex\((?:2|7)\):)([0-9a-fA-F,]+(?:\\\r?\n[ \t]*[0-9a-fA-F,]+)*)'
+    $content = [regex]::Replace($content, $hexStringPattern, {
         param($match)
         $prefix = $match.Groups[1].Value
-        $userName = $match.Groups[2].Value
-        $alias = Get-UserAlias -Name $userName -AliasMap $AliasMap
-        return "$prefix$alias"
-    }, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        $hexBody = $match.Groups[2].Value -replace '\\\r?\n[ \t]*', ''
+        $tokens = $hexBody.Split(',', [System.StringSplitOptions]::RemoveEmptyEntries)
+        if ($tokens.Length -eq 0 -or ($tokens.Length % 2) -ne 0)
+        {
+            return $match.Value
+        }
+
+        $bytes = [byte[]]::new($tokens.Length)
+        for ($i = 0; $i -lt $tokens.Length; $i++)
+        {
+            $bytes[$i] = [System.Convert]::ToByte($tokens[$i], 16)
+        }
+
+        $decoded = [System.Text.Encoding]::Unicode.GetString($bytes)
+        $sanitized = Protect-UserText -Text $decoded -AliasMap $AliasMap
+        if ($sanitized -eq $decoded)
+        {
+            return $match.Value
+        }
+
+        $reencoded = [System.Text.Encoding]::Unicode.GetBytes($sanitized)
+        $hexOut = ($reencoded | ForEach-Object { $_.ToString('x2') }) -join ','
+        return "=$prefix$hexOut"
+    })
 
     $attributes = [System.IO.File]::GetAttributes($resolvedPath)
     if ($attributes -band [System.IO.FileAttributes]::ReadOnly)
