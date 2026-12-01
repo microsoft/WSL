@@ -32,5 +32,6 @@ struct ComposeService
 
     // Returns the number of running containers that were signaled.
     static size_t Kill(Terminal& terminal, models::Session& session, const models::ComposeProject& project, WSLCSignal signal, HANDLE cancelEvent);
+    static void Restart(Terminal& terminal, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent);
 };
 } // namespace wsl::windows::wslc::services

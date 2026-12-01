@@ -105,6 +105,11 @@ ComposeExecutionResult ComposeReconciler::Execute(
         containers = Kill(containers, actionOptions.Value.Kill.Signal, cancellation, progressReporter, primaryError);
         break;
 
+    case WSLCComposeActionRestart:
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), containers.empty());
+        Restart(containers, actionOptions.Value.Restart.TimeoutSeconds, cancellation, progressReporter, primaryError);
+        break;
+
     case WSLCComposeActionValidate:
     default:
         THROW_HR(E_INVALIDARG);
@@ -301,6 +306,28 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ComposeReconciler::Kill(
 
     THROW_IF_FAILED(firstFailure);
     return signaled;
+}
+
+void ComposeReconciler::Restart(
+    const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
+    ULONG timeout,
+    const ComposeCancellation& cancellation,
+    const ComposeProgressReporter& progressReporter,
+    std::optional<wsl::windows::common::Error>& primaryError)
+{
+    THROW_HR_IF(E_INVALIDARG, timeout > LONG_MAX);
+
+    HRESULT firstFailure = S_OK;
+    for (size_t index = 0; index < containers.size(); ++index)
+    {
+        cancellation.Check();
+        const auto& container = containers[index];
+        ReportContainerProgress(progressReporter, cancellation, "restart", *container.Get(), index, containers.size());
+
+        RecordContainerFailure(container->RestartImpl(WSLCSignalNone, static_cast<LONG>(timeout)), firstFailure, primaryError);
+    }
+
+    THROW_IF_FAILED(firstFailure);
 }
 
 } // namespace wsl::windows::service::wslc

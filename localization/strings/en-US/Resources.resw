@@ -2747,6 +2747,12 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   <data name="WSLCCLI_ComposeKillNoContainers" xml:space="preserve">
     <value>No container to kill.</value>
   </data>
+  <data name="WSLCCLI_ComposeRestartDesc" xml:space="preserve">
+    <value>Restart a compose session.</value>
+  </data>
+  <data name="WSLCCLI_ComposeRestartLongDesc" xml:space="preserve">
+    <value>Restart all containers in a compose session.</value>
+  </data>
   <data name="WSLCCLI_ComposeFileArgDescription" xml:space="preserve">
     <value>Compose configuration files</value>
   </data>
