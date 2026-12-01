@@ -40,10 +40,9 @@ namespace {
     class ScopedTempDirectory
     {
     public:
-        ScopedTempDirectory()
+        explicit ScopedTempDirectory(std::wstring_view identifier)
         {
-            m_path = std::filesystem::temp_directory_path() /
-                     (L"wslc_ut_compose_" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(++s_counter));
+            m_path = std::filesystem::temp_directory_path() / (std::wstring{L"wslc_ut_"} + std::wstring{identifier});
             std::filesystem::remove_all(m_path);
             std::filesystem::create_directories(m_path);
             m_path = std::filesystem::canonical(m_path);
@@ -74,7 +73,6 @@ namespace {
 
     private:
         std::filesystem::path m_path;
-        static inline int s_counter = 0;
     };
 
     wsl::windows::wslc::models::ComposeProject ResolveProject(
@@ -981,7 +979,7 @@ class WSLCCLIExecutionUnitTests
 
     TEST_METHOD(ComposeProject_DiscoversFileInParentDirectory)
     {
-        ScopedTempDirectory directory;
+        ScopedTempDirectory directory{L"ComposeProject_DiscoversFileInParentDirectory"};
         const auto composeFile = directory.AddFile(L"compose.yaml");
         directory.AddFile(L"docker-compose.yml");
         const auto workingDirectory = directory.Path() / L"sub" / L"deeper";
@@ -998,13 +996,13 @@ class WSLCCLIExecutionUnitTests
 
     TEST_METHOD(ComposeProject_DiscoveryFailures)
     {
-        ScopedTempDirectory directory;
+        ScopedTempDirectory directory{L"ComposeProject_DiscoveryFailures"};
         VerifyResolveFails({L"compose", L"up"}, task::ComposeProjectSelection::Files, directory.Path(), HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
     }
 
     TEST_METHOD(ComposeProject_DiscoversOverrideFile)
     {
-        ScopedTempDirectory directory;
+        ScopedTempDirectory directory{L"ComposeProject_DiscoversOverrideFile"};
         const auto composeFile = directory.AddFile(L"compose.yml");
         const auto overrideFile = directory.AddFile(L"compose.override.yml");
 
@@ -1018,7 +1016,7 @@ class WSLCCLIExecutionUnitTests
 
     TEST_METHOD(ComposeProject_ExplicitFileResolvesAgainstCurrentDirectory)
     {
-        ScopedTempDirectory directory;
+        ScopedTempDirectory directory{L"ComposeProject_ExplicitFileResolvesAgainstCurrentDirectory"};
 
         const auto project =
             ResolveProject({L"compose", L"-f", L"sub\\app.yml", L"create"}, task::ComposeProjectSelection::Files, directory.Path());
@@ -1031,7 +1029,7 @@ class WSLCCLIExecutionUnitTests
 
     TEST_METHOD(ComposeProject_ProjectDirectory)
     {
-        ScopedTempDirectory directory;
+        ScopedTempDirectory directory{L"ComposeProject_ProjectDirectory"};
         const auto composeFile = directory.AddFile(L"project\\compose.yml");
         const auto projectDirectory = directory.Path() / L"project";
         const auto otherDirectory = directory.Path() / L"other";
@@ -1052,15 +1050,38 @@ class WSLCCLIExecutionUnitTests
         VERIFY_ARE_EQUAL(projectDirectory.wstring(), ProjectFiles(project).ProjectDirectory.wstring());
     }
 
+    TEST_METHOD(ComposeProject_DriveRelativeProjectDirectory)
+    {
+        ScopedTempDirectory directory{L"ComposeProject_DriveRelativeProjectDirectory"};
+        const auto composeFile = directory.AddFile(L"project\\compose.yml");
+        const auto projectDirectory = directory.Path() / L"project";
+
+        auto rootName = directory.Path().root_name().wstring();
+        VERIFY_ARE_EQUAL(2u, rootName.size());
+
+        // Both letter cases of the current drive must resolve against the current directory.
+        for (const wchar_t drive : {static_cast<wchar_t>(towlower(rootName[0])), static_cast<wchar_t>(towupper(rootName[0]))})
+        {
+            const auto driveRelative = std::wstring{drive} + L":project";
+            auto project = ResolveProject(
+                {L"compose", L"--project-directory", driveRelative, L"up"}, task::ComposeProjectSelection::Files, directory.Path());
+
+            const auto& files = ProjectFiles(project);
+            VERIFY_IS_TRUE(files.ProjectDirectory.is_absolute());
+            VERIFY_ARE_EQUAL(projectDirectory.wstring(), files.ProjectDirectory.wstring());
+            VERIFY_ARE_EQUAL(composeFile.wstring(), files.Files[0].wstring());
+        }
+    }
+
     TEST_METHOD(ComposeProject_StdinFileNotImplemented)
     {
-        ScopedTempDirectory directory;
+        ScopedTempDirectory directory{L"ComposeProject_StdinFileNotImplemented"};
         VerifyResolveFails({L"compose", L"-f", L"-", L"up"}, task::ComposeProjectSelection::Files, directory.Path(), E_NOTIMPL);
     }
 
     TEST_METHOD(ComposeProject_MultipleFilesPreserveOrder)
     {
-        ScopedTempDirectory directory;
+        ScopedTempDirectory directory{L"ComposeProject_MultipleFilesPreserveOrder"};
 
         const auto project = ResolveProject(
             {L"compose", L"-f", L"b.yml", L"-f", L"sub\\a.yml", L"up"}, task::ComposeProjectSelection::Files, directory.Path());
@@ -1107,7 +1128,7 @@ class WSLCCLIExecutionUnitTests
 
     TEST_METHOD(ComposeProject_NameSelection)
     {
-        ScopedTempDirectory directory;
+        ScopedTempDirectory directory{L"ComposeProject_NameSelection"};
         directory.AddFile(L"compose.yml");
 
         auto project =
@@ -1139,7 +1160,7 @@ class WSLCCLIExecutionUnitTests
 
     TEST_METHOD(ComposeProject_InvalidName)
     {
-        ScopedTempDirectory directory;
+        ScopedTempDirectory directory{L"ComposeProject_InvalidName"};
         directory.AddFile(L"compose.yml");
 
         for (const auto& name : {std::wstring{L"Proj"}, std::wstring{L"_proj"}, std::wstring{L"pro.j"}, std::wstring(256, L'a')})
