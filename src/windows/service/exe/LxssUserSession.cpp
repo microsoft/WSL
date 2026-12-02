@@ -3740,9 +3740,7 @@ void LxssUserSessionImpl::_ProcessImportResultMessage(
         {
             if (Message.TerminalProfileIndex != 0)
             {
-                const auto terminalProfileSpan = Span.subspan(Message.TerminalProfileIndex, Message.TerminalProfileSize);
-                const std::string_view terminalProfile(
-                    reinterpret_cast<const char*>(terminalProfileSpan.data()), terminalProfileSpan.size());
+                const auto terminalProfile = wsl::shared::string::FromSpan(Span, Message.TerminalProfileIndex, Message.TerminalProfileSize);
                 _CreateTerminalProfile(terminalProfile, iconPath, Configuration, Registration);
             }
             else
