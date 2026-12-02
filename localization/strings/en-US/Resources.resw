@@ -2874,10 +2874,6 @@ For privacy information about this product please visit https://aka.ms/privacy.<
     <value>The Compose file '{0}' is invalid: the '{1}' service has an empty container name.</value>
     <comment>{Locked="{0}"}{Locked="{1}"}File paths and service names should not be translated</comment>
   </data>
-  <data name="MessageWslcComposeServiceImageEmpty" xml:space="preserve">
-    <value>The Compose file '{0}' is invalid: the '{1}' service has an empty image.</value>
-    <comment>{Locked="{0}"}{Locked="{1}"}File paths and service names should not be translated</comment>
-  </data>
   <data name="MessageWslcComposeWorkingDirectoryInvalid" xml:space="preserve">
     <value>The Compose file '{0}' is invalid: the 'working_dir' property for service '{1}' must be an absolute Linux path string.</value>
     <comment>{Locked="{0}"}{Locked="{1}"}{Locked="working_dir"}File paths, service names, and the property name should not be translated</comment>
