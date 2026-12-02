@@ -23,11 +23,13 @@ Abstract:
 #include "ConsoleProgressBar.h"
 #include "ExecutionContext.h"
 #include "MsiQuery.h"
+#include "WindowsUpdateIntegration.h"
 
 using winrt::Windows::Foundation::Uri;
 using winrt::Windows::Management::Deployment::DeploymentOptions;
 using wsl::shared::Localization;
 using wsl::windows::common::Context;
+using wsl::windows::common::WindowsUpdateContext;
 using namespace wsl::windows::common::registry;
 using namespace wsl::windows::common::wslutil;
 using namespace wsl::windows::common::install;
@@ -77,6 +79,32 @@ bool PromptForKeyPressWithTimeout()
     return waitResult == std::future_status::ready && future.get();
 }
 
+int UpdateViaWindowsUpdateFallback()
+{
+    PrintMessage(Localization::MessageGitHubRateLimitedFallback());
+
+    int exitCode = -1;
+    try
+    {
+        if (wsl::windows::common::security::IsTokenElevated(wil::open_current_access_token().get()))
+        {
+            exitCode = UpdateViaWindowsUpdate();
+        }
+        else
+        {
+            exitCode = LaunchElevated(WSL_UPDATE_ARG L" " WSL_UPDATE_ARG_WINDOWS_UPDATE_OPTION_LONG);
+        }
+    }
+    CATCH_LOG()
+
+    if (exitCode == 0)
+    {
+        return 0;
+    }
+
+    THROW_HR_WITH_USER_ERROR(WSL_E_GITHUB_RATE_LIMITED, Localization::MessageGitHubRateLimited());
+}
+
 int UpdatePackageImpl(bool preRelease, bool repair, bool callerOwnsProcess)
 {
     if (!repair && callerOwnsProcess)
@@ -84,24 +112,47 @@ int UpdatePackageImpl(bool preRelease, bool repair, bool callerOwnsProcess)
         PrintMessage(Localization::MessageCheckingForUpdates());
     }
 
-    auto [version, release] = GetLatestGitHubRelease(preRelease);
-
-    if (!repair && ParseWslPackageVersion(version) <= wsl::shared::PackageVersion)
+    bool rateLimited = false;
+    bool msiInstall = false;
+    std::wstring downloadPath;
+    try
     {
+        const auto [version, release] = GetLatestGitHubRelease(preRelease);
+
+        if (!repair && ParseWslPackageVersion(version) <= wsl::shared::PackageVersion)
+        {
+            if (callerOwnsProcess)
+            {
+                PrintMessage(Localization::MessageUpdateNotNeeded());
+            }
+            return 0;
+        }
+
         if (callerOwnsProcess)
         {
-            PrintMessage(Localization::MessageUpdateNotNeeded());
+            PrintMessage(Localization::MessageUpdatingToVersion(version.c_str()));
         }
-        return 0;
-    }
 
-    if (callerOwnsProcess)
+        msiInstall = wsl::shared::string::EndsWith<wchar_t>(release.name, L".msi");
+        downloadPath = DownloadGitHubReleaseAsset(release, callerOwnsProcess);
+    }
+    catch (...)
     {
-        PrintMessage(Localization::MessageUpdatingToVersion(version.c_str()));
+        // Windows Update doesn't offer pre-release versions or repairs and requires elevation, so only fall back for
+        // interactive updates.
+        if (wil::ResultFromCaughtException() != WSL_E_GITHUB_RATE_LIMITED || preRelease || repair || !callerOwnsProcess)
+        {
+            throw;
+        }
+
+        rateLimited = true;
     }
 
-    const bool msiInstall = wsl::shared::string::EndsWith<wchar_t>(release.name, L".msi");
-    const auto downloadPath = DownloadFile(release.url, release.name, callerOwnsProcess);
+    if (rateLimited)
+    {
+        return UpdateViaWindowsUpdateFallback();
+    }
+
     if (msiInstall)
     {
         auto logFile = std::filesystem::temp_directory_path() / L"wsl-install-logs.txt";
@@ -380,6 +431,26 @@ int wsl::windows::common::install::UpdatePackage(bool PreRelease, bool Repair, b
         // Rethrowing via WIL is required for the error context to be properly set in case a winrt exception was thrown.
         THROW_HR(wil::ResultFromCaughtException());
     }
+}
+
+int wsl::windows::common::install::UpdateViaWindowsUpdate()
+{
+    wsl::windows::common::ConsoleProgressBar progressBar;
+    auto clearProgress = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&progressBar]() { progressBar.Clear(); });
+
+    WindowsUpdateContext context;
+    context.RunUpdateFlow(WindowsUpdateContext::UpdateOptions::EnsureProductRegistration, [&progressBar](uint32_t percent) {
+        progressBar.Print(percent, 100);
+    });
+
+    clearProgress.reset();
+
+    if (context.GetUpdateCount() == 0)
+    {
+        PrintMessage(Localization::MessageUpdateNotNeeded());
+    }
+
+    return 0;
 }
 
 UINT wsl::windows::common::install::UpgradeViaMsi(

@@ -30,7 +30,12 @@ Process::Process(winrt::Microsoft::WSL::Containers::ProcessSettings const& setti
     if (m_settings)
     {
         m_outputMode = GetImplementation(m_settings)->OutputMode();
-        ApplyCallbacksToSettings();
+
+        // Materialize the settings now so they can no longer be changed once an Event mode process is created from them.
+        if (m_outputMode == ProcessOutputMode::Event)
+        {
+            GetStructPointer(m_settings);
+        }
     }
 }
 
@@ -41,34 +46,19 @@ Process::Process(winrt::Microsoft::WSL::Containers::ProcessOutputMode outputMode
     // WslcSetContainerInitProcessIOCallbacks using the OutputCallback/ExitCallback statics.
 }
 
-void Process::ApplyCallbacksToSettings()
+void Process::StartWaitingForExit()
 {
-    // Callbacks are only used with OutputMode::Event.
-    // Stream and Discard modes use the exit event path (StartWaitingForExitAsync).
-    if (m_outputMode != ProcessOutputMode::Event)
+    // Event mode receives exit notifications through the native callback.
+    if (m_outputMode == ProcessOutputMode::Event)
     {
         return;
     }
 
-    auto settingsPtr = GetStructPointer(m_settings);
-
-    WslcProcessCallbacks callbacks = GetEventCallbacks();
-    winrt::check_hresult(WslcSetProcessSettingsCallbacks(settingsPtr, &callbacks, this));
-}
-
-void Process::StartWaitingForExit()
-{
     m_waitForExitAction = StartWaitingForExitAsync();
 }
 
 winrt::Windows::Foundation::IAsyncAction Process::StartWaitingForExitAsync()
 {
-    // Event mode uses the exit callback set in ApplyCallbacksToSettings; no need to wait here.
-    if (m_outputMode == ProcessOutputMode::Event)
-    {
-        co_return;
-    }
-
     wil::unique_handle exitEventHandle;
     winrt::check_hresult(WslcGetProcessExitEvent(ToHandle(), exitEventHandle.put()));
 
@@ -118,8 +108,17 @@ void Process::Start()
 {
     EnsureCanStart();
 
+    // ProcessSettings can be shared by several processes, so callbacks are set on a per-process copy.
+    // The copy references storage owned by m_settings, which is kept alive until the process is created.
+    WslcProcessSettings settings = *GetStructPointer(m_settings);
+    if (m_outputMode == ProcessOutputMode::Event)
+    {
+        auto callbacks = GetEventCallbacks();
+        winrt::check_hresult(WslcSetProcessSettingsCallbacks(&settings, &callbacks, this));
+    }
+
     wil::unique_cotaskmem_string errorMessage;
-    auto hr = WslcCreateContainerProcess(GetHandle(m_container), GetStructPointer(m_settings), m_process.put(), errorMessage.put());
+    auto hr = WslcCreateContainerProcess(GetHandle(m_container), &settings, m_process.put(), errorMessage.put());
     THROW_MSG_IF_FAILED(hr, errorMessage);
 
     m_container = nullptr;
@@ -279,17 +278,33 @@ void Process::Close()
     if (m_waitForExitAction)
     {
         m_waitForExitAction.Cancel();
-        m_waitForExitAction = nullptr;
     }
 
-    // Methods called after Close() will fail due to EnsureStarted().
-    m_process.reset();
+    // EnsureStarted() rejects native operations after a successful release clears the process handle.
+    if (m_process)
+    {
+        winrt::check_hresult(WslcReleaseProcess(m_process.get()));
+        std::ignore = m_process.release();
+    }
+
+    m_waitForExitAction = nullptr;
 }
 
-void Process::final_release(std::unique_ptr<Process> self)
+void Process::final_release(std::unique_ptr<Process> self) noexcept
 {
-    // Ensure cleanup when refcount drops to zero even if Close() was not called explicitly.
-    self->Close();
+    // Clean up when the last reference is released, including clients that omit Close().
+    try
+    {
+        self->Close();
+        return;
+    }
+    catch (winrt::hresult_error const& error)
+    {
+        FAIL_FAST_HR_IF(static_cast<HRESULT>(error.code()), error.code() != HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
+    }
+
+    // Defer cleanup to a worker that can wait for the IO callback to return.
+    ReleaseOnBackgroundThread(std::move(self));
 }
 
 } // namespace winrt::Microsoft::WSL::Containers::implementation

@@ -37,12 +37,13 @@ struct Container : ContainerT<Container>
     winrt::Microsoft::WSL::Containers::ContainerState State();
 
     void Close();
-    static void final_release(std::unique_ptr<Container> self);
+    static void final_release(std::unique_ptr<Container> self) noexcept;
 
     WslcContainer ToHandle();
 
 private:
     void EnsureNotClosed() const;
+    void RegisterInitProcessCallbacks();
 
     winrt::com_ptr<implementation::Process> m_initProcess;
     bool m_opened = false;

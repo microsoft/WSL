@@ -37,6 +37,7 @@ Abstract:
 #include "CommandLine.h"
 #include "retryshared.h"
 #include "RingBuffer.h"
+#include "socket.hpp"
 
 #define LXSST_TEST_USERNAME L"kerneltest"
 
@@ -535,7 +536,7 @@ class UnitTests
 
     WSL2_TEST_METHOD(SystemdKillInitTerminatesDistro)
     {
-        WslConfigChange config(LxssGenerateTestConfig() + L"[general]\ninstanceIdleTimeout=-1");
+        WslConfigChange config(LxssGenerateTestConfig({.instanceIdleTimeout = -1}));
         auto revert = EnableSystemd("initTimeout=0");
         // Wait for systemd to start
         VERIFY_NO_THROW(wsl::shared::retry::RetryWithTimeout<void>(
@@ -1504,6 +1505,11 @@ class UnitTests
 
         validateEnv({{L"a", L"C:\\Users;C:\\Windows\\System32"}, {L"WSLENV", L"a/w"}}, {{L"a", L""}});
 
+        validateEnv(
+            {{L"a", std::format(L"\\\\wsl.localhost\\{}\\tmp\\escaped\uf05cpath;C:\\Windows", LXSS_DISTRO_NAME_TEST_L)},
+             {L"WSLENV", L"a/lp"}},
+            {{L"a", L"/tmp/escaped\\path:/mnt/c/Windows"}});
+
         auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
             THROW_LAST_ERROR_IF(!SetEnvironmentVariable(L"Empty", nullptr));
             THROW_LAST_ERROR_IF(!SetEnvironmentVariable(L"WSLENV", nullptr));
@@ -1513,6 +1519,12 @@ class UnitTests
         THROW_LAST_ERROR_IF(!SetEnvironmentVariable(L"WSLENV", L"Empty/u"));
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"[ -z ${Empty+x} ]"), (DWORD)1);
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"[ -z ${SanityCheck+x} ]"), (DWORD)0);
+
+        const ScopedEnvVariable inherited(L"WSLENV_CASE_TEST", L"inherited");
+        VerifyOutput(L"-e env WSLENV=wslenv_case_test/w wslenv_case_test= cmd.exe /d /c set WSLENV_CASE_TEST", L"", 1);
+        VerifyOutput(
+            L"-e env WSLENV=wslenv_case_test/w wslenv_case_test=updated cmd.exe /d /c set WSLENV_CASE_TEST",
+            L"WSLENV_CASE_TEST=updated\r\n");
     }
 
     static void ValidateErrorMessage(
@@ -2131,6 +2143,12 @@ Usage:
             -1);
     }
 
+    static void VerifySwapSize(LPCWSTR Expected)
+    {
+        const auto [output, error] = LxsstuLaunchWslAndCaptureOutput(L"swapon | awk 'END {print $3}'");
+        VERIFY_ARE_EQUAL(std::wstring{Expected} + L"\n", output);
+    }
+
     WSL2_TEST_METHOD(TestExistingSwapVhd)
     {
         // Create a 100MB swap vhdx.
@@ -2153,20 +2171,42 @@ Usage:
         const auto escapedSwapVhd = std::regex_replace(swapVhd, std::wregex(L"\\\\"), L"\\\\");
         WslConfigChange configChange(LxssGenerateTestConfig() + L"\nswap=256MB\nswapFile=" + escapedSwapVhd);
 
-        auto validateSwapSize = [](LPCWSTR Expected) {
-            auto [output, _] = LxsstuLaunchWslAndCaptureOutput(L"swapon | awk 'END {print $3}'");
-
-            VERIFY_ARE_EQUAL(Expected + std::wstring(L"\n"), output);
-        };
-
-        validateSwapSize(L"256M");
+        VerifySwapSize(L"256M");
 
         // Validate that the vhdx is resized correctly if the swap size changes
         configChange.Update(LxssGenerateTestConfig() + L"\nswap=200MB\nswapFile=" + escapedSwapVhd);
-        validateSwapSize(L"200M");
+        VerifySwapSize(L"200M");
 
         WslShutdown();
+        VERIFY_IS_TRUE(std::filesystem::exists(swapVhd));
         VerifyNoVmAccessToVhd(swapVhd.c_str());
+    }
+
+    WSL2_TEST_METHOD(DefaultSwapFile)
+    {
+        WslConfigChange configChange(LxssGenerateTestConfig({.vmIdleTimeout = 60000}) + L"\nswap=256MB\n");
+        const auto swapPath = wsl::windows::common::helpers::GetVmTempPath(GetCurrentProcessToken()) / L"swap.vhdx";
+        const auto tokenUser = wil::get_token_information<TOKEN_USER>(GetCurrentProcessToken());
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+            WslShutdown();
+            DeleteFileW(swapPath.c_str());
+        });
+
+        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--list --quiet"), 0u);
+        for (const bool existingSwap : {false, true})
+        {
+            if (existingSwap)
+            {
+                wil::CreateDirectoryDeep(swapPath.parent_path().c_str());
+                wsl::core::filesystem::CreateVhd(swapPath.c_str(), 100 * _1MB, tokenUser->User.Sid, false, false);
+            }
+
+            VerifySwapSize(L"256M");
+            VERIFY_IS_TRUE(std::filesystem::exists(swapPath));
+
+            WslShutdown();
+            VERIFY_IS_FALSE(std::filesystem::exists(swapPath));
+        }
     }
 
     TEST_METHOD(InitDoesntBlockSignals)
@@ -2405,17 +2445,17 @@ Usage:
                 ? std::format(L"wsl: {}\r\n", wsl::shared::Localization::MessageDnsTunnelingDisabled())
                 : L"";
 
-        validateWarnings(L"a=b", std::format(L"wsl: Unknown key 'wsl2.a' in {}:22\r\n", wslConfigPath));
-        validateWarnings(L"[=b", std::format(L"wsl: Invalid section name in {}:22\r\n", wslConfigPath));
+        validateWarnings(L"a=b", std::format(L"wsl: Unknown key 'wsl2.a' in {}:24\r\n", wslConfigPath));
+        validateWarnings(L"[=b", std::format(L"wsl: Invalid section name in {}:24\r\n", wslConfigPath));
 
         validateWarnings(
             L"dhcpTimeout=NotANumber",
-            std::format(L"wsl: Invalid integer value 'NotANumber' for key 'wsl2.dhcpTimeout' in {}:22\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid integer value 'NotANumber' for key 'wsl2.dhcpTimeout' in {}:24\r\n", wslConfigPath));
 
-        validateWarnings(L"ipv6=NotABoolean", std::format(L"wsl: Invalid boolean value 'NotABoolean' for key 'wsl2.ipv6' in {}:22\r\n", wslConfigPath));
+        validateWarnings(L"ipv6=NotABoolean", std::format(L"wsl: Invalid boolean value 'NotABoolean' for key 'wsl2.ipv6' in {}:24\r\n", wslConfigPath));
 
-        validateWarnings(L"[sectionNotComplete", std::format(L"wsl: Expected ']' in {}:22\r\n", wslConfigPath));
-        validateWarnings(L"NoEqual", std::format(L"wsl: Expected '=' in {}:22\r\n", wslConfigPath));
+        validateWarnings(L"[sectionNotComplete", std::format(L"wsl: Expected ']' in {}:24\r\n", wslConfigPath));
+        validateWarnings(L"NoEqual", std::format(L"wsl: Expected '=' in {}:24\r\n", wslConfigPath));
         validateWarnings(
             L"networkingMode=InvalidMode",
             std::format(L"wsl: Invalid value 'InvalidMode' for config key 'wsl2.networkingMode' in {}:2 (Valid values: Bridged, Consomme, Mirrored, Nat, None, VirtioProxy)\r\n", wslConfigPath),
@@ -2428,20 +2468,20 @@ Usage:
             L"wsl: Failed to create the swap disk in 'C:\\DoesNotExist\\swap.vhdx': The system cannot find the path "
             L"specified. \r\n");
 
-        validateWarnings(L"\nswap=/", std::format(L"wsl: Invalid memory string '/' for .wslconfig entry 'wsl2.swap' in {}:23\r\n", wslConfigPath));
+        validateWarnings(L"\nswap=/", std::format(L"wsl: Invalid memory string '/' for .wslconfig entry 'wsl2.swap' in {}:25\r\n", wslConfigPath));
         validateWarnings(L"\nswap=0GB", L"");
-        validateWarnings(L"\nswap=0foo", std::format(L"wsl: Invalid memory string '0foo' for .wslconfig entry 'wsl2.swap' in {}:23\r\n", wslConfigPath));
+        validateWarnings(L"\nswap=0foo", std::format(L"wsl: Invalid memory string '0foo' for .wslconfig entry 'wsl2.swap' in {}:25\r\n", wslConfigPath));
         validateWarnings(L"safeMode=true", L"wsl: SAFE MODE ENABLED - many features will be disabled\r\n", L"[wsl2]\n");
-        validateWarnings(L"processors=", std::format(L"wsl: Invalid integer value '' for key 'wsl2.processors' in {}:22\r\n", wslConfigPath));
-        validateWarnings(L"memory=", std::format(L"wsl: Invalid memory string '' for .wslconfig entry 'wsl2.memory' in {}:22\r\n", wslConfigPath));
-        validateWarnings(L"debugConsole=", std::format(L"wsl: Invalid boolean value '' for key 'wsl2.debugConsole' in {}:22\r\n", wslConfigPath));
+        validateWarnings(L"processors=", std::format(L"wsl: Invalid integer value '' for key 'wsl2.processors' in {}:24\r\n", wslConfigPath));
+        validateWarnings(L"memory=", std::format(L"wsl: Invalid memory string '' for .wslconfig entry 'wsl2.memory' in {}:24\r\n", wslConfigPath));
+        validateWarnings(L"debugConsole=", std::format(L"wsl: Invalid boolean value '' for key 'wsl2.debugConsole' in {}:24\r\n", wslConfigPath));
         validateWarnings(
             L"networkingMode=",
-            std::format(L"wsl: Invalid value '' for config key 'wsl2.networkingMode' in {}:22 (Valid values: Bridged, Consomme, Mirrored, Nat, None, VirtioProxy)\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid value '' for config key 'wsl2.networkingMode' in {}:24 (Valid values: Bridged, Consomme, Mirrored, Nat, None, VirtioProxy)\r\n", wslConfigPath));
 
         validateWarnings(
             L"ipv6=true\nipv6=false",
-            std::format(L"wsl: Duplicated config key 'wsl2.ipv6' in {}:23 (Conflicting key: 'wsl2.ipv6' in {}:22)\r\n", wslConfigPath, wslConfigPath));
+            std::format(L"wsl: Duplicated config key 'wsl2.ipv6' in {}:25 (Conflicting key: 'wsl2.ipv6' in {}:24)\r\n", wslConfigPath, wslConfigPath));
 
         validateWarnings(
             L"networkingMode=NAT\n[experimental]\nnetworkingMode=Mirrored",
@@ -2494,17 +2534,17 @@ Usage:
 
                 validateWarnings(
                     L"[experimental]\ndnsTunneling=true\ndnsTunnelingIpAddress=1.2.3",
-                    std::format(L"wsl: Invalid IP value '1.2.3' for key 'experimental.dnsTunnelingIpAddress' in {}:24\r\n", wslConfigPath));
+                    std::format(L"wsl: Invalid IP value '1.2.3' for key 'experimental.dnsTunnelingIpAddress' in {}:26\r\n", wslConfigPath));
             }
         }
 
         validateWarnings(
             L"[experimental]\nignoredPorts=NotANumber",
-            std::format(L"wsl: Invalid integer value 'NotANumber' for key 'experimental.ignoredPorts' in {}:23\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid integer value 'NotANumber' for key 'experimental.ignoredPorts' in {}:25\r\n", wslConfigPath));
 
         validateWarnings(
             L"[experimental]\nignoredPorts=65536",
-            std::format(L"wsl: Invalid integer value '65536' for key 'experimental.ignoredPorts' in {}:23\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid integer value '65536' for key 'experimental.ignoredPorts' in {}:25\r\n", wslConfigPath));
 
         // Verify experimental.swiotlb parsing and validation.
         //
@@ -2522,7 +2562,7 @@ Usage:
         // Malformed values are rejected by the parser; only the parser warning is reported.
         validateWarnings(
             L"[experimental]\nswiotlb=garbage",
-            std::format(L"wsl: Invalid memory string 'garbage' for .wslconfig entry 'experimental.swiotlb' in {}:23\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid memory string 'garbage' for .wslconfig entry 'experimental.swiotlb' in {}:25\r\n", wslConfigPath));
 
         // Verify that the vhdSize setting is parsed correctly.
         validateWarnings(L"[wsl2]\ndefaultVhdSize=64GB\n", L"");
@@ -5206,10 +5246,21 @@ VERSION_ID="Invalid|Format"
         });
 
         RegistryKeyChange<DWORD> runOOBE(lxssKey.get(), testDistroIdString.c_str(), L"RunOOBE", 1);
-        const RegistryKeyChange<DWORD> defaultUid(lxssKey.get(), testDistroIdString.c_str(), L"DefaultUid", 0);
+        RegistryKeyChange<DWORD> defaultUid(lxssKey.get(), testDistroIdString.c_str(), L"DefaultUid", 0);
 
-        auto validateOutput = [](LPCWSTR Cmd, LPCWSTR ExpectedOutput, LPCWSTR ExpectedWarnings = L"", DWORD ExpectedExitCode = 0) {
+        auto validateOutput = [](LPCWSTR Cmd,
+                                 LPCWSTR ExpectedOutput,
+                                 LPCWSTR ExpectedWarnings = L"",
+                                 DWORD ExpectedExitCode = 0,
+                                 std::string_view Input = "") {
             auto [read, write] = CreateSubprocessPipe(true, false);
+            if (!Input.empty())
+            {
+                DWORD written = 0;
+                VERIFY_WIN32_BOOL_SUCCEEDED(WriteFile(write.get(), Input.data(), static_cast<DWORD>(Input.size()), &written, nullptr));
+                VERIFY_ARE_EQUAL(static_cast<DWORD>(Input.size()), written);
+            }
+
             write.reset();
 
             wsl::windows::common::SubProcess process(nullptr, LxssGenerateWslCommandLine(Cmd).c_str());
@@ -5334,6 +5385,18 @@ VERSION_ID="Invalid|Format"
                 testFilePathWindows.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
             VERIFY_IS_TRUE(file.is_valid());
             validateOutput(std::format(L"stat -c %u {}", testFilePathLinux).c_str(), L"1010\n");
+        }
+
+        {
+            runOOBE.Set(1);
+            defaultUid.Set(0);
+            distributionconf.SetContent(L"[oobe]\ncommand = /bin/bash -c 'echo OOBE'\ndefaultUid = 1010\n");
+            TerminateDistribution();
+
+            validateOutput(L"--user root", L"OOBE\n0\n", L"", 0, "id -u\n");
+            VERIFY_ARE_EQUAL(0, runOOBE.Get());
+            VERIFY_ARE_EQUAL(1010, defaultUid.Get());
+            validateOutput(L"id -u", L"1010\n");
         }
 
         if (LxsstuVmMode())
@@ -5790,13 +5853,13 @@ VERSION_ID="Invalid|Format"
                 DistroFileChange distributionconf(L"/etc/wsl-distribution.conf", false);
                 distributionconf.SetContent(Manifest);
                 WslShutdown();
-                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--export test_distro {} --format vhd", VhdName)), 0L);
+                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--export test_distro \"{}\" --format vhd", VhdName)), 0L);
             };
 
             auto InstallFromVhd =
                 [](LPCWSTR DistroName, LPCWSTR VhdName, int ExpectedExitCode = 0, LPCWSTR ExpectedOutput = nullptr, LPCWSTR ExpectedWarnings = nullptr) {
                     auto [out, err] =
-                        LxsstuLaunchWslAndCaptureOutput(std::format(L"--import-in-place {} {}", DistroName, VhdName), ExpectedExitCode);
+                        LxsstuLaunchWslAndCaptureOutput(std::format(L"--import-in-place {} \"{}\"", DistroName, VhdName), ExpectedExitCode);
 
                     if (ExpectedOutput != nullptr)
                     {
@@ -5809,16 +5872,27 @@ VERSION_ID="Invalid|Format"
                     }
                 };
 
+            const auto importDirectory = std::filesystem::current_path() / L"wsl-import-in-place";
+            VERIFY_IS_TRUE(std::filesystem::create_directory(importDirectory));
+            auto cleanupDirectory =
+                wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(importDirectory); });
+
+            const auto siblingDirectories = {importDirectory / LXSS_ROOTFS_DIRECTORY, importDirectory / LXSS_TEMP_DIRECTORY};
+            for (const auto& directory : siblingDirectories)
+            {
+                VERIFY_IS_TRUE(std::filesystem::create_directory(directory));
+            }
+
             const auto distroName = L"distro-import-in-place";
-            const auto vhdName = L"distro-import-in-place.vhdx";
+            const auto vhdPath = importDirectory / L"distro-import-in-place.vhdx";
             auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
                 LxsstuLaunchWsl(std::format(L"--unregister {}", distroName).c_str());
-                DeleteFileW(vhdName);
+                DeleteFileW(vhdPath.c_str());
             });
 
-            CreateVhdFromManifest(L"", vhdName);
+            CreateVhdFromManifest(L"", vhdPath.c_str());
 
-            InstallFromVhd(distroName, vhdName);
+            InstallFromVhd(distroName, vhdPath.c_str());
             ValidateDistributionStarts(distroName);
 
             // Validate that the distribution was installed under the right name
@@ -5834,7 +5908,14 @@ VERSION_ID="Invalid|Format"
             auto [json, profile_path] = ValidateDistributionTerminalProfile(distroName, true);
 
             VERIFY_IS_TRUE(std::filesystem::exists(profile_path));
-            cleanup.reset();
+            VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"--unregister {}", distroName)));
+            cleanup.release();
+
+            VERIFY_IS_FALSE(std::filesystem::exists(vhdPath));
+            for (const auto& directory : siblingDirectories)
+            {
+                VERIFY_IS_TRUE(std::filesystem::is_directory(directory));
+            }
 
             // Terminal profile should be removed when the distribution is unregistered.
             VERIFY_IS_FALSE(std::filesystem::exists(profile_path));
@@ -7193,21 +7274,24 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             VERIFY_ARE_EQUAL(e, L"");
         }
 
+        for (const auto* firstValue : {L"--flag", L"-f", L"--", L"-", L"value"})
         {
-            ArgumentParser parser(L"--a b -- --c", entryPoint, 0);
-            std::wstring a;
-            std::wstring c;
-            std::wstring e;
-            std::wstring pos;
-            parser.AddArgument(a, L"--a");
-            parser.AddArgument(e, L"--e");
-            parser.AddPositionalArgument(pos, 0);
+            ArgumentParser parser(std::format(L"--option value -- {} next-value", firstValue), entryPoint, 0);
+            std::wstring option;
+            bool flag{};
+            std::wstring first;
+            std::wstring second;
+            parser.AddArgument(option, L"--option");
+            parser.AddArgument(flag, L"--flag", 'f');
+            parser.AddPositionalArgument(first, 0);
+            parser.AddPositionalArgument(second, 1);
 
             parse(parser);
 
-            VERIFY_ARE_EQUAL(a, L"b");
-            VERIFY_ARE_EQUAL(pos, L"--c");
-            VERIFY_ARE_EQUAL(e, L"");
+            VERIFY_ARE_EQUAL(option, L"value");
+            VERIFY_IS_FALSE(flag);
+            VERIFY_ARE_EQUAL(first, firstValue);
+            VERIFY_ARE_EQUAL(second, L"next-value");
         }
 
         {
@@ -7341,16 +7425,19 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         }
 
         {
-            ArgumentParser parser(L"--foo -", entryPoint, 0);
+            ArgumentParser parser(L"--foo - next-value", entryPoint, 0);
             bool a{};
             std::wstring pos;
+            std::wstring nextPos;
 
             parser.AddArgument(a, L"--foo");
             parser.AddPositionalArgument(pos, 0);
+            parser.AddPositionalArgument(nextPos, 1);
 
             parse(parser);
             VERIFY_IS_TRUE(a);
             VERIFY_ARE_EQUAL(pos, L"-");
+            VERIFY_ARE_EQUAL(nextPos, L"next-value");
         }
     }
 
@@ -7566,7 +7653,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
     TEST_METHOD(DistroTimeout)
     {
-        WslConfigChange config(LxssGenerateTestConfig() + L"[general]\ninstanceIdleTimeout=-1");
+        WslConfigChange config(LxssGenerateTestConfig({.instanceIdleTimeout = -1}));
         auto distroId = GetDistributionId(LXSS_DISTRO_NAME_TEST_L);
 
         // Validate that distributions don't time out when timeout is -1
@@ -7579,7 +7666,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
         // Validate that distributions time out when timeout value is > 0
         {
-            config.Update(LxssGenerateTestConfig() + L"[general]\ninstanceIdleTimeout=2000");
+            config.Update(LxssGenerateTestConfig({.instanceIdleTimeout = 2000}));
 
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"echo OK"), 0L);
 
@@ -8882,21 +8969,6 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         const auto url = endpoint + fileName;
         const auto noProgress = [](uint64_t, uint64_t) {};
 
-        wsl::shared::retry::RetryWithTimeout<void>(
-            [&]() {
-                wil::unique_socket probe{socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)};
-                THROW_LAST_ERROR_IF(!probe);
-
-                sockaddr_in address{};
-                address.sin_family = AF_INET;
-                address.sin_port = htons(port);
-                address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
-                THROW_LAST_ERROR_IF(connect(probe.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR);
-            },
-            std::chrono::milliseconds(500),
-            std::chrono::seconds(5));
-
         const auto firstPath = wsl::windows::common::wslutil::DownloadFileImpl(url, L"", noProgress);
 
         auto readFile = [](const std::filesystem::path& Path) {
@@ -9176,8 +9248,56 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_ARE_EQUAL(baselineCodePage, GetConsoleOutputCP(), L"Destruction restores the code page saved on the first call");
     }
 
+    TEST_METHOD(PrettyPrintWslcExecOmitsEnvironment)
+    {
+        wsl::shared::MessageWriter<WSLC_EXEC> message;
+        message.WriteString(message->ExecutableIndex, "/usr/bin/dockerd");
+        const char* arguments[]{"/usr/bin/dockerd", "--debug", "HTTP_PROXY=argument-value"};
+        message.WriteStringArray(message->CommandLineIndex, arguments, std::size(arguments));
+        const char* environment[]{
+            "PATH=/usr/bin:/bin",
+            "HTTP_PROXY=http://synthetic-user:synthetic-password@proxy.example.com:3128",
+            "HTTPS_PROXY=https://synthetic-user:synthetic-password@proxy.example.com:3128",
+            "NO_PROXY=.private.example",
+            "http_proxy=socks5://synthetic-user:synthetic-password@proxy.example.com:3128",
+            "https_proxy=malformed-synthetic-password",
+            "no_proxy=private.example",
+            "HtTp_PrOxY=synthetic-mixed-case",
+            "WSL_PAC_URL=https://pac.example.com/proxy.pac?token=synthetic-pac-token",
+            "HTTP_PROXY_EXTRA=visible",
+            "HTTPS_PROXY=",
+            "HTTP_PROXY"};
+        message.WriteStringArray(message->EnvironmentIndex, environment, std::size(environment));
+        const auto originalMessage = std::vector(message.Span().begin(), message.Span().end());
+
+        const auto output = message->PrettyPrint();
+        VERIFY_ARE_NOT_EQUAL(std::string::npos, output.find("ExecutableIndex = /usr/bin/dockerd\n"));
+        VERIFY_ARE_NOT_EQUAL(std::string::npos, output.find("CommandLineIndex = /usr/bin/dockerd,--debug,HTTP_PROXY=argument-value\n"));
+        VERIFY_ARE_EQUAL(std::string::npos, output.find("EnvironmentIndex"));
+        VERIFY_ARE_EQUAL(std::string::npos, output.find("PATH=/usr/bin:/bin"));
+        VERIFY_ARE_EQUAL(std::string::npos, output.find("HTTP_PROXY_EXTRA=visible"));
+        VERIFY_ARE_EQUAL(std::string::npos, output.find("synthetic-"));
+        VERIFY_ARE_EQUAL(std::string::npos, output.find("private.example"));
+        VERIFY_IS_TRUE(std::ranges::equal(originalMessage, message.Span()));
+    }
+
     TEST_METHOD(PrettyPrintOutOfBoundsFields)
     {
+        {
+            wsl::shared::MessageWriter<WSLC_EXEC> message;
+            message->CommandLineIndex = message->Header.MessageSize;
+            message->EnvironmentIndex = message->Header.MessageSize;
+            const auto outOfBoundsOutput = message->PrettyPrint();
+            VERIFY_ARE_NOT_EQUAL(std::string::npos, outOfBoundsOutput.find("CommandLineIndex = <out-of-bounds>\n"));
+            VERIFY_ARE_EQUAL(std::string::npos, outOfBoundsOutput.find("EnvironmentIndex"));
+
+            message->CommandLineIndex = 0;
+            message->EnvironmentIndex = 0;
+            const auto emptyOutput = message->PrettyPrint();
+            VERIFY_ARE_NOT_EQUAL(std::string::npos, emptyOutput.find("CommandLineIndex = <empty>\n"));
+            VERIFY_ARE_EQUAL(std::string::npos, emptyOutput.find("EnvironmentIndex"));
+        }
+
         {
             alignas(LX_INIT_NETWORK_INFORMATION) std::array<char, offsetof(LX_INIT_NETWORK_INFORMATION, Buffer) + 1> storage{};
             auto* message = reinterpret_cast<LX_INIT_NETWORK_INFORMATION*>(storage.data());
@@ -9400,6 +9520,101 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             L"printf '#!/bin/sh\\nprintf found\\n' > /usr/sbin/wsl-exec-path-test && chmod +x /usr/sbin/wsl-exec-path-test");
 
         VerifyOutput(L"--exec wsl-exec-path-test", L"found");
+    }
+
+    WSL2_TEST_METHOD(MissingWindowsStdinDeliversEof)
+    {
+        constexpr DWORD c_timeout = 30 * 1000;
+        const auto installPath = wsl::windows::common::wslutil::GetMsiPackagePath();
+        const auto wslPath = installPath.value() + L"wsl.exe";
+
+        for (const auto stdinHandle : {static_cast<HANDLE>(nullptr), INVALID_HANDLE_VALUE})
+        {
+            auto [stdoutRead, stdoutWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+            auto [stderrRead, stderrWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+            wsl::windows::common::helpers::SetHandleInheritable(stdoutWrite.get());
+            wsl::windows::common::helpers::SetHandleInheritable(stderrWrite.get());
+            PartialHandleRead stdoutReader{std::move(stdoutRead)};
+            PartialHandleRead stderrReader{std::move(stderrRead)};
+            auto commandLine = std::format(L"\"{}\" --exec /bin/sh -c \"cat && printf stdout && printf stderr >&2 && exit 42\"", wslPath);
+
+            STARTUPINFOW startupInfo{};
+            startupInfo.cb = sizeof(startupInfo);
+            startupInfo.dwFlags = STARTF_USESTDHANDLES;
+            startupInfo.hStdInput = stdinHandle;
+            startupInfo.hStdOutput = stdoutWrite.get();
+            startupInfo.hStdError = stderrWrite.get();
+
+            wil::unique_process_information processInfo;
+            VERIFY_WIN32_BOOL_SUCCEEDED(CreateProcessW(
+                wslPath.c_str(), commandLine.data(), nullptr, nullptr, TRUE, DETACHED_PROCESS, nullptr, nullptr, &startupInfo, &processInfo));
+            auto cleanup = wil::scope_exit_log(
+                WI_DIAGNOSTICS_INFO, [&]() { LOG_IF_WIN32_BOOL_FALSE(TerminateProcess(processInfo.hProcess, 1)); });
+
+            stdoutWrite.reset();
+            stderrWrite.reset();
+            stdoutReader.ExpectClosed(c_timeout);
+            stderrReader.ExpectClosed(c_timeout);
+            VERIFY_ARE_EQUAL(WAIT_OBJECT_0, WaitForSingleObject(processInfo.hProcess, c_timeout));
+            cleanup.release();
+            VERIFY_ARE_EQUAL(42u, wsl::windows::common::SubProcess::GetExitCode(processInfo.hProcess, 0));
+
+            VERIFY_ARE_EQUAL(std::string("stdout"), stdoutReader.GetData());
+            VERIFY_ARE_EQUAL(std::string("stderr"), stderrReader.GetData());
+        }
+    }
+
+    WSL2_TEST_METHOD(ClosedStdinPreservesOutputAndExitStatus)
+    {
+        using wsl::windows::common::SubProcess;
+        constexpr DWORD c_timeout = 30 * 1000;
+
+        for (const bool bufferedStdin : {false, true})
+        {
+            const std::string initialInput = bufferedStdin ? std::string(1024 * 1024, 'x') : "initial\n";
+            const auto command = std::format(
+                L"--exec /bin/bash -c \"set -e; {}exec 0<&-; echo ready; "
+                L"sleep 1; echo stdout; echo stderr >&2; exit 42\"",
+                bufferedStdin ? L"sleep 1; " : L"read -r -t 30 initial; ");
+
+            auto [input, write] = CreateSubprocessPipe(true, false, static_cast<DWORD>(initialInput.size()));
+            auto [outputRead, outputWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+            auto [errorRead, errorWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+            wsl::windows::common::helpers::SetHandleInheritable(outputWrite.get());
+            wsl::windows::common::helpers::SetHandleInheritable(errorWrite.get());
+            PartialHandleRead outputReader{std::move(outputRead)};
+            PartialHandleRead errorReader{std::move(errorRead)};
+
+            auto writeInput = [&](std::string_view data) {
+                DWORD written{};
+                VERIFY_WIN32_BOOL_SUCCEEDED(WriteFile(write.get(), data.data(), static_cast<DWORD>(data.size()), &written, nullptr));
+                VERIFY_ARE_EQUAL(data.size(), written);
+            };
+
+            writeInput(initialInput);
+            SubProcess process(nullptr, LxssGenerateWslCommandLine(command.c_str()).c_str());
+            process.SetStdHandles(input.get(), outputWrite.get(), errorWrite.get());
+            const auto handle = process.Start();
+            input.reset();
+            outputWrite.reset();
+            errorWrite.reset();
+            auto cleanup = wil::scope_exit([&]() { write.reset(); });
+
+            outputReader.ExpectConsume("ready\n");
+            if (!bufferedStdin)
+            {
+                writeInput("extra\n");
+            }
+
+            write.reset();
+
+            VERIFY_ARE_EQUAL(42u, SubProcess::GetExitCode(handle.get(), c_timeout));
+            outputReader.ExpectClosed(c_timeout);
+            errorReader.ExpectClosed(c_timeout);
+            VERIFY_ARE_EQUAL(outputReader.GetData(), "stdout\n");
+            VERIFY_ARE_EQUAL(errorReader.GetData(), "stderr\n");
+            cleanup.release();
+        }
     }
 };
 } // namespace UnitTests
