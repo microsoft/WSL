@@ -210,6 +210,8 @@ enum
 {
     CFG_SKIP_INVALID_LINES = 0x1,
     CFG_SKIP_UNKNOWN_VALUES = 0x2,
+    // Silently ignore keys that aren't in the key list, for callers that read a subset of the file.
+    CFG_IGNORE_UNKNOWN_KEYS = 0x4,
     CFG_DEBUG = 0x80000000,
 };
 

@@ -647,7 +647,8 @@ VmPlatformCapabilities HcsVirtualMachineBackend::QueryCapabilities()
           VmFeature::UdpPortBinding,
           VmFeature::Ipv6PortBinding,
           VmFeature::NetworkAdapterHotAdd,
-          VmFeature::Plan9FileSystem})
+          VmFeature::Plan9FileSystem,
+          VmFeature::VirtioFsAggregateDevice})
     {
         capabilities.Features.set(static_cast<size_t>(feature));
     }

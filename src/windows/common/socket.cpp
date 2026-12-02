@@ -188,6 +188,12 @@ std::vector<gsl::byte> wsl::windows::common::socket::Receive(
 int wsl::windows::common::socket::Send(
     _In_ SOCKET Socket, _In_ gsl::span<const gsl::byte> Buffer, _In_opt_ HANDLE ExitHandle, _In_ const std::source_location& Location)
 {
+    return Send(Socket, Buffer, {&ExitHandle, ExitHandle != nullptr ? 1u : 0u}, Location);
+}
+
+int wsl::windows::common::socket::Send(
+    _In_ SOCKET Socket, _In_ gsl::span<const gsl::byte> Buffer, _In_ gsl::span<const HANDLE> ExitHandles, _In_ const std::source_location& Location)
+{
     const wil::unique_event OverlappedEvent(wil::EventOptions::ManualReset);
     OVERLAPPED Overlapped{};
     Overlapped.hEvent = OverlappedEvent.get();
@@ -210,7 +216,7 @@ int wsl::windows::common::socket::Send(
             }
 
             DWORD Flags;
-            std::tie(BytesWritten, Flags) = GetResult(Socket, Overlapped, INFINITE, ExitHandle, Location);
+            std::tie(BytesWritten, Flags) = GetResult(Socket, Overlapped, INFINITE, ExitHandles, Location);
             if (BytesWritten == 0)
             {
                 THROW_WIN32_MSG(ERROR_CONNECTION_ABORTED, "Socket closed during WSASend(). From: %hs", std::format("{}", Location).c_str());

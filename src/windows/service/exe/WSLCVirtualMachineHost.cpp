@@ -24,6 +24,7 @@ Abstract:
 #include "HcsVirtualMachineBackend.h"
 #include "NatNetworking.h"
 #include "ConsommeNetworking.h"
+#include "OpenVmmConsommeNetworking.h"
 #include "string.hpp"
 
 using namespace wsl::windows::common;
@@ -69,10 +70,10 @@ std::wstring SanitizeHostingProcessNameSuffix(std::wstring_view name)
 
 } // namespace
 
-WSLCVirtualMachineHost::WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* Settings, WSLCVirtualMachineBackendFactory BackendFactory)
+WSLCVirtualMachineHost::WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* Settings, BackendKind Backend) :
+    m_capabilities(QueryVirtualMachineBackendCapabilities(Backend))
 {
     THROW_HR_IF(E_POINTER, Settings == nullptr);
-    THROW_HR_IF(E_INVALIDARG, !BackendFactory);
 
     const auto userToken = wil::shared_handle{wsl::windows::common::security::GetUserToken(TokenImpersonation).release()};
     auto cleanupBootFilesOnFailure = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
@@ -99,13 +100,17 @@ WSLCVirtualMachineHost::WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* S
     request.Identity = {vmId, userToken};
     request.Owner = Settings->DisplayName ? Settings->DisplayName : L"WSLC";
     request.Processor.Count = Settings->CpuCount;
-    request.Processor.PerfmonPmu = VmFeatureRequest::Preferred;
-    request.Processor.PerfmonLbr = VmFeatureRequest::Preferred;
+    request.Processor.PerfmonPmu = BackendSupports(VmFeature::PerfmonPmu) ? VmFeatureRequest::Preferred : VmFeatureRequest::Disabled;
+    request.Processor.PerfmonLbr = BackendSupports(VmFeature::PerfmonLbr) ? VmFeatureRequest::Preferred : VmFeatureRequest::Disabled;
     request.Memory.SizeBytes = static_cast<UINT64>(Settings->MemoryMb & ~0x1UL) * _1MB;
-    request.Memory.AllowOvercommit = VmFeatureRequest::Required;
-    request.Memory.DeferredCommit = VmFeatureRequest::Required;
-    request.Memory.ColdDiscard = VmFeatureRequest::Required;
-    const bool densityMemorySupported = helpers::GetWindowsVersion().BuildNumber >= WindowsBuildNumbers::Germanium;
+    const auto requireIfSupported = [&](VmFeature Feature) {
+        return BackendSupports(Feature) ? VmFeatureRequest::Required : VmFeatureRequest::Disabled;
+    };
+    request.Memory.AllowOvercommit = requireIfSupported(VmFeature::MemoryOvercommit);
+    request.Memory.DeferredCommit = requireIfSupported(VmFeature::DeferredMemoryCommit);
+    request.Memory.ColdDiscard = requireIfSupported(VmFeature::ColdDiscard);
+    const bool densityMemorySupported =
+        helpers::GetWindowsVersion().BuildNumber >= WindowsBuildNumbers::Germanium && BackendSupports(VmFeature::SmallPageMemory);
     if (densityMemorySupported)
     {
         request.Memory.SmallPageBacking = VmFeatureRequest::Preferred;
@@ -113,9 +118,17 @@ WSLCVirtualMachineHost::WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* S
         request.Memory.DirectMapFaultClusterSizeShift = 4;
     }
 
-    request.Memory.PageReportingOrder = densityMemorySupported ? 5 : 9;
-    request.Memory.HostingProcessNameSuffix =
-        Settings->DisplayName ? std::optional{SanitizeHostingProcessNameSuffix(Settings->DisplayName)} : std::nullopt;
+    // The guest is told the page reporting order on its command line. OpenVMM doesn't take it as a setting.
+    const std::uint32_t pageReportingOrder = densityMemorySupported ? 5 : 9;
+    if (Backend != BackendKind::OpenVmm)
+    {
+        request.Memory.PageReportingOrder = pageReportingOrder;
+    }
+
+    if (BackendSupports(VmFeature::HostingProcessNameSuffix) && Settings->DisplayName)
+    {
+        request.Memory.HostingProcessNameSuffix = SanitizeHostingProcessNameSuffix(Settings->DisplayName);
+    }
 
     const auto basePath = wslutil::GetBasePath();
     std::filesystem::path kernelPath;
@@ -144,12 +157,13 @@ WSLCVirtualMachineHost::WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* S
         request.Boot.KernelPath = stagedKernelPath;
     }
 
-    auto swiotlbSizeBytes = (FeatureEnabled(WslcFeatureFlagsVirtioFs) || m_networkingMode == WSLCNetworkingModeConsomme)
+    // Bounce buffers are only needed by the hv_pci devices of a backend that configures a guest DMA window.
+    auto swiotlbSizeBytes = BackendSupports(VmFeature::GuestDmaWindow) &&
+                                    (FeatureEnabled(WslcFeatureFlagsVirtioFs) || m_networkingMode == WSLCNetworkingModeConsomme)
                                 ? helpers::ComputeDefaultSwiotlbConfig(static_cast<UINT64>(Settings->MemoryMb) * _1MB)
                                 : 0;
     request.Boot.KernelCommandLine = L"initrd=\\" LXSS_VM_MODE_INITRD_NAME L" " TEXT(WSLC_ROOT_INIT_ENV) L"=1 panic=-1";
-    helpers::AppendCommonKernelCommandLine(
-        request.Boot.KernelCommandLine, request.Memory.PageReportingOrder.value(), swiotlbSizeBytes, Settings->CpuCount);
+    helpers::AppendCommonKernelCommandLine(request.Boot.KernelCommandLine, pageReportingOrder, swiotlbSizeBytes, Settings->CpuCount);
     constexpr std::uint32_t c_maxVmCrashFiles = 3;
     const auto crashDumpFolder = filesystem::GetTempFolderPath(userToken.get()) / L"wslc-crashes";
     request.CrashCapture =
@@ -161,17 +175,37 @@ WSLCVirtualMachineHost::WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* S
         dmesgOutputHandle.reset(wslutil::DuplicateHandle(wslutil::FromCOMInputHandle(Settings->DmesgOutput), GENERIC_WRITE | SYNCHRONIZE));
     }
 
+    // OpenVMM runs as the user and connects to the console pipes, which by default only grant non-elevated users read access.
+    const auto tokenUser = wil::get_token_information<TOKEN_USER>(userToken.get());
+    const PSID consolePipeClientSid = Backend == BackendKind::OpenVmm ? tokenUser->User.Sid : nullptr;
     m_dmesgCollector = DmesgCollector::Create(
-        vmId, m_vmExitEvent.get(), true, false, L"", FeatureEnabled(WslcFeatureFlagsEarlyBootDmesg), std::move(dmesgOutputHandle));
+        vmId, m_vmExitEvent.get(), true, false, L"", FeatureEnabled(WslcFeatureFlagsEarlyBootDmesg), std::move(dmesgOutputHandle), consolePipeClientSid);
     if (FeatureEnabled(WslcFeatureFlagsEarlyBootDmesg))
     {
         request.Boot.KernelCommandLine += wsl::shared::Arm64 ? L" earlycon=pl011,0xeffec000,115200" : L" earlycon=uart8250,io,0x3f8,115200";
         request.Consoles.push_back({VmConsoleRole::EarlyBoot, VmSerialConsole{0, m_dmesgCollector->EarlyConsoleName()}});
     }
-    if (helpers::IsVirtioSerialConsoleSupported())
+    if (BackendSupports(VmFeature::VirtioConsole))
     {
         request.Boot.KernelCommandLine += L" console=hvc0 debug";
         request.Consoles.push_back({VmConsoleRole::KernelConsole, VmVirtioConsole{0, L"hvc0", m_dmesgCollector->VirtioConsoleName()}});
+    }
+
+    // A backend that can't add network adapters to a running VM gets Consomme's adapters at creation time.
+    if (m_networkingMode == WSLCNetworkingModeConsomme && !BackendSupports(VmFeature::NetworkAdapterHotAdd))
+    {
+        GUID macSource{};
+        THROW_IF_FAILED(CoCreateGuid(&macSource));
+        wsl::shared::string::MacAddress macAddress{};
+        std::memcpy(macAddress.data(), &macSource, macAddress.size());
+        macAddress[0] = (macAddress[0] & ~1) | 2; // Unicast and locally administered.
+
+        request.NetworkAdapters.emplace_back(
+            wsl::core::CreateOpenVmmConsommeNetworkAdapterRequest(FeatureEnabled(WslcFeatureFlagsDnsTunneling), macAddress));
+        if (!FeatureEnabled(WslcFeatureFlagsPortRelayWslRelay))
+        {
+            request.NetworkAdapters.emplace_back(wsl::core::CreateOpenVmmLoopbackNetworkAdapterRequest());
+        }
     }
 
 #ifdef WSL_KERNEL_MODULES_PATH
@@ -198,12 +232,17 @@ WSLCVirtualMachineHost::WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* S
     addBootDisk(L"root", rootVhdPath, Settings->RootVhdOverride != nullptr);
     addBootDisk(L"kernel-modules", kernelModulesPath, false);
 
-    m_backend = BackendFactory(request);
-    auto cleanupBackendOnFailure = wil::scope_exit([&] { m_backend.reset(); });
+    m_backend = CreateVirtualMachineBackend(Backend, request);
+    auto cleanupBackendOnFailure = wil::scope_exit([&] {
+        m_guestListener = VmGuestListener{};
+        m_crashDumpListener = VmGuestListener{};
+        m_backend.reset();
+    });
     THROW_IF_NULL_ALLOC(m_backend);
     m_backend->RegisterTerminationCallback([this](GUID) { m_vmExitEvent.SetEvent(); });
 
     m_guestListener = m_backend->CreateGuestListener(GuestServicePort{LX_INIT_UTILITY_VM_INIT_PORT});
+    m_crashDumpListener = m_backend->CreateGuestListener(GuestServicePort{LX_INIT_UTILITY_VM_CRASH_DUMP_PORT});
     m_backend->Start();
     if (FeatureEnabled(WslcFeatureFlagsGPU))
     {
@@ -228,7 +267,10 @@ WSLCVirtualMachineHost::~WSLCVirtualMachineHost()
         CATCH_LOG()
     }
 
+    m_portMapper = nullptr;
     m_networkingEngine.reset();
+    m_guestListener = VmGuestListener{};
+    m_crashDumpListener = VmGuestListener{};
     const auto userToken = m_backend->GetDescription().Identity.UserToken;
     m_backend.reset();
     if (!m_bootFilesPath.empty())
@@ -245,6 +287,11 @@ WSLCVirtualMachineHost::~WSLCVirtualMachineHost()
 bool WSLCVirtualMachineHost::FeatureEnabled(WSLCFeatureFlags Value) const
 {
     return static_cast<ULONG>(m_featureFlags) & static_cast<ULONG>(Value);
+}
+
+bool WSLCVirtualMachineHost::BackendSupports(VmFeature Feature) const
+{
+    return m_capabilities.Features.test(static_cast<size_t>(Feature));
 }
 
 HRESULT WSLCVirtualMachineHost::GetId(_Out_ GUID* VmId)
@@ -305,6 +352,32 @@ try
     }
 
     const auto description = m_backend->GetDescription();
+    if (description.Backend == BackendKind::OpenVmm)
+    {
+        // OpenVMM serves the adapters that were created with the VM with its built-in Consomme.
+        THROW_HR_IF_MSG(
+            HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
+            m_networkingMode != WSLCNetworkingModeConsomme,
+            "Unsupported networking mode for OpenVMM: %lu",
+            m_networkingMode);
+
+        const auto loopbackAdapter = description.NetworkAdapters.find(L"loopback0");
+        auto networking = std::make_unique<wsl::core::OpenVmmConsommeNetworking>(
+            *m_backend,
+            description.NetworkAdapters.at(L"eth0"),
+            loopbackAdapter == description.NetworkAdapters.end() ? std::optional<VmNetworkAttachment>{} : loopbackAdapter->second,
+            wsl::core::GnsChannel(std::move(gnsSocketHandle)),
+            !FeatureEnabled(WslcFeatureFlagsPortRelayWslRelay),
+            FeatureEnabled(WslcFeatureFlagsDnsTunneling),
+            true,
+            m_hostLoopback);
+
+        m_portMapper = networking.get();
+        m_networkingEngine = std::move(networking);
+        m_networkingEngine->Initialize();
+        return S_OK;
+    }
+
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), description.Backend != BackendKind::Hcs);
 
     // The existing networking engines still need HCS and GuestDeviceManager, as in WslCoreVm.
@@ -339,13 +412,16 @@ try
         WI_SetFlagIf(flags, wsl::core::ConsommeNetworkingFlags::DnsTunneling, FeatureEnabled(WslcFeatureFlagsDnsTunneling));
         WI_SetFlagIf(flags, wsl::core::ConsommeNetworkingFlags::LocalhostRelay, !FeatureEnabled(WslcFeatureFlagsPortRelayWslRelay));
 
-        m_networkingEngine = std::make_unique<wsl::core::ConsommeNetworking>(
+        auto networking = std::make_unique<wsl::core::ConsommeNetworking>(
             wsl::core::GnsChannel(std::move(gnsSocketHandle)),
             flags,
             nullptr,
             m_hostLoopback.c_str(),
             hcsBackend.GetGuestDeviceManager(),
             description.Identity.UserToken);
+
+        m_portMapper = networking.get();
+        m_networkingEngine = std::move(networking);
     }
     else
     {
@@ -428,6 +504,22 @@ try
         shareRequest.UserToken = wil::shared_handle{wslutil::DuplicateHandle(userToken.get())};
         m_backend->AddFileSystemShare(device->Id, shareRequest);
     }
+    else if (!BackendSupports(VmFeature::VirtioFsAggregateDevice))
+    {
+        // The share is served by its own device, which the guest mounts by its tag.
+        VmFileSystemDeviceRequest deviceRequest{};
+        deviceRequest.UserToken = wil::shared_handle{wslutil::DuplicateHandle(userToken.get())};
+        deviceRequest.Transport = VmVirtioFsDevice{shareName, VmVirtioFsLayout::SingleShare};
+        const auto device = m_backend->CreateFileSystemDevice(deviceRequest);
+        auto removeDevice = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { m_backend->RemoveDevice(device.Id); });
+
+        VmFileSystemShareRequest shareRequest{};
+        shareRequest.HostPath = WindowsPath;
+        shareRequest.ReadOnly = ReadOnly;
+        shareRequest.Options = VmVirtioFsShareOptions{.MountOptions = {{L"metadata", L""}}};
+        m_backend->AddFileSystemShare(device.Id, shareRequest);
+        removeDevice.release();
+    }
     else
     {
         auto device = m_backend->GetFileSystemDevice([](const VmFileSystemDevice& candidate) {
@@ -469,13 +561,21 @@ try
 
         if (const auto* address = std::get_if<VmVirtioFsShareAddress>(&candidate.GuestAddress))
         {
-            return address->Tag == TEXT(LX_INIT_DRVFS_VIRTIO_TAG) && address->ChildName == shareName;
+            return address->ChildName.has_value() ? address->Tag == TEXT(LX_INIT_DRVFS_VIRTIO_TAG) && address->ChildName == shareName
+                                                  : address->Tag == shareName;
         }
 
         return false;
     });
     RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), !share);
     m_backend->RemoveFileSystemShare(share->Id);
+
+    // A single-share virtio-fs device is created for its share, so it's removed with it.
+    const auto* address = std::get_if<VmVirtioFsShareAddress>(&share->GuestAddress);
+    if (address != nullptr && !address->ChildName.has_value())
+    {
+        m_backend->RemoveDevice(share->Device);
+    }
 
     return S_OK;
 }
@@ -490,7 +590,8 @@ try
 
     THROW_HR_IF(E_INVALIDARG, m_swiotlbConfigured);
 
-    if (Capabilities->HvPciSwiotlbBase != 0 && Capabilities->HvPciSwiotlbSize != 0)
+    // Only a backend with a guest DMA window uses the pool.
+    if (Capabilities->HvPciSwiotlbBase != 0 && Capabilities->HvPciSwiotlbSize != 0 && BackendSupports(VmFeature::GuestDmaWindow))
     {
         m_backend->ConfigureGuestDma({Capabilities->HvPciSwiotlbBase, Capabilities->HvPciSwiotlbSize});
         m_swiotlbConfigured = true;
@@ -526,9 +627,8 @@ try
 
     std::lock_guard lock(m_lock);
 
-    RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), !m_networkingEngine || m_networkingMode != WSLCNetworkingModeConsomme);
-    const auto& consomme = static_cast<wsl::core::ConsommeNetworking&>(*m_networkingEngine);
-    return consomme.MapPort(CreateListenAddress(ListenAddress, HostPort), GuestPort, Protocol, AllocatedHostPort);
+    RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), m_portMapper == nullptr);
+    return m_portMapper->MapPort(CreateListenAddress(ListenAddress, HostPort), GuestPort, Protocol, AllocatedHostPort);
 }
 CATCH_RETURN()
 
@@ -539,9 +639,8 @@ try
 
     std::lock_guard lock(m_lock);
 
-    RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), !m_networkingEngine || m_networkingMode != WSLCNetworkingModeConsomme);
-    const auto& consomme = static_cast<wsl::core::ConsommeNetworking&>(*m_networkingEngine);
-    return consomme.UnmapPort(CreateListenAddress(ListenAddress, HostPort), GuestPort, Protocol);
+    RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), m_portMapper == nullptr);
+    return m_portMapper->UnmapPort(CreateListenAddress(ListenAddress, HostPort), GuestPort, Protocol);
 }
 CATCH_RETURN()
 
@@ -563,13 +662,56 @@ try
 }
 CATCH_RETURN()
 
+HRESULT WSLCVirtualMachineHost::GetProperties(_Out_ WSLCVirtualMachineProperties* Properties)
+try
+{
+    RETURN_HR_IF_NULL(E_POINTER, Properties);
+    *Properties = {};
+
+    const auto description = m_backend->GetDescription();
+    const auto& root = description.BootDisks.at(L"root").GuestAddress;
+    const auto& modules = description.BootDisks.at(L"kernel-modules").GuestAddress;
+    WI_ASSERT(GetDiskTransport(root) == GetDiskTransport(modules) && GetDiskTransport(root) == m_capabilities.DiskTransport);
+
+    Properties->DiskTransport = m_capabilities.DiskTransport == VmDiskTransport::Scsi ? WSLCDiskTransportScsi : WSLCDiskTransportVirtioBlk;
+    Properties->RootDiskId = GetGuestDiskDeviceId(root);
+    Properties->ModulesDiskId = GetGuestDiskDeviceId(modules);
+    Properties->SingleShareVirtioFs = !BackendSupports(VmFeature::VirtioFsAggregateDevice);
+
+    return S_OK;
+}
+CATCH_RETURN()
+
+HRESULT WSLCVirtualMachineHost::GetGuestConnector(_Out_ LPWSTR* Connector)
+try
+{
+    RETURN_HR_IF_NULL(E_POINTER, Connector);
+    *Connector = nullptr;
+
+    *Connector = wil::make_cotaskmem_string(m_backend->GetGuestConnector().Serialize().c_str()).release();
+
+    return S_OK;
+}
+CATCH_RETURN()
+
+HRESULT WSLCVirtualMachineHost::GetCrashDumpListener(_Out_ HANDLE* Socket)
+try
+{
+    RETURN_HR_IF_NULL(E_POINTER, Socket);
+    *Socket = nullptr;
+
+    *Socket = wslutil::DuplicateHandle(reinterpret_cast<HANDLE>(m_crashDumpListener.Socket.get()));
+
+    return S_OK;
+}
+CATCH_RETURN()
+
 namespace wsl::windows::service::wslc {
 
-WSLCVirtualMachineFactory::WSLCVirtualMachineFactory(_In_ const WSLCSessionSettings* Settings, WSLCVirtualMachineBackendFactory BackendFactory) :
-    m_backendFactory(std::move(BackendFactory))
+WSLCVirtualMachineFactory::WSLCVirtualMachineFactory(_In_ const WSLCSessionSettings* Settings, BackendKind Backend) :
+    m_backend(Backend)
 {
     THROW_HR_IF(E_POINTER, Settings == nullptr);
-    THROW_HR_IF(E_INVALIDARG, !m_backendFactory);
 
     m_displayName = Settings->DisplayName ? Settings->DisplayName : L"";
     m_storagePath = Settings->StoragePath ? Settings->StoragePath : L"";
@@ -631,7 +773,7 @@ try
     *Vm = nullptr;
 
     const auto settings = BuildSettings();
-    auto vm = Microsoft::WRL::Make<WSLCVirtualMachineHost>(&settings, m_backendFactory);
+    auto vm = Microsoft::WRL::Make<WSLCVirtualMachineHost>(&settings, m_backend);
     THROW_IF_NULL_ALLOC(vm);
 
     *Vm = vm.Detach();

@@ -26,7 +26,7 @@ enum class ConsommeNetworkingFlags
 };
 DEFINE_ENUM_FLAG_OPERATORS(ConsommeNetworkingFlags);
 
-class ConsommeNetworking : public INetworkingEngine
+class ConsommeNetworking : public INetworkingEngine, public IPortMapper
 {
 public:
     ConsommeNetworking(
@@ -51,9 +51,10 @@ public:
     void FillInitialConfiguration(LX_MINI_INIT_NETWORKING_CONFIGURATION& message) override;
     void StartPortTracker(wil::unique_socket&& socket) override;
 
-    HRESULT MapPort(_In_ const SOCKADDR_INET& ListenAddress, _In_ USHORT GuestPort, _In_ int Protocol, _Out_ USHORT* AllocatedHostPort) const;
+    // IPortMapper
+    HRESULT MapPort(_In_ const SOCKADDR_INET& ListenAddress, _In_ USHORT GuestPort, _In_ int Protocol, _Out_ USHORT* AllocatedHostPort) override;
 
-    HRESULT UnmapPort(_In_ const SOCKADDR_INET& ListenAddress, _In_ USHORT GuestPort, _In_ int Protocol) const;
+    HRESULT UnmapPort(_In_ const SOCKADDR_INET& ListenAddress, _In_ USHORT GuestPort, _In_ int Protocol) override;
 
 private:
     struct PortTrackerState

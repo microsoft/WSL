@@ -40,6 +40,7 @@ try
     wil::unique_handle exitEvent{};
     uint32_t port{};
     GUID vmId{};
+    std::wstring guestConnection;
     bool disableTelemetry = !wsl::shared::OfficialBuild;
     bool connectPipe = false;
 
@@ -47,6 +48,7 @@ try
     parser.AddArgument(Integer(reinterpret_cast<int&>(mode)), wslrelay::mode_option);
     parser.AddArgument(Handle{handle}, wslrelay::handle_option);
     parser.AddArgument(vmId, wslrelay::vm_id_option);
+    parser.AddArgument(guestConnection, wslrelay::guest_connection_option);
     parser.AddArgument(Handle{pipe}, wslrelay::pipe_option);
     parser.AddArgument(Handle{exitEvent}, wslrelay::exit_event_option);
     parser.AddArgument(Integer{port}, wslrelay::port_option);
@@ -103,7 +105,8 @@ try
 
     case wslrelay::RelayMode::WSLCPortRelay:
     {
-        wsl::windows::wslrelay::localhost::RunWSLCPortRelay(vmId, port, exitEvent.get());
+        wsl::windows::wslrelay::localhost::RunWSLCPortRelay(
+            wsl::windows::common::GuestConnector::Deserialize(guestConnection), port, exitEvent.get());
         break;
     }
 

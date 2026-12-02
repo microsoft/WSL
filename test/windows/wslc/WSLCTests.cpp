@@ -3837,12 +3837,12 @@ sys.exit(1 if queries else 0)
         VerifyDnsQueries(session.get(), mode, enableDnsTunneling);
     }
 
-    TEST_METHOD(NATNetworking)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(NATNetworking)
     {
         ValidateNetworking(WSLCNetworkingModeNAT);
     }
 
-    TEST_METHOD(NATNetworkingWithDnsTunneling)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(NATNetworkingWithDnsTunneling)
     {
         WINDOWS_11_TEST_ONLY();
         ValidateNetworking(WSLCNetworkingModeNAT, true);
@@ -3857,6 +3857,22 @@ sys.exit(1 if queries else 0)
     {
         WINDOWS_11_TEST_ONLY();
         ValidateNetworking(WSLCNetworkingModeConsomme, true);
+    }
+
+    // OpenVMM serves WSLC's network adapters with its built-in Consomme, so a session that requests NAT is rejected.
+    WSLC_TEST_METHOD(OpenVmmRejectsNatNetworking)
+    {
+        if (!LxsstuOpenVmmMode())
+        {
+            LogSkipped("Requires the OpenVMM backend");
+            return;
+        }
+
+        auto sessionManager = OpenSessionManager();
+        auto settings = GetDefaultSessionSettings(L"openvmm-nat", false, WSLCNetworkingModeNAT);
+        wil::com_ptr<IWSLCSession> session;
+        VERIFY_ARE_EQUAL(sessionManager->CreateSession(&settings, WSLCSessionFlagsNone, nullptr, &session), HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
+        ValidateCOMErrorMessage(wsl::shared::Localization::MessageWslcOpenVmmNetworkingConflict());
     }
 
     // DNS test helpers
@@ -4045,7 +4061,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    TEST_METHOD(PortMappingNat)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(PortMappingNat)
     {
         ValidatePortMapping(WSLCNetworkingModeNAT);
     }
@@ -4121,7 +4137,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(PortRelayHangDoesNotBlockTermination)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(PortRelayHangDoesNotBlockTermination)
     {
         const auto existingRelays = ListSessionRelays();
 
@@ -4143,7 +4159,7 @@ sys.exit(1 if queries else 0)
         VERIFY_SUCCEEDED(terminateResult.get());
     }
 
-    WSLC_TEST_METHOD(PortRelayExitFailsPortMapping)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(PortRelayExitFailsPortMapping)
     {
         const auto existingRelays = ListSessionRelays();
 
@@ -4509,7 +4525,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(GPU)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(GPU)
     {
         // Validate that trying to mount the shares without GPU support enabled fails.
         {
@@ -4551,7 +4567,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(ContainerGpu)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(ContainerGpu)
     {
 
         // Validate that setting the GPU flag on a non-GPU session fails.
@@ -4655,7 +4671,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(ContainerGpuLinkerCache)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(ContainerGpuLinkerCache)
     {
         auto contextDir = std::filesystem::current_path() / "build-context-gpu-linker-cache";
         std::filesystem::create_directories(contextDir);
@@ -13887,7 +13903,7 @@ sys.exit(1 if queries else 0)
         return std::make_pair(std::move(restore), std::move(session));
     }
 
-    WSLC_TEST_METHOD(PortMappingsNat)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(PortMappingsNat)
     {
         auto [restore, session] = SetupPortMappingsTest(WSLCNetworkingModeNAT);
 
@@ -15299,7 +15315,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(ContainerVolumeAndPortRecoveryFromStorage)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(ContainerVolumeAndPortRecoveryFromStorage)
     {
         auto restore = ResetTestSession();
 
@@ -18282,7 +18298,7 @@ sys.exit(1 if queries else 0)
         VERIFY_ARE_EQUAL(expected, LxsstuLaunchPowershellAndCaptureOutput(L"netsh winhttp show advproxy").first);
     }
 
-    WSLC_TEST_METHOD(WindowsProxyLoopbackDefaultsNAT)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(WindowsProxyLoopbackDefaultsNAT)
     {
         SKIP_TEST_SERVER();
         WINHTTP_PROXY_TEST_ONLY();
@@ -18296,7 +18312,7 @@ sys.exit(1 if queries else 0)
         VerifyWindowsProxyDefaults(WSLCNetworkingModeConsomme, "127.0.0.1");
     }
 
-    WSLC_TEST_METHOD(WindowsProxyIpv6DefaultsNAT)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(WindowsProxyIpv6DefaultsNAT)
     {
         SKIP_TEST_SERVER();
         WINHTTP_PROXY_TEST_ONLY();

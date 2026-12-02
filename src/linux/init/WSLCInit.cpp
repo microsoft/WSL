@@ -49,7 +49,9 @@ extern std::vector<unsigned int> ListScsiDisks();
 
 extern int DetachScsiDisk(unsigned int Lun);
 
-extern std::string GetScsiDeviceName(unsigned int Lun);
+extern int DetachDisk(LX_MINI_INIT_MOUNT_DEVICE_TYPE DeviceType, unsigned int DeviceId);
+
+extern std::string GetDiskDeviceName(LX_MINI_INIT_MOUNT_DEVICE_TYPE DeviceType, unsigned int DeviceId);
 
 void ProcessMessages(wsl::shared::SocketChannel& Channel);
 int MountInit(const char* Target);
@@ -364,7 +366,7 @@ void HandleMessageImpl(
 
     try
     {
-        auto deviceName = GetScsiDeviceName(Message.ScsiLun);
+        auto deviceName = GetDiskDeviceName(Message.DeviceType, Message.DeviceId);
 
         writer->Result = 0;
         writer.WriteString("/dev/" + deviceName);
@@ -1264,7 +1266,7 @@ void HandleMessageImpl(
 {
     sync();
 
-    Transaction.SendResultMessage<int32_t>(DetachScsiDisk(Message.Lun));
+    Transaction.SendResultMessage<int32_t>(DetachDisk(Message.DeviceType, Message.DeviceId));
 }
 
 template <typename TMessage, typename... Args>
