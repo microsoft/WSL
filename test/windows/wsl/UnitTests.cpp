@@ -9377,5 +9377,188 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_ARE_EQUAL(std::string("pha\nbeta\n"), overwrittenBuffer.Get());
         verifyLines(overwrittenBuffer, 3, {"pha", "beta"});
     }
+
+    TEST_METHOD(ListRunningDistributions)
+    {
+        constexpr auto c_stoppedDistroName = L"list-running-stopped";
+        VERIFY_ARE_EQUAL(
+            LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version {}", c_stoppedDistroName, g_testDistroPath, LxsstuVmMode() ? 2 : 1)), 0L);
+        auto cleanup = wil::scope_exit_log(
+            WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"--unregister {}", c_stoppedDistroName)); });
+
+        WslShutdown();
+
+        WslKeepAlive keepAlive(nullptr, LXSS_DISTRO_NAME_TEST_L);
+
+        auto [out, err] = LxsstuLaunchWslAndCaptureOutput(L"--list --verbose");
+        VERIFY_IS_TRUE(out.find(LXSS_DISTRO_NAME_TEST_L) != std::wstring::npos);
+        VERIFY_IS_TRUE(out.find(c_stoppedDistroName) != std::wstring::npos);
+        VERIFY_ARE_EQUAL(err, L"");
+
+        for (const auto* commandLine : {L"--list --running --verbose", L"-l -v --running"})
+        {
+            std::tie(out, err) = LxsstuLaunchWslAndCaptureOutput(commandLine);
+            VERIFY_IS_TRUE(out.find(LXSS_DISTRO_NAME_TEST_L) != std::wstring::npos);
+            VERIFY_IS_TRUE(out.find(c_stoppedDistroName) == std::wstring::npos);
+            VERIFY_ARE_EQUAL(err, L"");
+        }
+    }
+
+    WSL2_TEST_METHOD(ExecSearchPath)
+    {
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { LxsstuLaunchWsl(L"rm -f /usr/sbin/wsl-exec-path-test"); });
+        LxsstuLaunchWsl(
+            L"printf '#!/bin/sh\\nprintf found\\n' > /usr/sbin/wsl-exec-path-test && chmod +x /usr/sbin/wsl-exec-path-test");
+
+        VerifyOutput(L"--exec wsl-exec-path-test", L"found");
+    }
+
+    WSL2_TEST_METHOD(MissingWindowsStdinDeliversEof)
+    {
+        constexpr DWORD c_timeout = 30 * 1000;
+        const auto installPath = wsl::windows::common::wslutil::GetMsiPackagePath();
+        const auto wslPath = installPath.value() + L"wsl.exe";
+
+        for (const auto stdinHandle : {static_cast<HANDLE>(nullptr), INVALID_HANDLE_VALUE})
+        {
+            auto [stdoutRead, stdoutWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+            auto [stderrRead, stderrWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+            wsl::windows::common::helpers::SetHandleInheritable(stdoutWrite.get());
+            wsl::windows::common::helpers::SetHandleInheritable(stderrWrite.get());
+            PartialHandleRead stdoutReader{std::move(stdoutRead)};
+            PartialHandleRead stderrReader{std::move(stderrRead)};
+            auto commandLine = std::format(L"\"{}\" --exec /bin/sh -c \"cat && printf stdout && printf stderr >&2 && exit 42\"", wslPath);
+
+            STARTUPINFOW startupInfo{};
+            startupInfo.cb = sizeof(startupInfo);
+            startupInfo.dwFlags = STARTF_USESTDHANDLES;
+            startupInfo.hStdInput = stdinHandle;
+            startupInfo.hStdOutput = stdoutWrite.get();
+            startupInfo.hStdError = stderrWrite.get();
+
+            wil::unique_process_information processInfo;
+            VERIFY_WIN32_BOOL_SUCCEEDED(CreateProcessW(
+                wslPath.c_str(), commandLine.data(), nullptr, nullptr, TRUE, DETACHED_PROCESS, nullptr, nullptr, &startupInfo, &processInfo));
+            auto cleanup = wil::scope_exit_log(
+                WI_DIAGNOSTICS_INFO, [&]() { LOG_IF_WIN32_BOOL_FALSE(TerminateProcess(processInfo.hProcess, 1)); });
+
+            stdoutWrite.reset();
+            stderrWrite.reset();
+            stdoutReader.ExpectClosed(c_timeout);
+            stderrReader.ExpectClosed(c_timeout);
+            VERIFY_ARE_EQUAL(WAIT_OBJECT_0, WaitForSingleObject(processInfo.hProcess, c_timeout));
+            cleanup.release();
+            VERIFY_ARE_EQUAL(42u, wsl::windows::common::SubProcess::GetExitCode(processInfo.hProcess, 0));
+
+            VERIFY_ARE_EQUAL(std::string("stdout"), stdoutReader.GetData());
+            VERIFY_ARE_EQUAL(std::string("stderr"), stderrReader.GetData());
+        }
+    }
+
+    WSL2_TEST_METHOD(ClosedStdinPreservesOutputAndExitStatus)
+    {
+        using wsl::windows::common::SubProcess;
+        constexpr DWORD c_timeout = 30 * 1000;
+
+        for (const bool bufferedStdin : {false, true})
+        {
+            const std::string initialInput = bufferedStdin ? std::string(1024 * 1024, 'x') : "initial\n";
+            const auto command = std::format(
+                L"--exec /bin/bash -c \"set -e; {}exec 0<&-; echo ready; "
+                L"sleep 1; echo stdout; echo stderr >&2; exit 42\"",
+                bufferedStdin ? L"sleep 1; " : L"read -r -t 30 initial; ");
+
+            auto [input, write] = CreateSubprocessPipe(true, false, static_cast<DWORD>(initialInput.size()));
+            auto [outputRead, outputWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+            auto [errorRead, errorWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+            wsl::windows::common::helpers::SetHandleInheritable(outputWrite.get());
+            wsl::windows::common::helpers::SetHandleInheritable(errorWrite.get());
+            PartialHandleRead outputReader{std::move(outputRead)};
+            PartialHandleRead errorReader{std::move(errorRead)};
+
+            auto writeInput = [&](std::string_view data) {
+                DWORD written{};
+                VERIFY_WIN32_BOOL_SUCCEEDED(WriteFile(write.get(), data.data(), static_cast<DWORD>(data.size()), &written, nullptr));
+                VERIFY_ARE_EQUAL(data.size(), written);
+            };
+
+            writeInput(initialInput);
+            SubProcess process(nullptr, LxssGenerateWslCommandLine(command.c_str()).c_str());
+            process.SetStdHandles(input.get(), outputWrite.get(), errorWrite.get());
+            const auto handle = process.Start();
+            input.reset();
+            outputWrite.reset();
+            errorWrite.reset();
+            auto cleanup = wil::scope_exit([&]() { write.reset(); });
+
+            outputReader.ExpectConsume("ready\n");
+            if (!bufferedStdin)
+            {
+                writeInput("extra\n");
+            }
+
+            write.reset();
+
+            VERIFY_ARE_EQUAL(42u, SubProcess::GetExitCode(handle.get(), c_timeout));
+            outputReader.ExpectClosed(c_timeout);
+            errorReader.ExpectClosed(c_timeout);
+            VERIFY_ARE_EQUAL(outputReader.GetData(), "stdout\n");
+            VERIFY_ARE_EQUAL(errorReader.GetData(), "stderr\n");
+            cleanup.release();
+        }
+    }
+
+    WSL2_TEST_METHOD(DebugShellPipeSecurity)
+    {
+        namespace registry = wsl::windows::common::registry;
+        namespace wslutil = wsl::windows::common::wslutil;
+
+        WslKeepAlive keepAlive;
+
+        const auto token = wil::open_current_access_token();
+        VERIFY_IS_TRUE(wsl::windows::common::security::IsTokenElevated(token.get()));
+
+        const auto tokenInfo = wil::get_token_information<TOKEN_USER>(token.get());
+        const auto parent = registry::OpenLxssMachineKey();
+        const auto pipeName = wslutil::GetDebugShellPipeName(tokenInfo->User.Sid);
+        {
+            const auto key = registry::OpenKey(parent.get(), registry::c_debugShellKey, KEY_READ);
+            VERIFY_IS_TRUE(registry::IsKeyVolatile(key.get()));
+            VERIFY_IS_FALSE(pipeName.empty());
+        }
+
+        keepAlive.Reset();
+        WslShutdown();
+        VERIFY_IS_TRUE(wslutil::GetDebugShellPipeName(tokenInfo->User.Sid).empty());
+
+        keepAlive.Set();
+        const auto restartedPipeName = wslutil::GetDebugShellPipeName(tokenInfo->User.Sid);
+        VERIFY_IS_FALSE(restartedPipeName.empty());
+        VERIFY_ARE_NOT_EQUAL(pipeName, restartedPipeName);
+
+        const auto nonElevatedToken = GetNonElevatedToken(TokenImpersonation);
+        VERIFY_IS_FALSE(wsl::windows::common::security::IsTokenElevated(nonElevatedToken.get()));
+
+        wil::unique_handle primaryToken;
+        VERIFY_WIN32_BOOL_SUCCEEDED(
+            DuplicateTokenEx(nonElevatedToken.get(), TOKEN_ALL_ACCESS, nullptr, SecurityImpersonation, TokenPrimary, &primaryToken));
+
+        // Validate that launching the debug shell with a non-elevated token fails and that the registry key is not accessible.
+        const auto [output, error] = LxsstuLaunchWslAndCaptureOutput(L"--debug-shell", 1, nullptr, primaryToken.get());
+        VERIFY_ARE_EQUAL(wsl::shared::Localization::MessageAdministratorAccessRequiredForDebugShell() + L"\r\n", output);
+        VERIFY_IS_TRUE(error.empty());
+
+        const auto impersonate = wil::impersonate_token(nonElevatedToken.get());
+        for (const REGSAM access : std::array<REGSAM, 6>{KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE, KEY_CREATE_SUB_KEY, WRITE_DAC, DELETE})
+        {
+            wil::unique_hkey key;
+            VERIFY_ARE_EQUAL(static_cast<LSTATUS>(ERROR_ACCESS_DENIED), RegOpenKeyExW(parent.get(), registry::c_debugShellKey, 0, access, &key));
+        }
+
+        VERIFY_THROWS_SPECIFIC(wslutil::GetDebugShellPipeName(tokenInfo->User.Sid), wil::ResultException, [](const wil::ResultException& error) {
+            return error.GetErrorCode() == E_ACCESSDENIED;
+        });
+    }
 };
+
 } // namespace UnitTests

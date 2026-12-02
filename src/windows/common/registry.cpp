@@ -97,6 +97,30 @@ void ReportErrorIfFailed(_In_ LSTATUS Error, _In_ HKEY Key, _In_opt_ LPCWSTR Sub
     }
 }
 } // namespace
+
+wil::unique_hkey wsl::windows::common::registry::OpenOrCreateDebugShellKey()
+{
+    const auto parent = OpenLxssMachineKey(KEY_CREATE_SUB_KEY);
+
+    // Make the debug shell pipe names only accessible to Administrators.
+    // P blocks inherited permissions; only SYSTEM (SY) and Administrators (BA) get full key access (KA).
+    // CI propagates these grants to subkeys.
+    wil::unique_hlocal_security_descriptor descriptor;
+    THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"D:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)", SDDL_REVISION_1, &descriptor, nullptr));
+
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor.get(), FALSE};
+
+    wil::unique_hkey key;
+    THROW_IF_WIN32_ERROR(
+        RegCreateKeyExW(parent.get(), c_debugShellKey, 0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, &attributes, &key, nullptr));
+
+    // Apply the security descriptor explicitely in case the key already existed.
+    THROW_IF_WIN32_ERROR(RegSetKeySecurity(key.get(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor.get()));
+
+    return key;
+}
+
 void wsl::windows::common::registry::ClearSubkeys(_In_ HKEY Key)
 {
     for (const auto& e : EnumKeys(Key, KEY_READ))

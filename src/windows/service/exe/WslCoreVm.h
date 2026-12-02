@@ -242,6 +242,9 @@ private:
 
     void OnExit(_In_opt_ PCWSTR ExitDetails);
 
+    _Requires_lock_held_(m_exitCallbackLock)
+    void UnpublishDebugShellPipe() noexcept;
+
     void ReadGuestCapabilities();
 
     _Requires_lock_held_(m_lock)
@@ -327,6 +330,7 @@ private:
     std::shared_ptr<DmesgCollector> m_dmesgCollector;
     std::shared_ptr<GuestTelemetryLogger> m_gnsTelemetryLogger;
     std::wstring m_debugShellPipe;
+    _Guarded_by_(m_exitCallbackLock) wil::unique_hkey m_debugShellKey;
     std::thread m_drvfsInitialThread;
     std::thread m_distroExitThread;
     std::thread m_virtioFsThread;

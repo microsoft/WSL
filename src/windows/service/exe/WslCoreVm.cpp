@@ -327,15 +327,19 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
 
             WSL_LOG("DMESG collector created");
 
-            if (m_vmConfig.EnableDebugShell)
-            {
-                m_debugShellPipe = wsl::windows::common::wslutil::GetDebugShellPipeName(&m_userSid.Sid);
-            }
-
             // Initialize the guest telemetry logger.
             m_gnsTelemetryLogger = GuestTelemetryLogger::Create(VmId, m_vmExitEvent);
         }
         CATCH_LOG()
+    }
+
+    if (m_vmConfig.EnableDebugShell)
+    {
+        auto exitLock = m_exitCallbackLock.lock_exclusive();
+
+        m_debugShellKey = registry::OpenOrCreateDebugShellKey();
+        registry::DeleteValue(m_debugShellKey.get(), wslutil::SidToString(&m_userSid.Sid).get());
+        m_debugShellPipe = wslutil::CreateDebugShellPipeName();
     }
 
     if (m_vmConfig.EnableDebugConsole)
@@ -396,6 +400,13 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
     {
         SlowOperationWatcher slowOperation{"HcsStartSystem"};
         wsl::windows::common::hcs::StartComputeSystem(m_system.get(), json.c_str());
+
+        // Only publish the debug shell pipe name once the VM has successfully started.
+        auto exitLock = m_exitCallbackLock.lock_exclusive();
+        if (m_debugShellKey && !m_vmExitEvent.is_signaled())
+        {
+            registry::WriteString(m_debugShellKey.get(), nullptr, wslutil::SidToString(&m_userSid.Sid).get(), m_debugShellPipe.c_str());
+        }
     }
     catch (...)
     {
@@ -776,6 +787,7 @@ WslCoreVm::~WslCoreVm() noexcept
     {
         auto exitLock = m_exitCallbackLock.lock_exclusive();
         m_onExit = nullptr;
+        UnpublishDebugShellPipe();
 
         // Signal that the vm is terminating
         // N.B. This might have already been signaled if the VM exited abnormally.
@@ -2372,6 +2384,17 @@ std::tuple<std::wstring, std::wstring, std::wstring> WslCoreVm::AddVirtioFsShare
     return {deviceTag, childName, sharePath};
 }
 
+void WslCoreVm::UnpublishDebugShellPipe() noexcept
+try
+{
+    if (m_debugShellKey)
+    {
+        registry::DeleteValue(m_debugShellKey.get(), wslutil::SidToString(&m_userSid.Sid).get());
+        m_debugShellKey.reset();
+    }
+}
+CATCH_LOG()
+
 void WslCoreVm::OnCrash(_In_ LPCWSTR Details)
 {
     if (m_vmCrashEvent.is_signaled())
@@ -2424,6 +2447,7 @@ void WslCoreVm::OnExit(_In_opt_ PCWSTR ExitDetails)
     std::function<void(GUID)> terminationCallback{};
     {
         auto exitLock = m_exitCallbackLock.lock_exclusive();
+        UnpublishDebugShellPipe();
         if (ARGUMENT_PRESENT(ExitDetails))
         {
             m_exitDetails = ExitDetails;
