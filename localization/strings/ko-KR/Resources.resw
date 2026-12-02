@@ -2862,10 +2862,13 @@ VS Code 자체 내의 명령 팔레트를 통해 더 많은 VS Code 원격 옵�
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>컨테이너를 시작합니다.</value>
+    <value>중지된 컨테이너를 하나 이상 시작합니다.</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>컨테이너를 시작합니다.</value>
+    <value>중지된 컨테이너를 하나 이상 시작합니다.</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>여러 컨테이너를 한 번에 연결할 수 없습니다.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>컨테이너 리소스 사용량 통계를 표시합니다.</value>

@@ -2856,10 +2856,13 @@ Bu ürünle ilgili gizlilik bilgileri için lütfen https://aka.ms/privacy sayfa
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>Bir kapsayıcı başlat.</value>
+    <value>Durdurulmuş bir veya daha fazla kapsayıcıyı başlatın.</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>Kapsayıcıyı başlatır.</value>
+    <value>Durdurulmuş bir veya daha fazla kapsayıcıyı başlatın.</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>Aynı anda birden fazla kapsayıcıya bağlanılamaz.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>Kapsayıcı kaynak kullanım istatistiklerini görüntüleyin.</value>

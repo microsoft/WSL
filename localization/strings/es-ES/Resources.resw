@@ -2862,10 +2862,13 @@ Ejemplo: tar -cf - archivos | wslc container cp - CONTAINER:/path</value>
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>Inicia un contenedor.</value>
+    <value>Inicia uno o varios contenedores detenidos.</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>Inicia un contenedor.</value>
+    <value>Inicia uno o varios contenedores detenidos.</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>No se pueden adjuntar varios contenedores a la vez.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>Muestra las estadísticas de uso de recursos de contenedor.</value>
