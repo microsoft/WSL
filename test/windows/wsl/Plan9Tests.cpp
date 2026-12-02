@@ -375,6 +375,21 @@ class Plan9Tests
         VERIFY_ARE_EQUAL(STATUS_NOT_A_DIRECTORY, status);
     }
 
+    WSL2_TEST_METHOD(TestCreateDirectoryRetainedHandle)
+    {
+        const auto parentId = GetFileId({});
+        wil::unique_hfile file;
+        IO_STATUS_BLOCK ioStatus{};
+        VERIFY_NT_SUCCESS(CreateFileNt(&file, LXSST_P9_TEST_DIR L"\\createdirtest", FILE_GENERIC_READ, ioStatus, FILE_CREATE, 0, FILE_DIRECTORY_FILE));
+        VERIFY_ARE_EQUAL(static_cast<ULONG_PTR>(FILE_CREATED), ioStatus.Information);
+
+        BY_HANDLE_FILE_INFORMATION info{};
+        VERIFY_WIN32_BOOL_SUCCEEDED(GetFileInformationByHandle(file.get(), &info));
+        const auto fileId = static_cast<ULONGLONG>(info.nFileIndexHigh) << 32 | info.nFileIndexLow;
+        VERIFY_ARE_NOT_EQUAL(parentId, fileId);
+        VERIFY_ARE_EQUAL(GetFileId(L"\\createdirtest"), fileId);
+    }
+
     static auto EnablePlan9Logging()
     {
         auto config = std::make_unique<DistroFileChange>(L"/etc/wsl.conf", false);
@@ -391,6 +406,7 @@ class Plan9Tests
         // This test has proven to be unstable, most likely because another program opens a file inside the distro, which prevents it from terminating.
         SKIP_TEST_UNSTABLE();
 
+        WslConfigChange config(LxssGenerateTestConfig({.instanceIdleTimeout = 10000}));
         auto revertLogging = EnablePlan9Logging();
 
         auto dumpLogs = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
@@ -421,7 +437,7 @@ class Plan9Tests
         VERIFY_ARE_EQUAL(getDistroState(), LxssDistributionStateRunning);
 
         // Validate that the distro does not terminate until the file is closed
-        // Note: Distributions time out after 10 seconds.
+        // The configured idle timeout is 10 seconds.
         std::this_thread::sleep_for(std::chrono::seconds(20));
 
         // Close the file and make sure that the distro terminates
