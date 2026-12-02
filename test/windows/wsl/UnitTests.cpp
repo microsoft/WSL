@@ -9395,6 +9395,41 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_ARE_EQUAL(cgroup, L"0::/non-systemd\n");
     }
 
+    TEST_METHOD(ImportResultTerminalProfileBounds)
+    {
+        wsl::shared::MessageWriter<LX_MINI_INIT_IMPORT_RESULT> message;
+        const std::string profile = R"({"profiles":[]})";
+        message->TerminalProfileSize = static_cast<unsigned int>(profile.size());
+        const auto profileSpan = message.InsertBuffer(message->TerminalProfileIndex, profile.size());
+        std::memcpy(profileSpan.data(), profile.data(), profile.size());
+
+        const auto span = message.Span();
+        const auto readProfile = [&]() {
+            return wsl::shared::string::FromSpan(span, message->TerminalProfileIndex, message->TerminalProfileSize);
+        };
+
+        VERIFY_ARE_EQUAL(profile, std::string{readProfile()});
+
+        const auto profileIndex = message->TerminalProfileIndex;
+        const auto verifyRejected = [&](unsigned int index, unsigned int size) {
+            message->TerminalProfileIndex = index;
+            message->TerminalProfileSize = size;
+            VERIFY_THROWS_SPECIFIC(readProfile(), wil::ResultException, [](const wil::ResultException& e) {
+                return e.GetErrorCode() == E_INVALIDARG;
+            });
+        };
+
+        verifyRejected(static_cast<unsigned int>(span.size() + 1), 0);
+        verifyRejected(static_cast<unsigned int>(span.size()), 1);
+        verifyRejected(profileIndex, static_cast<unsigned int>(span.size() - profileIndex + 1));
+        verifyRejected(std::numeric_limits<unsigned int>::max(), 2);
+        verifyRejected(profileIndex, std::numeric_limits<unsigned int>::max());
+
+        message->TerminalProfileIndex = static_cast<unsigned int>(span.size());
+        message->TerminalProfileSize = 0;
+        VERIFY_IS_TRUE(readProfile().empty());
+    }
+
     TEST_METHOD(WriteInstallLog)
     {
         const auto directory = std::filesystem::current_path() / L"install-log-test";
