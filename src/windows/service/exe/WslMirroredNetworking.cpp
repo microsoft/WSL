@@ -1503,7 +1503,7 @@ _Check_return_ bool wsl::core::networking::WslMirroredNetworkManager::SyncIpStat
     }
 
     // Fifth: update Linux with updated DNS information
-    if (m_dnsInfo != m_trackedDnsInfo)
+    if (m_dnsInfo != m_trackedDnsInfo || m_dnsRefreshPending)
     {
         if (FAILED(SendDnsRequestToGns(endpoint, m_dnsInfo, hns::ModifyRequestType::Update)))
         {
@@ -1512,6 +1512,7 @@ _Check_return_ bool wsl::core::networking::WslMirroredNetworkManager::SyncIpStat
         else
         {
             m_trackedDnsInfo = m_dnsInfo;
+            m_dnsRefreshPending = false;
         }
     }
 
@@ -2061,10 +2062,16 @@ void wsl::core::networking::WslMirroredNetworkManager::AddEndpointImpl(EndpointT
         endpointTrackingObject.m_networkEndpoint.StateTracking.emplace(m_vmConfig.FirewallConfig.VmCreatorId);
         endpointTrackingObject.m_networkEndpoint.StateTracking->SeedInitialState(*endpointTrackingObject.m_networkEndpoint.Network);
 
+        const auto dnsScope = '%' + wsl::shared::string::GuidToString<char>(endpointTrackingObject.m_networkEndpoint.InterfaceGuid);
         m_networkEndpoints.emplace_back(std::move(endpointTrackingObject.m_networkEndpoint));
 
         // successfully tracked the added endpoint - release the scope guards
         removeEndpointOnError.release();
+
+        if (std::ranges::any_of(m_trackedDnsInfo.Servers, [&](const auto& server) { return server.ends_with(dnsScope); }))
+        {
+            m_dnsRefreshPending = true;
+        }
 
         // after added, we must determine what is the preferred interface to indicate to bond to connect
         UpdateAllEndpointsImpl(UpdateEndpointFlag::Default, "AddEndpoint");
