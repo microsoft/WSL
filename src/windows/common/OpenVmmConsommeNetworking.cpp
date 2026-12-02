@@ -502,7 +502,8 @@ uint16_t OpenVmmConsommeNetworking::ModifyMappedPort(SOCKADDR_INET hostAddress, 
         return hostPort;
     }
 
-    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), hostPort != 0 && m_mappedPorts.contains(MappedPortKey{protocol, address, hostPort}));
+    // An endpoint that's already mapped is in use, as it would be for any other host bind.
+    THROW_HR_IF(HRESULT_FROM_WIN32(WSAEADDRINUSE), hostPort != 0 && m_mappedPorts.contains(MappedPortKey{protocol, address, hostPort}));
 
     const auto bindPorts = [&](uint16_t port) {
         std::vector<VmPortBindingId> bindings;
@@ -527,7 +528,7 @@ uint16_t OpenVmmConsommeNetworking::ModifyMappedPort(SOCKADDR_INET hostAddress, 
         }
 
         const auto [entry, inserted] = m_mappedPorts.try_emplace(MappedPortKey{protocol, address, port}, std::move(bindings));
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !inserted);
+        THROW_HR_IF(HRESULT_FROM_WIN32(WSAEADDRINUSE), !inserted);
         unbindOnFailure.release();
     };
 

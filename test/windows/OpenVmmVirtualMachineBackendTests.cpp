@@ -1131,8 +1131,7 @@ class OpenVmmVirtualMachineBackendTests
             VERIFY_ARE_EQUAL(S_OK, networking.MapPort(endpoint("127.0.0.1", port), c_guestPort, protocol, &allocated));
             VERIFY_ARE_EQUAL(port, allocated);
             VERIFY_IS_FALSE(CanBindPort(port, INADDR_LOOPBACK, protocol));
-            VERIFY_ARE_EQUAL(
-                HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), networking.MapPort(endpoint("127.0.0.1", port), c_guestPort, protocol, &allocated));
+            VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(WSAEADDRINUSE), networking.MapPort(endpoint("127.0.0.1", port), c_guestPort, protocol, &allocated));
             VERIFY_ARE_EQUAL(S_OK, networking.UnmapPort(endpoint("127.0.0.1", port), c_guestPort, protocol));
             VERIFY_IS_TRUE(CanBindPort(port, INADDR_LOOPBACK, protocol));
             VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), networking.UnmapPort(endpoint("127.0.0.1", port), c_guestPort, protocol));
