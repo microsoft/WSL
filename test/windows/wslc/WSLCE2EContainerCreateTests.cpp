@@ -446,6 +446,34 @@ class WSLCE2EContainerCreateTests
         VerifyContainerIsListed(containerId, L"running");
     }
 
+    WSLC_TEST_METHOD(WSLCE2E_Container_Start_Multiple_ContinuesAfterFailure)
+    {
+        EnsureContainerDoesNotExist(WslcContainerName2);
+        auto cleanup = wil::scope_exit([&] { EnsureContainerDoesNotExist(WslcContainerName2); });
+
+        auto result = RunWslc(std::format(L"container create --name {} {} sleep infinity", WslcContainerName, DebianImage.NameAndTag()));
+        result.Verify({.Stderr = L"", .ExitCode = 0});
+
+        result = RunWslc(std::format(L"container create --name {} {} sleep infinity", WslcContainerName2, DebianImage.NameAndTag()));
+        result.Verify({.Stderr = L"", .ExitCode = 0});
+
+        // Attaching is only supported for a single container.
+        result = RunWslc(std::format(L"container start -a {} {}", WslcContainerName, WslcContainerName2));
+        result.Verify({.Stdout = L"", .ExitCode = 1});
+        VERIFY_IS_TRUE(result.StderrContainsSubstring(Localization::WSLCCLI_ContainerStartAttachMultipleError()));
+
+        // A container that cannot be started is reported without skipping the ones after it.
+        result = RunWslc(std::format(L"container start {} {} {}", WslcContainerName, InvalidContainerName, WslcContainerName2));
+        result.Verify(
+            {.Stdout = std::format(L"{}\r\n{}\r\n", WslcContainerName, WslcContainerName2),
+             .Stderr = FormatErrorMessage(
+                 std::format(L"Container '{}' not found.", InvalidContainerName), L"WSLC_E_CONTAINER_NOT_FOUND"),
+             .ExitCode = 1});
+
+        VerifyContainerIsListed(WslcContainerName, L"running");
+        VerifyContainerIsListed(WslcContainerName2, L"running");
+    }
+
     WSLC_TEST_METHOD(WSLCE2E_Container_CreateStartAttach_TTY)
     {
         VerifyContainerIsNotListed(WslcContainerName);
@@ -1852,6 +1880,8 @@ while True:
 private:
     // Test container name
     const std::wstring WslcContainerName = L"wslc-test-container";
+    const std::wstring WslcContainerName2 = L"wslc-test-container-2";
+    const std::wstring InvalidContainerName = L"wslc-nonexistent-container-for-start";
 
     // Test network name
     const std::wstring TestNetworkName = L"wslc-test-network";

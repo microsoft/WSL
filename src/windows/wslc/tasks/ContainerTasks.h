@@ -46,7 +46,7 @@ void RemoveContainers(CLIExecutionContext& context);
 void RestartContainers(CLIExecutionContext& context);
 void RunContainer(CLIExecutionContext& context);
 void SetContainerOptionsFromArgs(CLIExecutionContext& context);
-void StartContainer(CLIExecutionContext& context);
+void StartContainers(CLIExecutionContext& context);
 void StopContainers(CLIExecutionContext& context);
 void ViewContainerLogs(CLIExecutionContext& context);
 } // namespace wsl::windows::wslc::task

@@ -33,6 +33,8 @@ constexpr DWORD c_vmStopWaitLogIntervalMs = 30 * 1000;
 // How often an ExistingOnly lease retries the runtime lock while another thread holds it exclusively.
 constexpr DWORD c_existingOnlyLockRetryMs = 10;
 
+constexpr auto c_pendingEventsTimeout = std::chrono::seconds(5);
+
 } // namespace
 
 namespace wsl::windows::service::wslc {
@@ -475,7 +477,7 @@ void WSLCSessionRuntime::InitializeDockerRuntime(const std::filesystem::path& st
 
     // (Re)bind the session-scoped event tracker to this VM's docker client and relay. Existing
     // container subscriptions are preserved across restarts.
-    m_eventTracker->Connect(m_dockerClient.value(), *m_ioRelay);
+    m_eventTracker->Connect(m_dockerClient.value(), *m_ioRelay, m_dockerdProcess->Get());
 
     m_volumes.emplace(m_dockerClient.value(), m_virtualMachine.value(), m_eventTracker.value(), storagePath, m_hooks.OnVolumeEvent);
 }
@@ -520,6 +522,18 @@ void WSLCSessionRuntime::TearDownVmLockHeld(bool CaptureTerminationReason)
         m_vmExited.store(true);
     }
 
+    // Wait for dockerd to deliver pending events before it is stopped. Teardown only runs on the relay thread when the VM
+    // exits unexpectedly (OnVmExited), where dockerd is already gone and the relay thread could not deliver events while
+    // waiting for them, so skipping the wait there never drops events on a normal VM stop.
+    if (m_dockerClient && !m_vmExited.load() && !m_terminating->load() && m_ioRelay && !m_ioRelay->IsRelayThread())
+    {
+        try
+        {
+            m_eventTracker->WaitForPendingEvents(c_pendingEventsTimeout);
+        }
+        CATCH_LOG();
+    }
+
     if (m_hooks.TearDownSessionState)
     {
         m_hooks.TearDownSessionState(CaptureTerminationReason);
@@ -545,6 +559,11 @@ void WSLCSessionRuntime::TearDownVmLockHeld(bool CaptureTerminationReason)
 
     // The session-scoped event tracker is intentionally not reset. Its stream handle dies with the IO
     // relay above, and InitializeDockerRuntime re-binds it on the next start.
+    if (m_eventTracker)
+    {
+        m_eventTracker->Disconnect();
+    }
+
     m_dockerClient.reset();
 
     if (CaptureTerminationReason)

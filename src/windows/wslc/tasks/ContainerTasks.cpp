@@ -887,18 +887,21 @@ void FormatContainerStatsOutput(CLIExecutionContext& context)
     }
 }
 
-void StartContainer(CLIExecutionContext& context)
+void StartContainers(CLIExecutionContext& context)
 {
     WI_ASSERT(context.Data.Contains(Data::Session));
     WI_ASSERT(context.Args.Contains(ArgType::ContainerId));
-    const auto& containerId = context.Args.GetValue<ArgType::ContainerId>();
-    const bool attach = context.Args.GetValue<ArgType::Attach>();
-    context.ExitCode = ContainerService::Start(context.Terminal, context.Data.Get<Data::Session>(), WideToMultiByte(containerId), attach);
+    auto& session = context.Data.Get<Data::Session>();
 
-    if (!attach)
+    if (context.Args.GetValue<ArgType::Attach>())
     {
-        context.Terminal.Output(L"{}\n", containerId);
+        // Argument validation guarantees a single container when attaching.
+        const auto& containerId = context.Args.GetValue<ArgType::ContainerId>();
+        context.ExitCode = ContainerService::Start(context.Terminal, session, WideToMultiByte(containerId), true);
+        return;
     }
+
+    ForEachContainer(context, [&](const std::string& id) { ContainerService::Start(context.Terminal, session, id, false); });
 }
 
 void StopContainers(CLIExecutionContext& context)

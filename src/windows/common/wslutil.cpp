@@ -379,9 +379,8 @@ std::regex BuildImageReferenceRegex()
     return std::regex("^" + capture(namePat) + optional(":" + capture(tag)) + optional("@" + capture(digest)) + "$");
 }
 
-void ThrowIfGitHubRateLimited(const winrt::Windows::Web::Http::HttpResponseMessage& response)
+void ThrowIfGitHubRateLimited(winrt::Windows::Web::Http::HttpStatusCode statusCode)
 {
-    const auto statusCode = response.StatusCode();
     if (statusCode != winrt::Windows::Web::Http::HttpStatusCode::Forbidden && statusCode != winrt::Windows::Web::Http::HttpStatusCode::TooManyRequests)
     {
         return;
@@ -390,6 +389,11 @@ void ThrowIfGitHubRateLimited(const winrt::Windows::Web::Http::HttpResponseMessa
     WSL_LOG("GitHubRateLimited", TraceLoggingValue(static_cast<uint32_t>(statusCode), "statusCode"));
 
     THROW_HR_WITH_USER_ERROR(WSL_E_GITHUB_RATE_LIMITED, Localization::MessageGitHubRateLimited());
+}
+
+void ThrowIfGitHubRateLimited(const winrt::Windows::Web::Http::HttpResponseMessage& response)
+{
+    ThrowIfGitHubRateLimited(response.StatusCode());
 }
 
 } // namespace
@@ -555,6 +559,24 @@ std::wstring wsl::windows::common::wslutil::DownloadFileImpl(
     deleteFileOnFailure.release();
 
     return filePath;
+}
+
+std::wstring wsl::windows::common::wslutil::DownloadGitHubReleaseAsset(const GitHubReleaseAsset& Asset, bool reportProgress)
+{
+    try
+    {
+        return DownloadFile(Asset.url, Asset.name, reportProgress);
+    }
+    catch (...)
+    {
+        const auto result = wil::ResultFromCaughtException();
+        if (FAILED(result) && HRESULT_FACILITY(result) == FACILITY_HTTP)
+        {
+            ThrowIfGitHubRateLimited(static_cast<winrt::Windows::Web::Http::HttpStatusCode>(HRESULT_CODE(result)));
+        }
+
+        throw;
+    }
 }
 
 [[nodiscard]] HANDLE wsl::windows::common::wslutil::DuplicateHandle(_In_ HANDLE Handle, _In_ std::optional<DWORD> DesiredAccess, _In_ BOOL InheritHandle)
