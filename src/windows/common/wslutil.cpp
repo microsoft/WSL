@@ -757,7 +757,23 @@ std::optional<COMErrorInfo> wsl::windows::common::wslutil::GetCOMErrorInfo()
 
 std::wstring wsl::windows::common::wslutil::GetDebugShellPipeName(_In_ PSID Sid)
 {
-    return ConstructPipePath(std::wstring(L"wsl_debugshell_") + SidToString(Sid).get());
+    const auto parent = registry::OpenLxssMachineKey();
+    const auto [key, hr] = registry::OpenKeyNoThrow(parent.get(), registry::c_debugShellKey, KEY_QUERY_VALUE);
+    if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+    {
+        return {};
+    }
+
+    THROW_IF_FAILED(hr);
+    return registry::ReadString(key.get(), nullptr, SidToString(Sid).get(), L"");
+}
+
+std::wstring wsl::windows::common::wslutil::CreateDebugShellPipeName()
+{
+    GUID random{};
+    THROW_IF_NTSTATUS_FAILED(BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&random), sizeof(random), BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+
+    return ConstructPipePath(L"wsl_debugshell_" + wsl::shared::string::GuidToString<wchar_t>(random));
 }
 
 DWORD

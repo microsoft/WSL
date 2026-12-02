@@ -255,6 +255,8 @@ std::wstring GetSystemErrorString(_In_ HRESULT result);
 
 std::wstring GetDebugShellPipeName(_In_ PSID Sid);
 
+std::wstring CreateDebugShellPipeName();
+
 std::optional<std::tuple<uint32_t, uint32_t, uint32_t>> GetInstalledPackageVersion();
 
 std::vector<BYTE> HashFile(HANDLE File, DWORD Algorithm);
