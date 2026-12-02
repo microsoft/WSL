@@ -2274,7 +2274,7 @@ Využití:
     <value>Mapování portů režim sítě kontejneru nepodporuje; porty patří cílovému kontejneru.</value>
   </data>
   <data name="MessageWslcNetworkingDisabledNoPorts" xml:space="preserve">
-    <value>Port mappings are not supported when container networking is disabled. Enable networking or remove the port mappings.</value>
+    <value>Mapování portů není podporováno, když je síťování kontejnerů zakázané. Povolte síťování nebo odeberte mapování portů.</value>
   </data>
   <data name="MessageWslcContainerModeRequiresTarget" xml:space="preserve">
     <value>Název cílového kontejneru je pro režim sítě kontejneru povinný.</value>
@@ -2856,10 +2856,13 @@ Příklad: tar -cf - files | wslc container cp - CONTAINER:/path</value>
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>Spustit kontejner.</value>
+    <value>Spusťte jeden nebo více zastavených kontejnerů.</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>Spustí kontejner.</value>
+    <value>Spusťte jeden nebo více zastavených kontejnerů.</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>Více kontejnerů nelze připojit najednou.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>Zobrazte statistiku využití prostředků kontejneru.</value>

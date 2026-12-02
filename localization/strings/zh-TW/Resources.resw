@@ -2862,10 +2862,13 @@ Windows 版本： {}</value>
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>啟動容器。</value>
+    <value>啟動一或多個已停止的容器。</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>啟動容器。</value>
+    <value>啟動一或多個已停止的容器。</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>一次無法連結多個容器。</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>顯示容器資源使用統計資料。</value>

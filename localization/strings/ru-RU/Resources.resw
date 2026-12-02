@@ -2863,10 +2863,13 @@
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>Запустить контейнер.</value>
+    <value>Запустите один или несколько остановленных контейнеров.</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>Запускает контейнер.</value>
+    <value>Запустите один или несколько остановленных контейнеров.</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>Нельзя одновременно подключить несколько контейнеров.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>Показывать статистику использования ресурсов контейнера.</value>

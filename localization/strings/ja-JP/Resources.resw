@@ -2862,10 +2862,13 @@ VS Code 自体のコマンド パレットから、より多くの VS Code リ�
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>コンテナーを開始します。</value>
+    <value>停止しているコンテナーを 1 つ以上起動します。</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>コンテナーを開始します。</value>
+    <value>停止しているコンテナーを 1 つ以上起動します。</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>複数のコンテナーを一度にアタッチすることはできません。</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>コンテナーのリソース使用状況の統計を表示します。</value>
