@@ -2019,14 +2019,26 @@ secrets:
 
         verifyRejected(
             "services:\n  web:\n    image: !reset null\n",
-            wsl::shared::Localization::MessageWslcComposeServiceImageRequired(composePath.wstring(), "web"));
+            wsl::shared::Localization::MessageWslcComposeServiceImageRequired(overridePath.wstring(), "web"));
+
+        verifyRejected(
+            "services:\n  web:\n    image: ''\n",
+            wsl::shared::Localization::MessageWslcComposeServiceImageRequired(overridePath.wstring(), "web"));
+
+        verifyRejected(
+            "services:\n  web: !reset null\n", wsl::shared::Localization::MessageWslcComposeServicesMapExpected(overridePath.wstring()));
 
         verifyRejected(
             "services:\n  web:\n    restart: always\n",
             wsl::shared::Localization::MessageWslcComposePropertyUnsupported(overridePath.wstring(), "restart"));
 
-        // A service may be completed by a later document.
+        // An image that was never supplied is reported against the document that defined the service.
         WriteFileContent(composePath, "services:\n  web:\n    environment:\n      A: b\n");
+        verifyRejected(
+            "services:\n  web:\n    environment:\n      C: d\n",
+            wsl::shared::Localization::MessageWslcComposeServiceImageRequired(composePath.wstring(), "web"));
+
+        // A service may be completed by a later document.
         WriteFileContent(overridePath, "services:\n  web:\n    image: alpine:latest\n");
         ComposeRequestStorage request{std::vector{composePath, overridePath}, WSLCComposeActionValidate};
         ExecuteCompose(*m_defaultSession, request);
@@ -2068,7 +2080,7 @@ secrets:
         VERIFY_ARE_EQUAL(WSLCComposeOperationStatusFailed, result.value.Status);
         VERIFY_IS_NOT_NULL(result.value.ErrorMessage);
         VERIFY_ARE_EQUAL(
-            wsl::shared::Localization::MessageWslcComposeServicesMapExpected(composePath.wstring()), std::wstring{result.value.ErrorMessage});
+            wsl::shared::Localization::MessageWslcComposeServicesMapExpected(overridePath.wstring()), std::wstring{result.value.ErrorMessage});
     }
 
     TEST_METHOD(ComposeInvalidDocumentEnvelopeRejectedBeforeExecution)

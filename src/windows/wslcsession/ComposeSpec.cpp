@@ -209,10 +209,11 @@ namespace {
         };
     }
 
-    // A service accumulated across documents, with the document that first defined it for error reporting.
+    // A service accumulated across documents. ImageSourcePath identifies the document that last assigned the image,
+    // or the document that defined the service if none did, so a missing image is reported against it.
     struct ComposeServiceState
     {
-        std::filesystem::path SourcePath;
+        std::filesystem::path ImageSourcePath;
         ComposeContainerDefinition Definition;
     };
 
@@ -265,26 +266,28 @@ namespace {
     }
 
     // Replaces the target value, or clears it when the node is tagged !reset. A null value keeps the current value.
+    // Returns true if the target was assigned.
     template <typename T, typename TParse>
-    void ApplyValue(const YAML::Node& node, T& target, TParse&& parse)
+    bool ApplyValue(const YAML::Node& node, T& target, TParse&& parse)
     {
         if (!node)
         {
-            return;
+            return false;
         }
 
         if (GetMergeMode(node) == ComposeMergeMode::Reset)
         {
             target = T{};
-            return;
+            return true;
         }
 
         if (node.IsNull())
         {
-            return;
+            return false;
         }
 
         target = parse(node);
+        return true;
     }
 
     // Adds parsed entries to the target list, replacing any existing entry with the same key.
@@ -352,8 +355,9 @@ namespace {
         const std::filesystem::path& baseDirectory,
         const std::string& serviceName,
         const YAML::Node& settings,
-        ComposeContainerDefinition& definition)
+        ComposeServiceState& state)
     {
+        auto& definition = state.Definition;
         for (const auto& setting : settings)
         {
             const auto key = setting.first.as<std::string>();
@@ -373,7 +377,7 @@ namespace {
             return name;
         });
 
-        ApplyValue(settings["image"], definition.Image, [&](const YAML::Node& node) {
+        const bool imageAssigned = ApplyValue(settings["image"], definition.Image, [&](const YAML::Node& node) {
             // An empty image is validated after merging, since a later document can still set the image or remove the service.
             if (!node.IsScalar())
             {
@@ -382,6 +386,11 @@ namespace {
 
             return node.as<std::string>();
         });
+
+        if (imageAssigned)
+        {
+            state.ImageSourcePath = path;
+        }
 
         ApplyValue(settings["working_dir"], definition.WorkingDirectory, [&](const YAML::Node& node) {
             if (!node.IsScalar() || !node.Scalar().starts_with('/'))
@@ -514,10 +523,11 @@ namespace {
 
             if (existing == services.end())
             {
-                existing = services.insert(services.end(), ComposeServiceState{.SourcePath = path, .Definition = {.ServiceName = serviceName}});
+                existing = services.insert(
+                    services.end(), ComposeServiceState{.ImageSourcePath = path, .Definition = {.ServiceName = serviceName}});
             }
 
-            ApplyComposeService(path, document.BaseDirectory, serviceName, service.second, existing->Definition);
+            ApplyComposeService(path, document.BaseDirectory, serviceName, service.second, *existing);
         }
     }
 
@@ -529,8 +539,12 @@ ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents
 
     // Documents merge in order: later documents override scalars, merge environment and volumes by key, and append ports.
     std::vector<ComposeServiceState> services;
+
+    // An empty project is reported against the document that removed the last service, or the first document if none was defined.
+    std::filesystem::path emptyServicesSourcePath = documents.front().SourcePath;
     for (const auto& document : documents)
     {
+        const bool hadServices = !services.empty();
         try
         {
             ParseComposeDocument(document, services);
@@ -540,11 +554,16 @@ ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents
             ThrowInvalidComposeFile(Localization::MessageWslcComposeFileInvalid(
                 document.SourcePath.wstring(), wsl::shared::string::MultiByteToWide(exception.what())));
         }
+
+        if (hadServices && services.empty())
+        {
+            emptyServicesSourcePath = document.SourcePath;
+        }
     }
 
     if (services.empty())
     {
-        ThrowInvalidComposeFile(Localization::MessageWslcComposeServicesMapExpected(documents.front().SourcePath.wstring()));
+        ThrowInvalidComposeFile(Localization::MessageWslcComposeServicesMapExpected(emptyServicesSourcePath.wstring()));
     }
 
     ComposeSpec spec;
@@ -553,8 +572,8 @@ ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents
     {
         if (service.Definition.Image.empty())
         {
-            ThrowInvalidComposeFile(
-                Localization::MessageWslcComposeServiceImageRequired(service.SourcePath.wstring(), service.Definition.ServiceName));
+            ThrowInvalidComposeFile(Localization::MessageWslcComposeServiceImageRequired(
+                service.ImageSourcePath.wstring(), service.Definition.ServiceName));
         }
 
         spec.Containers.emplace_back(std::move(service.Definition));
