@@ -1399,8 +1399,7 @@ VmCreateRequest WslCoreVm::GenerateBackendRequest(const GUID& VmId)
     request.Memory.AllowOvercommit = VmFeatureRequest::Required;
     request.Memory.DeferredCommit = VmFeatureRequest::Required;
     request.Memory.ColdDiscard = VmFeatureRequest::Required;
-    const auto backendCapabilities = QueryVirtualMachineBackendCapabilities(BackendKind::Hcs);
-    if (backendCapabilities.Features.test(static_cast<size_t>(VmFeature::SmallPageMemory)))
+    if (m_vmConfig.MemoryPageSize == wsl::core::MemoryPageSize::Small)
     {
         request.Memory.SmallPageBacking = VmFeatureRequest::Required;
         request.Memory.FaultClusterSizeShift = 4;
