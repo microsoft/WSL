@@ -1894,6 +1894,7 @@ secrets:
             "      - \"0:8080\"\n"
             "  replaced:\n"
             "    image: alpine:latest\n"
+            "    command: [\"sleep\", \"1\"]\n"
             "    environment:\n"
             "      DROPPED: base\n"
             "  removed:\n"
@@ -1919,7 +1920,21 @@ secrets:
             "  added:\n"
             "    image: alpine:latest\n");
 
-        WriteFileContent(resetPath, "services:\n  web:\n    environment:\n      RESET: !reset null\n");
+        // Null values keep inherited settings, except for command, which restores the image's default.
+        WriteFileContent(
+            resetPath,
+            "services:\n"
+            "  web:\n"
+            "    image: null\n"
+            "    container_name: null\n"
+            "    working_dir: null\n"
+            "    environment:\n"
+            "      RESET: !reset null\n"
+            "    volumes: null\n"
+            "    ports: null\n"
+            "  replaced:\n"
+            "    command: null\n"
+            "    environment: null\n");
 
         ComposeRequestStorage request{std::vector{composePath, overridePath, resetPath}, WSLCComposeActionCreate};
         const auto result = ExecuteCompose(*m_defaultSession, request);
@@ -1975,6 +1990,8 @@ secrets:
         VERIFY_IS_TRUE(replaced.Config.Env.has_value());
         VERIFY_IS_TRUE(hasEnv(replaced, "KEPT=override"));
         VERIFY_IS_FALSE(hasEnv(replaced, "DROPPED=base"));
+        VERIFY_IS_TRUE(replaced.Config.Cmd.has_value());
+        VERIFY_ARE_EQUAL(std::vector<std::string>({"/bin/sh"}), *replaced.Config.Cmd);
     }
 
     TEST_METHOD(ComposeMultipleDocumentsReportFailingDocument)
@@ -2013,6 +2030,17 @@ secrets:
         WriteFileContent(overridePath, "services:\n  web:\n    image: alpine:latest\n");
         ComposeRequestStorage request{std::vector{composePath, overridePath}, WSLCComposeActionValidate};
         ExecuteCompose(*m_defaultSession, request);
+
+        // An empty image may also be completed by a later document.
+        WriteFileContent(composePath, "services:\n  web:\n    image: ''\n");
+        ComposeRequestStorage emptyImageRequest{std::vector{composePath, overridePath}, WSLCComposeActionValidate};
+        ExecuteCompose(*m_defaultSession, emptyImageRequest);
+
+        // A document containing only comments does not change the project.
+        WriteFileContent(composePath, "services:\n  web:\n    image: alpine:latest\n");
+        WriteFileContent(overridePath, "# Nothing to override.\n");
+        ComposeRequestStorage commentRequest{std::vector{composePath, overridePath}, WSLCComposeActionValidate};
+        ExecuteCompose(*m_defaultSession, commentRequest);
     }
 
     TEST_METHOD(ComposeMultipleDocumentsServicesMergeTags)

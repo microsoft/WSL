@@ -264,7 +264,7 @@ namespace {
         return result;
     }
 
-    // Replaces the target value, or clears it when the node is tagged !reset.
+    // Replaces the target value, or clears it when the node is tagged !reset. A null value keeps the current value.
     template <typename T, typename TParse>
     void ApplyValue(const YAML::Node& node, T& target, TParse&& parse)
     {
@@ -273,11 +273,22 @@ namespace {
             return;
         }
 
-        target = GetMergeMode(node) == ComposeMergeMode::Reset ? T{} : parse(node);
+        if (GetMergeMode(node) == ComposeMergeMode::Reset)
+        {
+            target = T{};
+            return;
+        }
+
+        if (node.IsNull())
+        {
+            return;
+        }
+
+        target = parse(node);
     }
 
     // Adds parsed entries to the target list, replacing any existing entry with the same key.
-    // A !override tag clears the list first; a !reset tag only clears it.
+    // A !override tag clears the list first; a !reset tag only clears it. A null value adds no entries.
     template <typename T, typename TParse, typename TKey>
     void ApplyList(const YAML::Node& node, std::vector<T>& target, TParse&& parse, TKey&& key)
     {
@@ -292,7 +303,7 @@ namespace {
             target.clear();
         }
 
-        if (mode == ComposeMergeMode::Reset)
+        if (mode == ComposeMergeMode::Reset || node.IsNull())
         {
             return;
         }
@@ -363,18 +374,13 @@ namespace {
         });
 
         ApplyValue(settings["image"], definition.Image, [&](const YAML::Node& node) {
+            // An empty image is validated after merging, since a later document can still set the image or remove the service.
             if (!node.IsScalar())
             {
                 ThrowInvalidComposeFile(Localization::MessageWslcComposeServiceImageRequired(path.wstring(), serviceName));
             }
 
-            auto image = node.as<std::string>();
-            if (image.empty())
-            {
-                ThrowInvalidComposeFile(Localization::MessageWslcComposeServiceImageEmpty(path.wstring(), serviceName));
-            }
-
-            return image;
+            return node.as<std::string>();
         });
 
         ApplyValue(settings["working_dir"], definition.WorkingDirectory, [&](const YAML::Node& node) {
@@ -386,7 +392,14 @@ namespace {
             return node.as<std::string>();
         });
 
-        ApplyValue(settings["command"], definition.Command, [&](const YAML::Node& node) {
+        // A null command replaces the current one, restoring the image's default command.
+        const auto command = settings["command"];
+        if (command && command.IsNull())
+        {
+            definition.Command.clear();
+        }
+
+        ApplyValue(command, definition.Command, [&](const YAML::Node& node) {
             if (node.IsScalar())
             {
                 // TODO: Implement proper parsing
@@ -412,6 +425,13 @@ namespace {
     {
         const auto& path = document.SourcePath;
         const auto root = YAML::Load(document.Content);
+
+        // A document without content, such as one containing only comments, does not change the project.
+        if (root.IsNull())
+        {
+            return;
+        }
+
         if (!root.IsMap())
         {
             ThrowInvalidComposeFile(Localization::MessageWslcComposeMapExpected(path.wstring()));

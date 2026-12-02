@@ -74,7 +74,10 @@ variable name and `volumes` by container path, and append `ports` that are not
 already present. The `!reset` tag clears a setting, removes an environment
 variable, or removes a service or the whole `services` map, and `!override`
 replaces a setting, a service, or the whole `services` map instead of merging
-it. Required settings such as `image` are checked after merging.
+it. A null value keeps the inherited setting, except that a null `command`
+restores the image's default command. A document with no content, such as one
+containing only comments, leaves the project unchanged. Required settings such
+as `image` are checked after merging.
 
 ## Actions and execution
 
