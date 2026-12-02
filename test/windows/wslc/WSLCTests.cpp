@@ -580,7 +580,7 @@ class WSLCTests
         VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER), m_defaultSession->GetState(nullptr));
     }
 
-    WSLC_TEST_METHOD(VmOwnerMatchesSessionDisplayName)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(VmOwnerMatchesSessionDisplayName)
     {
         // The default session (c_testSessionName) is already running from class setup.
         // Verify its display name appears as a VM owner in hcsdiag output.
@@ -3991,17 +3991,25 @@ sys.exit(1 if queries else 0)
         // Add a ipv6 binding
         VERIFY_SUCCEEDED(session->MapVmPort(AF_INET6, 1234, 80));
 
+        // OpenVMM's Consomme only delivers forwarded IPv6 connections when the guest has a routable IPv6 address, which
+        // depends on the host's network, so only the mappings themselves are validated there.
+        const bool validateIpv6Traffic = !LxsstuOpenVmmMode();
+
         // Validate that ipv6 bindings work as well.
-        listen(80, "port80ipv6", true);
-        expectContent(1234, AF_INET6, "port80ipv6");
+        if (validateIpv6Traffic)
+        {
+            listen(80, "port80ipv6", true);
+            expectContent(1234, AF_INET6, "port80ipv6");
+        }
 
         // Unmap the ipv4 port
         VERIFY_SUCCEEDED(session->UnmapVmPort(AF_INET, 1234, 80));
 
         // Verify that a proper error is returned if the mapping doesn't exist
-        // TODO: update once virtionet error code is fixed.
+        // TODO: update once virtionet error code is fixed. OpenVMM's Consomme already returns ERROR_NOT_FOUND.
         VERIFY_ARE_EQUAL(
-            session->UnmapVmPort(AF_INET, 1234, 80), networkingMode == WSLCNetworkingModeNAT ? HRESULT_FROM_WIN32(ERROR_NOT_FOUND) : E_INVALIDARG);
+            session->UnmapVmPort(AF_INET, 1234, 80),
+            networkingMode == WSLCNetworkingModeNAT || LxsstuOpenVmmMode() ? HRESULT_FROM_WIN32(ERROR_NOT_FOUND) : E_INVALIDARG);
 
         // Unmap the v6 port
         VERIFY_SUCCEEDED(session->UnmapVmPort(AF_INET6, 1234, 80));
@@ -4009,8 +4017,12 @@ sys.exit(1 if queries else 0)
         // Map another port as v6 only
         VERIFY_SUCCEEDED(session->MapVmPort(AF_INET6, 1235, 81));
 
-        listen(81, "port81ipv6", true);
-        expectContent(1235, AF_INET6, "port81ipv6");
+        if (validateIpv6Traffic)
+        {
+            listen(81, "port81ipv6", true);
+            expectContent(1235, AF_INET6, "port81ipv6");
+        }
+
         expectNotBound(1235, AF_INET);
 
         VERIFY_SUCCEEDED(session->UnmapVmPort(AF_INET6, 1235, 81));
@@ -4306,7 +4318,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(WindowsMounts)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(WindowsMounts)
     {
         ValidateWindowsMounts(false);
     }
@@ -4362,7 +4374,7 @@ sys.exit(1 if queries else 0)
     }
 
     // Validates that each mount owns an independent child on the shared aggregate device.
-    WSLC_TEST_METHOD(WindowsMountsVirtioFsIndependentShares)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(WindowsMountsVirtioFsIndependentShares)
     {
         auto settings = GetDefaultSessionSettings(L"virtiofs-independent-shares-test");
         WI_SetFlag(settings.FeatureFlags, WslcFeatureFlagsVirtioFs);
@@ -4429,7 +4441,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(WindowsMountsVirtioFsRemoveChild)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(WindowsMountsVirtioFsRemoveChild)
     {
         auto settings = GetDefaultSessionSettings(L"virtiofs-remove-child-test");
         WI_SetFlag(settings.FeatureFlags, WslcFeatureFlagsVirtioFs);
