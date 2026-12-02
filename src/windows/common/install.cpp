@@ -112,16 +112,34 @@ int UpdatePackageImpl(bool preRelease, bool repair, bool callerOwnsProcess)
         PrintMessage(Localization::MessageCheckingForUpdates());
     }
 
-    // Windows Update doesn't offer pre-release versions or repairs and requires elevation, so only fall back for
-    // interactive updates.
     bool rateLimited = false;
-    std::pair<std::wstring, GitHubReleaseAsset> latestRelease;
+    bool msiInstall = false;
+    std::wstring downloadPath;
     try
     {
-        latestRelease = GetLatestGitHubRelease(preRelease);
+        const auto [version, release] = GetLatestGitHubRelease(preRelease);
+
+        if (!repair && ParseWslPackageVersion(version) <= wsl::shared::PackageVersion)
+        {
+            if (callerOwnsProcess)
+            {
+                PrintMessage(Localization::MessageUpdateNotNeeded());
+            }
+            return 0;
+        }
+
+        if (callerOwnsProcess)
+        {
+            PrintMessage(Localization::MessageUpdatingToVersion(version.c_str()));
+        }
+
+        msiInstall = wsl::shared::string::EndsWith<wchar_t>(release.name, L".msi");
+        downloadPath = DownloadGitHubReleaseAsset(release, callerOwnsProcess);
     }
     catch (...)
     {
+        // Windows Update doesn't offer pre-release versions or repairs and requires elevation, so only fall back for
+        // interactive updates.
         if (wil::ResultFromCaughtException() != WSL_E_GITHUB_RATE_LIMITED || preRelease || repair || !callerOwnsProcess)
         {
             throw;
@@ -135,24 +153,6 @@ int UpdatePackageImpl(bool preRelease, bool repair, bool callerOwnsProcess)
         return UpdateViaWindowsUpdateFallback();
     }
 
-    const auto& [version, release] = latestRelease;
-
-    if (!repair && ParseWslPackageVersion(version) <= wsl::shared::PackageVersion)
-    {
-        if (callerOwnsProcess)
-        {
-            PrintMessage(Localization::MessageUpdateNotNeeded());
-        }
-        return 0;
-    }
-
-    if (callerOwnsProcess)
-    {
-        PrintMessage(Localization::MessageUpdatingToVersion(version.c_str()));
-    }
-
-    const bool msiInstall = wsl::shared::string::EndsWith<wchar_t>(release.name, L".msi");
-    const auto downloadPath = DownloadFile(release.url, release.name, callerOwnsProcess);
     if (msiInstall)
     {
         auto logFile = std::filesystem::temp_directory_path() / L"wsl-install-logs.txt";

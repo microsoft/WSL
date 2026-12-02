@@ -31,7 +31,7 @@ namespace wsl::windows::service::wslc {
 using WSLCVirtualMachineBackendFactory = std::function<std::unique_ptr<IVirtualMachineBackend>(const VmCreateRequest&)>;
 
 class WSLCVirtualMachineHost
-    : public common::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::WinRtClassicComMix>, IWSLCVirtualMachine, IFastRundown>
+    : public common::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::WinRtClassicComMix>, IWSLCVirtualMachine, IFastRundown, ISupportErrorInfo>
 {
 public:
     WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* Settings, WSLCVirtualMachineBackendFactory BackendFactory);
@@ -52,6 +52,8 @@ public:
     IFACEMETHOD(UnmapVirtioNetPort)
     (_In_ USHORT HostPort, _In_ USHORT GuestPort, _In_ int Protocol, _In_ LPCSTR ListenAddress) override;
     IFACEMETHOD(GetTerminationReason)(_Out_ WSLCVirtualMachineTerminationReason* Reason, _Out_ LPWSTR* Details) override;
+
+    IFACEMETHOD(InterfaceSupportsErrorInfo)(_In_ REFIID riid) override;
 
 private:
     bool FeatureEnabled(WSLCFeatureFlags Value) const;

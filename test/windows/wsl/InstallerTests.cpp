@@ -865,19 +865,53 @@ class InstallerTests
     TEST_METHOD(WslUpdateGitHubRateLimited)
     {
         constexpr auto endpoint = L"http://127.0.0.1:12345/";
+        constexpr auto assetEndpoint = L"http://127.0.0.1:12346/";
         RegistryKeyChange<std::wstring> change(
             HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss", wsl::windows::common::wslutil::c_githubUrlOverrideRegistryValue, endpoint);
 
-        for (const auto statusCode : {403u, 429u})
-        {
-            UniqueWebServer server(endpoint, L"{}", statusCode);
-
+        auto verifyRateLimited = [](UINT statusCode, bool expectAssetDownload) {
             // --pre-release does not fall back to Windows Update, so the rate limit error is reported.
             auto [out, _] = LxsstuLaunchWslAndCaptureOutput(L"--update --pre-release", -1);
 
             const auto context = std::format(L"statusCode: {}, output: {}", statusCode, out);
+            if (expectAssetDownload)
+            {
+                VERIFY_IS_TRUE(
+                    out.find(L"Updating Windows Subsystem for Linux to version: 999.0.0.") != std::wstring::npos, context.c_str());
+            }
             VERIFY_IS_TRUE(out.find(L"The GitHub API rate limit was reached. Try again later.") != std::wstring::npos, context.c_str());
             VERIFY_IS_TRUE(out.find(L"WSL_E_GITHUB_RATE_LIMITED") != std::wstring::npos, context.c_str());
+        };
+
+        for (const auto statusCode : {403u, 429u})
+        {
+            UniqueWebServer server(endpoint, L"{}", statusCode);
+            verifyRateLimited(statusCode, false);
+        }
+
+        constexpr auto GitHubApiResponse =
+            LR"([{
+                    \"name\": \"999.0.0\",
+                    \"created_at\": \"2023-06-14T16:56:30Z\",
+                    \"assets\": [
+                        {
+                            \"url\": \"http://127.0.0.1:12346/wsl.999.0.0.0.x64.msi\",
+                            \"id\": 1,
+                            \"name\": \"wsl.999.0.0.0.x64.msi\"
+                        },
+                        {
+                            \"url\": \"http://127.0.0.1:12346/wsl.999.0.0.0.arm64.msi\",
+                            \"id\": 2,
+                            \"name\": \"wsl.999.0.0.0.arm64.msi\"
+                        }
+                     ]
+                 }])";
+
+        UniqueWebServer apiServer(endpoint, GitHubApiResponse);
+        for (const auto statusCode : {403u, 429u})
+        {
+            UniqueWebServer assetServer(assetEndpoint, L"{}", statusCode);
+            verifyRateLimited(statusCode, true);
         }
     }
 

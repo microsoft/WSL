@@ -181,7 +181,7 @@ std::vector<std::string> wsl::core::networking::HostDnsInfo::GetInterfaceDnsServ
             std::vector<std::string> ipv6Servers = GetDnsServerStrings(
                 NextAddress,
                 AF_INET6,
-                static_cast<USHORT>(MaxResolvConfDnsServers - DnsServers.size()),
+                static_cast<USHORT>(MaxDnsServers - ipv4Servers.size()),
                 WI_IsFlagSet(Flags, DnsSettingsFlags::AppendIpv6LinkLocalScopeId),
                 ipv6LinkLocalScopeFilter);
 

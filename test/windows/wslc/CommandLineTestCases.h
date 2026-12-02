@@ -176,6 +176,8 @@ COMMAND_LINE_TEST_CASE(L"start cont", L"start", true)
 COMMAND_LINE_TEST_CASE(L"container start cont", L"start", true)
 COMMAND_LINE_TEST_CASE(L"container start --attach cont", L"start", true)
 COMMAND_LINE_TEST_CASE(L"container start -a cont", L"start", true)
+COMMAND_LINE_TEST_CASE(L"container start cont1 cont2", L"start", true)
+COMMAND_LINE_TEST_CASE(L"container start -a cont1 cont2", L"start", false) // Cannot attach to multiple containers
 COMMAND_LINE_TEST_CASE(L"create ubuntu:latest", L"create", true)
 COMMAND_LINE_TEST_CASE(L"container create --name foo ubuntu", L"create", true)
 COMMAND_LINE_TEST_CASE(L"container create --pull=always ubuntu", L"create", true)
