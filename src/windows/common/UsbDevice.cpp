@@ -138,16 +138,20 @@ namespace {
     {
         std::vector<Hub> hubs;
         ForEachDeviceInterface(GUID_DEVINTERFACE_USB_HUB, nullptr, [&](DEVINST node, PCWSTR path) {
-            Hub hub{GetDeviceInstanceId(node), path};
-            DEVINST parent{};
-            ThrowIfConfigurationManagerError(CM_Get_Parent(&parent, node, 0));
-            hub.ParentInstanceId = GetDeviceInstanceId(parent);
-            const auto address = GetDevicePropertyBytes(node, DEVPKEY_Device_Address, DEVPROP_TYPE_UINT32);
-            if (address.size() == sizeof(hub.Port))
+            try
             {
-                memcpy(&hub.Port, address.data(), sizeof(hub.Port));
+                Hub hub{GetDeviceInstanceId(node), path};
+                DEVINST parent{};
+                ThrowIfConfigurationManagerError(CM_Get_Parent(&parent, node, 0));
+                hub.ParentInstanceId = GetDeviceInstanceId(parent);
+                const auto address = GetDevicePropertyBytes(node, DEVPKEY_Device_Address, DEVPROP_TYPE_UINT32);
+                if (address.size() == sizeof(hub.Port))
+                {
+                    memcpy(&hub.Port, address.data(), sizeof(hub.Port));
+                }
+                hubs.push_back(std::move(hub));
             }
-            hubs.push_back(std::move(hub));
+            CATCH_LOG()
         });
 
         const auto controllers = EnumerateDeviceInterfaces(GUID_DEVINTERFACE_USB_HOST_CONTROLLER);
