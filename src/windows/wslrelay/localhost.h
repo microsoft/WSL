@@ -19,6 +19,7 @@ Abstract:
 #include <string_view>
 #include <tuple>
 #include "SocketChannel.h"
+#include "GuestConnector.h"
 
 typedef struct _LX_PORT_LISTENER_THREAD_CONTEXT
 {
@@ -47,7 +48,7 @@ typedef struct _LX_PORT_LISTENER_CONTEXT
 namespace wsl::windows::wslrelay::localhost {
 void RelayWorker(_In_ wsl::shared::SocketChannel& SocketChannel, _In_ const GUID& VmId);
 
-void RunWSLCPortRelay(const GUID& VmId, uint32_t RelayPort, HANDLE ExitEvent);
+void RunWSLCPortRelay(const wsl::windows::common::GuestConnector& Guest, uint32_t RelayPort, HANDLE ExitEvent);
 
 class Relay
 {

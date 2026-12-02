@@ -67,6 +67,14 @@ using namespace std::chrono_literals;
     TAEF_END_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE() \
     TEST_METHOD(_name)
 
+// WSLC tests that need a feature that WSLC on OpenVMM doesn't support (NAT networking or GPU support).
+#define OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(_name) \
+    TAEF_BEGIN_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE(_name) \
+    TEST_METHOD_PROPERTY(L"Ignore[not(@Version=2)]", L"true") \
+    TEST_METHOD_PROPERTY(L"Ignore[@OpenVmm=1]", L"true") \
+    TAEF_END_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE() \
+    TEST_METHOD(_name)
+
 // macro for skipping tests that are currently failing due to not yet being fully implemented
 #define SKIP_TEST_NOT_IMPL() \
     { \

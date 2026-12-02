@@ -30,6 +30,10 @@ public:
     static GuestConnector Deserialize(_In_ std::wstring_view Value);
 
     wil::unique_socket Connect(_In_ unsigned long Port, _In_opt_ HANDLE ExitHandle = nullptr) const;
+
+    // Timeout bounds connection establishment (HCS) or each wait for the bridge's CONNECT response (OpenVMM).
+    wil::unique_socket Connect(_In_ unsigned long Port, _In_ gsl::span<const HANDLE> ExitHandles, _In_ DWORD Timeout) const;
+
     std::wstring Serialize() const;
 
 private:

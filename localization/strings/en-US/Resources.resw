@@ -929,6 +929,10 @@ For more information on Admin Protection, please visit https://aka.ms/apdevguide
     <value>OpenVMM requires 'wsl2.networkingMode=consomme' or 'wsl2.networkingMode=none' in .wslconfig.</value>
     <comment>{Locked=".wslconfig"}Command line arguments, file names and string inserts should not be translated{Locked="OpenVMM"}{Locked="wsl2.networkingMode=consomme"}{Locked="wsl2.networkingMode=none"}</comment>
   </data>
+  <data name="MessageWslcOpenVmmNetworkingConflict" xml:space="preserve">
+    <value>When the .wslconfig setting 'experimental.openVmm=true' is set, WSLC sessions must use the 'consomme' or 'none' networking mode.</value>
+    <comment>{Locked=".wslconfig"}{Locked="experimental.openVmm=true"}{Locked="WSLC"}{Locked="consomme"}{Locked="none"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageFailedToCreateNetworkEndpoint" xml:space="preserve">
     <value>Failed to create network endpoint with address: '{}', assigned new address: '{}'</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>

@@ -3703,7 +3703,7 @@ class WslcSdkTests
         VERIFY_ARE_EQUAL(WslcPullSessionImage(m_defaultSession, &pullOptions, nullptr), E_INVALIDARG);
     }
 
-    WSLC_TEST_METHOD(ContainerGpu)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(ContainerGpu)
     {
         // Validate that creating a GPU container on a session without GPU support fails.
         {

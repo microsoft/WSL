@@ -470,7 +470,7 @@ void WSLCSessionRuntime::InitializeDockerRuntime(const std::filesystem::path& st
     m_dockerClient.emplace(
         std::move(channel),
         std::vector<HANDLE>{m_virtualMachine->TerminatingEvent(), m_sessionTerminatingEvent.get()},
-        m_virtualMachine->VmId(),
+        m_virtualMachine->Guest(),
         10 * 1000);
 
     // (Re)bind the session-scoped event tracker to this VM's docker client and relay. Existing

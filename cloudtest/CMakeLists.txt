@@ -71,5 +71,8 @@ foreach(image ${CLOUDTEST_IMAGES})
         # Re-run the WSL2 suite against the OpenVMM backend, minus the tests whose outcome cannot
         # depend on the backend in use, which would otherwise duplicate the wsl2 pass above.
         add_test_group("${image}" "2" "wsl2-openvmm" "not (@TestCategory='WSLC' or @TestCategory='BackendAgnostic')" "/p:OpenVmm=1")
+
+        # WSLC follows the same .wslconfig switch, so re-run its suite against OpenVMM too.
+        add_test_group("${image}" "2" "wslc-openvmm" "@TestCategory='WSLC'" "/p:OpenVmm=1")
     endif()
 endforeach()

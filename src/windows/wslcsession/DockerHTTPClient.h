@@ -20,6 +20,7 @@ Abstract:
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include "relay.hpp"
+#include "GuestConnector.h"
 #include "docker_schema.h"
 #include "HttpHeaderEndDetector.h"
 
@@ -127,7 +128,7 @@ public:
 
     using HTTPResponse = boost::beast::http::message<false, boost::beast::http::buffer_body>;
 
-    DockerHTTPClient(wsl::shared::SocketChannel&& Channel, std::vector<HANDLE>&& CancelEvents, GUID VmId, ULONG ConnectTimeoutMs);
+    DockerHTTPClient(wsl::shared::SocketChannel&& Channel, std::vector<HANDLE>&& CancelEvents, wsl::windows::common::GuestConnector Guest, ULONG ConnectTimeoutMs);
 
     // Container management.
     std::vector<common::docker_schema::ContainerInfo> ListContainers(
@@ -281,7 +282,7 @@ private:
     }
 
     ULONG m_connectTimeoutMs{};
-    GUID m_vmId;
+    wsl::windows::common::GuestConnector m_guest;
     shared::SocketChannel m_channel;
     std::vector<HANDLE> m_cancelEvents;
     wil::srwlock m_lock;

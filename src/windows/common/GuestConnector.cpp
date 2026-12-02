@@ -9,6 +9,7 @@ namespace {
 
 constexpr std::wstring_view c_hcsPrefix = L"hcs:";
 constexpr std::wstring_view c_openVmmPrefix = L"openvmm:";
+constexpr DWORD c_defaultConnectTimeoutMs = 30000;
 
 } // namespace
 
@@ -51,16 +52,21 @@ wsl::windows::common::GuestConnector wsl::windows::common::GuestConnector::Deser
 
 wil::unique_socket wsl::windows::common::GuestConnector::Connect(_In_ unsigned long Port, _In_opt_ HANDLE ExitHandle) const
 {
+    return Connect(Port, {&ExitHandle, ExitHandle != nullptr ? 1u : 0u}, c_defaultConnectTimeoutMs);
+}
+
+wil::unique_socket wsl::windows::common::GuestConnector::Connect(_In_ unsigned long Port, _In_ gsl::span<const HANDLE> ExitHandles, _In_ DWORD Timeout) const
+{
     return std::visit(
         [&](const auto& connection) -> wil::unique_socket {
             using Connection = std::decay_t<decltype(connection)>;
             if constexpr (std::is_same_v<Connection, HcsConnection>)
             {
-                return hvsocket::Connect(connection.VmId, Port, ExitHandle);
+                return hvsocket::Connect(connection.VmId, Port, ExitHandles, Timeout);
             }
             else if constexpr (std::is_same_v<Connection, OpenVmmConnection>)
             {
-                return vsock::Connect(connection.VsockPath, Port, ExitHandle);
+                return vsock::Connect(connection.VsockPath, Port, ExitHandles, Timeout);
             }
             else
             {

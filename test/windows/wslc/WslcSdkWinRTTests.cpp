@@ -2892,7 +2892,7 @@ class WslcSdkWinRtTests
         VERIFY_THROWS_HR(m_defaultSession.PullImageAsync(WSLCSDK::PullImageOptions(L"///invalid-registry-url///")).get(), E_INVALIDARG);
     }
 
-    WSLC_TEST_METHOD(ContainerGpu)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(ContainerGpu)
     {
         // Negative: creating a GPU container on a session without GPU support must fail.
         {

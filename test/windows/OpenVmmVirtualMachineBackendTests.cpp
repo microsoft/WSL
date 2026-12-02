@@ -1094,6 +1094,83 @@ class OpenVmmVirtualMachineBackendTests
         backend->Terminate();
     }
 
+    // WSLC maps host endpoints to guest ports on request. The ports can differ, and the host port can be ephemeral.
+    TEST_METHOD(MapsPortsOnRequest)
+    {
+        SKIP_TEST_ARM64();
+        auto request = CreateRunnableRequest();
+        request.NetworkAdapters.push_back(wsl::core::CreateOpenVmmConsommeNetworkAdapterRequest(false, {0x02, 0x15, 0x5d, 0x01, 0x02, 0x03}));
+        request.NetworkAdapters.push_back(wsl::core::CreateOpenVmmLoopbackNetworkAdapterRequest());
+        auto backend = OpenVmmVirtualMachineBackend::Create(request);
+        auto guest = StartGuest(*backend);
+        const auto& adapters = backend->GetDescription().NetworkAdapters;
+        wsl::core::OpenVmmConsommeNetworking networking{
+            *backend, adapters.at(L"eth0"), adapters.at(L"loopback0"), wsl::core::GnsChannel{wil::unique_socket{}}, true, false, true};
+
+        // As in the WSLC service, the port is in host byte order.
+        const auto endpoint = [](const char* Address, std::uint16_t Port) {
+            auto address = wsl::windows::common::string::StringToSockAddrInet(wsl::shared::string::MultiByteToWide(Address));
+            if (address.si_family == AF_INET)
+            {
+                address.Ipv4.sin_port = Port;
+            }
+            else
+            {
+                address.Ipv6.sin6_port = Port;
+            }
+
+            return address;
+        };
+
+        constexpr USHORT c_guestPort = 8080;
+        for (const int protocol : {IPPROTO_TCP, IPPROTO_UDP})
+        {
+            // 127.0.0.1 is relayed through loopback0.
+            USHORT allocated = 0;
+            auto port = ReservePort(protocol);
+            VERIFY_ARE_EQUAL(S_OK, networking.MapPort(endpoint("127.0.0.1", port), c_guestPort, protocol, &allocated));
+            VERIFY_ARE_EQUAL(port, allocated);
+            VERIFY_IS_FALSE(CanBindPort(port, INADDR_LOOPBACK, protocol));
+            VERIFY_ARE_EQUAL(
+                HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), networking.MapPort(endpoint("127.0.0.1", port), c_guestPort, protocol, &allocated));
+            VERIFY_ARE_EQUAL(S_OK, networking.UnmapPort(endpoint("127.0.0.1", port), c_guestPort, protocol));
+            VERIFY_IS_TRUE(CanBindPort(port, INADDR_LOOPBACK, protocol));
+            VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), networking.UnmapPort(endpoint("127.0.0.1", port), c_guestPort, protocol));
+
+            // A wildcard endpoint is relayed, and also forwarded from the host's addresses.
+            port = ReservePort(protocol);
+            VERIFY_ARE_EQUAL(S_OK, networking.MapPort(endpoint("0.0.0.0", port), c_guestPort, protocol, &allocated));
+            VERIFY_IS_FALSE(CanBindPort(port, INADDR_LOOPBACK, protocol));
+            VERIFY_IS_FALSE(CanBindPort(port, INADDR_ANY, protocol));
+            VERIFY_ARE_EQUAL(S_OK, networking.UnmapPort(endpoint("0.0.0.0", port), c_guestPort, protocol));
+            VERIFY_IS_TRUE(CanBindPort(port, INADDR_LOOPBACK, protocol));
+            VERIFY_IS_TRUE(CanBindPort(port, INADDR_ANY, protocol));
+
+            // The relay doesn't serve IPv6, so IPv6 endpoints are forwarded to eth0.
+            port = ReservePort(protocol);
+            VERIFY_ARE_EQUAL(S_OK, networking.MapPort(endpoint("::", port), c_guestPort, protocol, &allocated));
+            VERIFY_IS_FALSE(CanBindPortIpv6Any(port, protocol));
+            VERIFY_ARE_EQUAL(S_OK, networking.UnmapPort(endpoint("::", port), c_guestPort, protocol));
+            VERIFY_IS_TRUE(CanBindPortIpv6Any(port, protocol));
+
+            // OpenVMM can't allocate a host port, so an ephemeral endpoint gets one that the host reports unused.
+            VERIFY_ARE_EQUAL(S_OK, networking.MapPort(endpoint("127.0.0.1", 0), c_guestPort, protocol, &allocated));
+            VERIFY_ARE_NOT_EQUAL(USHORT{0}, allocated);
+            VERIFY_IS_FALSE(CanBindPort(allocated, INADDR_LOOPBACK, protocol));
+            VERIFY_ARE_EQUAL(S_OK, networking.UnmapPort(endpoint("127.0.0.1", allocated), c_guestPort, protocol));
+            VERIFY_IS_TRUE(CanBindPort(allocated, INADDR_LOOPBACK, protocol));
+
+            // As with Consomme on HCS, other IPv4 loopback addresses aren't forwarded.
+            port = ReservePort(protocol);
+            VERIFY_ARE_EQUAL(S_OK, networking.MapPort(endpoint("127.0.0.2", port), c_guestPort, protocol, &allocated));
+            VERIFY_ARE_EQUAL(port, allocated);
+            VERIFY_IS_TRUE(CanBindPort(port, INADDR_LOOPBACK, protocol));
+            VERIFY_ARE_EQUAL(S_OK, networking.UnmapPort(endpoint("127.0.0.2", port), c_guestPort, protocol));
+        }
+
+        backend->Terminate();
+    }
+
     TEST_METHOD(RefreshesDnsOnInitialConnectivityNotification)
     {
         SKIP_TEST_ARM64();

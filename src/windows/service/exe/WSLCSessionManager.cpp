@@ -39,7 +39,7 @@ Abstract:
 #include "filesystem.hpp"
 #include "APICompat.h"
 #include "Localization.h"
-#include "HcsVirtualMachineBackend.h"
+#include "IVirtualMachineBackend.h"
 
 extern wsl::windows::service::PluginManager g_pluginManager;
 
@@ -54,6 +54,45 @@ namespace apicompat = wsl::windows::common::apicompat;
 namespace settings = wsl::windows::wslc::settings;
 
 namespace {
+
+// WSLC uses OpenVMM when the user opts WSL into it with the .wslconfig setting experimental.openVmm.
+bool IsOpenVmmEnabled(HANDLE UserToken)
+{
+    const auto configFilePath = wsl::windows::common::helpers::GetWslConfigPath(UserToken);
+    wil::unique_file configFile;
+    {
+        const auto runAsUser = wil::impersonate_token(UserToken);
+        configFile.reset(_wfopen(configFilePath.c_str(), L"rt,ccs=UTF-8"));
+    }
+
+    if (!configFile)
+    {
+        return false;
+    }
+
+    bool enabled = false;
+    std::vector<ConfigKey> keys{ConfigKey(wsl::core::ConfigSetting::Experimental::OpenVmm, enabled)};
+
+    // WSL reports the problems in the rest of the file when it parses it.
+    WI_VERIFY(
+        ParseConfigFile(
+            keys, configFile.get(), CFG_SKIP_INVALID_LINES | CFG_SKIP_UNKNOWN_VALUES | CFG_IGNORE_UNKNOWN_KEYS, configFilePath.c_str()) == 0);
+
+    return enabled;
+}
+
+// Adapts the session's defaults to what OpenVMM supports. GPU support is on by default, and OpenVMM can't assign a GPU or
+// serve Plan 9 shares, so those settings are replaced rather than rejected. NAT networking is only used when requested.
+void AdaptSettingsForOpenVmm(WSLCSessionSettings& Settings)
+{
+    THROW_HR_WITH_USER_ERROR_IF(
+        HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
+        wsl::shared::Localization::MessageWslcOpenVmmNetworkingConflict(),
+        Settings.NetworkingMode != WSLCNetworkingModeConsomme && Settings.NetworkingMode != WSLCNetworkingModeNone);
+
+    WI_ClearFlag(Settings.FeatureFlags, WslcFeatureFlagsGPU);
+    WI_SetFlag(Settings.FeatureFlags, WslcFeatureFlagsVirtioFs);
+}
 
 // Session settings built server-side from the caller's settings.yaml.
 struct SessionSettings
@@ -304,8 +343,17 @@ void WSLCSessionManagerImpl::CreateSession(
     }
 
     std::wstring callerFileName;
+    bool openVmm = false;
 
     HRESULT creationResult = wil::ResultFromException([&]() {
+        // Adapt a copy of the settings, since the caller's are const.
+        openVmm = IsOpenVmmEnabled(callerToken.get());
+        WSLCSessionSettings effectiveSettings = *Settings;
+        if (openVmm)
+        {
+            AdaptSettingsForOpenVmm(effectiveSettings);
+        }
+
         // Get caller info.
         const auto callerProcess = wslutil::OpenCallingProcess(PROCESS_QUERY_LIMITED_INFORMATION);
         const ULONG sessionId = m_nextSessionId++;
@@ -339,7 +387,8 @@ void WSLCSessionManagerImpl::CreateSession(
 
         // Create the VM factory in the SYSTEM service (privileged). The per-user session
         // uses it to create VMs on demand and recreate them after idle-termination.
-        auto vmFactory = Microsoft::WRL::Make<WSLCVirtualMachineFactory>(Settings, HcsVirtualMachineBackend::Create);
+        auto vmFactory =
+            Microsoft::WRL::Make<WSLCVirtualMachineFactory>(&effectiveSettings, openVmm ? BackendKind::OpenVmm : BackendKind::Hcs);
 
         // Launch per-user COM server factory and add it to a fresh per-session job object for crash cleanup.
         auto factory = wslutil::CreateComServerAsUser<IWSLCSessionFactory>(__uuidof(WSLCSessionFactory), userToken.get());
@@ -347,7 +396,8 @@ void WSLCSessionManagerImpl::CreateSession(
         THROW_IF_FAILED(factory->GetProcessHandle(hostProcess.put()));
         wil::unique_handle sessionJob = CreateSessionProcessJob(hostProcess.get());
 
-        const auto sessionSettings = CreateSessionSettings(sessionId, callerFileName.c_str(), Settings, resolvedDisplayName.c_str());
+        const auto sessionSettings =
+            CreateSessionSettings(sessionId, callerFileName.c_str(), &effectiveSettings, resolvedDisplayName.c_str());
         wil::com_ptr<IWSLCSession> session;
         wil::com_ptr<IWSLCSessionReference> serviceRef;
         const auto factoryHr =
@@ -424,6 +474,7 @@ void WSLCSessionManagerImpl::CreateSession(
         TraceLoggingValue(creationResult, "Result"),
         TraceLoggingValue(tokenInfo.Elevated, "Elevated"),
         TraceLoggingValue(static_cast<uint32_t>(Flags), "Flags"),
+        TraceLoggingValue(openVmm, "OpenVmm"),
         TraceLoggingLevel(WINEVENT_LEVEL_INFO));
 
     WSL_LOG(

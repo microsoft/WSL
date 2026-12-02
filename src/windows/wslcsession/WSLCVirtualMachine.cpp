@@ -339,15 +339,20 @@ WSLCVirtualMachine::WSLCVirtualMachine(
 
 void WSLCVirtualMachine::Initialize()
 {
-    THROW_IF_FAILED(m_vm->GetId(&m_vmId));
+    THROW_IF_FAILED(m_vm->GetProperties(&m_properties));
+
+    wil::unique_cotaskmem_string guestConnector;
+    THROW_IF_FAILED(m_vm->GetGuestConnector(guestConnector.put()));
+    m_guest = wsl::windows::common::GuestConnector::Deserialize(guestConnector.get());
 
     // Create a job object that will terminate child processes (wslrelay.exe)
     // when the VM is destroyed.
     m_processJobObject = wsl::windows::common::helpers::CreateKillOnCloseJob();
 
-    // Start crash dump collection thread.
-    auto crashDumpSocket = hvsocket::Listen(m_vmId, LX_INIT_UTILITY_VM_CRASH_DUMP_PORT);
-    THROW_LAST_ERROR_IF(!crashDumpSocket);
+    // Start crash dump collection thread. The service creates the listener, since the guest's sockets can be in a
+    // directory that the user can't create sockets in.
+    wil::unique_socket crashDumpSocket;
+    THROW_IF_FAILED(m_vm->GetCrashDumpListener(reinterpret_cast<HANDLE*>(&crashDumpSocket)));
 
     m_crashDumpThread = std::thread{[this, socket = std::move(crashDumpSocket)]() mutable { CollectCrashDumps(std::move(socket)); }};
 
@@ -370,12 +375,12 @@ void WSLCVirtualMachine::Initialize()
     m_processExitThread = std::thread(std::bind(&WSLCVirtualMachine::WatchForExitedProcesses, this, std::move(childChannel)));
 
     // Mount VHDs
-    const auto rootDevice = GetVhdDevicePath(0);
+    const auto rootDevice = GetDiskDevicePath(m_properties.RootDiskId);
     Mount(m_initChannel, rootDevice.c_str(), "/mnt", m_rootVhdType.c_str(), "ro", WSLC_MOUNT::Chroot | WSLC_MOUNT::OverlayFs);
 
     ConfigureLocalhost();
 
-    const auto modulesDevice = GetVhdDevicePath(1);
+    const auto modulesDevice = GetDiskDevicePath(m_properties.ModulesDiskId);
     MountModules(m_initChannel, modulesDevice.c_str());
 
     // Discover the per-VM guest capabilities (currently the hv_pci swiotlb pool) and forward them
@@ -625,7 +630,7 @@ std::pair<ULONG, std::string> WSLCVirtualMachine::AttachDisk(_In_ PCWSTR Path, _
     auto detachOnFailure = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LOG_IF_FAILED(m_vm->DetachDisk(Lun)); });
 
     // Query the guest for the device path
-    Device = GetVhdDevicePath(Lun);
+    Device = GetDiskDevicePath(Lun);
 
     WSL_LOG(
         "WSLCAttachDisk",
@@ -763,7 +768,8 @@ void WSLCVirtualMachine::DetachDisk(_In_ ULONG Lun)
 
     // Detach it from the guest
     WSLC_DETACH message;
-    message.Lun = Lun;
+    message.DeviceType = DiskDeviceType();
+    message.DeviceId = Lun;
     const auto& response = m_initChannel.Transaction(message, nullptr, m_initChannelTimeout);
 
     // TODO: Return errno to caller
@@ -800,7 +806,8 @@ std::tuple<int32_t, int32_t, wsl::shared::SocketChannel> WSLCVirtualMachine::For
 
     THROW_HR_IF_MSG(E_FAIL, pid <= 0, "fork() returned %i", pid);
 
-    auto socket = wsl::windows::common::hvsocket::Connect(m_vmId, port, m_vmTerminatingEvent.get(), m_initChannelTimeout);
+    const HANDLE exitEvent = m_vmTerminatingEvent.get();
+    auto socket = m_guest.Connect(port, {&exitEvent, 1}, m_initChannelTimeout);
 
     return std::make_tuple(
         pid, ptyMaster, wsl::shared::SocketChannel{std::move(socket), std::to_string(pid), std::vector<HANDLE>(Channel.GetExitEvents())});
@@ -816,7 +823,8 @@ WSLCVirtualMachine::ConnectedSocket WSLCVirtualMachine::ConnectSocket(wsl::share
     const auto& response = transaction.Receive<WSLC_ACCEPT::TResponse>();
 
     ConnectedSocket socket;
-    socket.Socket = wsl::windows::common::hvsocket::Connect(m_vmId, response.Result, m_vmTerminatingEvent.get(), m_initChannelTimeout);
+    const HANDLE exitEvent = m_vmTerminatingEvent.get();
+    socket.Socket = m_guest.Connect(response.Result, {&exitEvent, 1}, m_initChannelTimeout);
 
     // If the FD was unspecified, read the Linux file descriptor from the guest.
     if (Fd == -1)
@@ -831,12 +839,27 @@ WSLCVirtualMachine::ConnectedSocket WSLCVirtualMachine::ConnectSocket(wsl::share
     return socket;
 }
 
-std::string WSLCVirtualMachine::GetVhdDevicePath(ULONG Lun)
+LX_MINI_INIT_MOUNT_DEVICE_TYPE WSLCVirtualMachine::DiskDeviceType() const
+{
+    switch (m_properties.DiskTransport)
+    {
+    case WSLCDiskTransportScsi:
+        return LxMiniInitMountDeviceTypeScsi;
+
+    case WSLCDiskTransportVirtioBlk:
+        return LxMiniInitMountDeviceTypeVirtioBlk;
+    }
+
+    THROW_HR_MSG(E_UNEXPECTED, "Unexpected disk transport: %d", m_properties.DiskTransport);
+}
+
+std::string WSLCVirtualMachine::GetDiskDevicePath(ULONG DiskId)
 {
     WSLC_GET_DISK message{};
     message.Header.MessageSize = sizeof(message);
     message.Header.MessageType = WSLC_GET_DISK::Type;
-    message.ScsiLun = Lun;
+    message.DeviceType = DiskDeviceType();
+    message.DeviceId = DiskId;
     gsl::span<gsl::byte> responseSpan;
     const auto& response = m_initChannel.Transaction(message, &responseSpan, m_initChannelTimeout);
     THROW_HR_IF_MSG(E_FAIL, response.Result != 0, "Failed to get disk path, init returned: %lu", response.Result);
@@ -1119,7 +1142,7 @@ void WSLCVirtualMachine::LaunchPortRelay()
 
     // TODO: move the port relay infra into this process. Create a thread, pass handle ownership to thread, refactor and remove
     // wslrelaymode. wsl::windows::wslrelay::localhost::RunWSLCPortRelay(
-    //     readPipe.release(), writePipe.release(), m_vmId, relayPort.Result, m_vmTerminatingEvent.get());
+    //     readPipe.release(), writePipe.release(), m_guest, relayPort.Result, m_vmTerminatingEvent.get());
 
     wsl::windows::common::helpers::SetHandleInheritable(readPipe.get());
     wsl::windows::common::helpers::SetHandleInheritable(writePipe.get());
@@ -1128,7 +1151,7 @@ void WSLCVirtualMachine::LaunchPortRelay()
     auto path = wsl::windows::common::wslutil::GetBasePath() / L"wslrelay.exe";
 
     auto cmd = std::format(
-        L"\"{}\" {} {} {} {} {} {} {} {}",
+        L"\"{}\" {} {} {} {} {} {} {} \"{}\"",
         path,
         wslrelay::mode_option,
         static_cast<int>(wslrelay::RelayMode::WSLCPortRelay),
@@ -1136,8 +1159,8 @@ void WSLCVirtualMachine::LaunchPortRelay()
         HandleToUlong(m_vmTerminatingEvent.get()),
         wslrelay::port_option,
         relayPort.Result,
-        wslrelay::vm_id_option,
-        m_vmId);
+        wslrelay::guest_connection_option,
+        m_guest.Serialize());
 
     WSL_LOG("LaunchWslRelay", TraceLoggingValue(cmd.c_str(), "cmd"));
 
@@ -1352,6 +1375,10 @@ try
             "{},msize={},trans=fd,rfdno={},wfdno={},aname={},cache=mmap", readOnly ? "ro" : "rw", LX_INIT_UTILITY_VM_PLAN9_BUFFER_SIZE, fd, fd, shareName);
 
         Mount(channel, shareName.c_str(), LinuxPath, "9p", mountOptions.c_str(), Flags);
+    }
+    else if (m_properties.SingleShareVirtioFs)
+    {
+        Mount(channel, shareName.c_str(), LinuxPath, "virtiofs", readOnly ? "ro" : "rw", Flags);
     }
     else
     {

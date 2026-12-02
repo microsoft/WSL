@@ -22,19 +22,16 @@ Abstract:
 #include "RuntimeClass.h"
 #include "WslCoreConfig.h"
 #include <filesystem>
-#include <functional>
 #include <optional>
 #include <string>
 
 namespace wsl::windows::service::wslc {
 
-using WSLCVirtualMachineBackendFactory = std::function<std::unique_ptr<IVirtualMachineBackend>(const VmCreateRequest&)>;
-
 class WSLCVirtualMachineHost
     : public common::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::WinRtClassicComMix>, IWSLCVirtualMachine, IFastRundown>
 {
 public:
-    WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* Settings, WSLCVirtualMachineBackendFactory BackendFactory);
+    WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* Settings, BackendKind Backend);
     ~WSLCVirtualMachineHost();
 
     // IWSLCVirtualMachine implementation
@@ -52,13 +49,18 @@ public:
     IFACEMETHOD(UnmapVirtioNetPort)
     (_In_ USHORT HostPort, _In_ USHORT GuestPort, _In_ int Protocol, _In_ LPCSTR ListenAddress) override;
     IFACEMETHOD(GetTerminationReason)(_Out_ WSLCVirtualMachineTerminationReason* Reason, _Out_ LPWSTR* Details) override;
+    IFACEMETHOD(GetProperties)(_Out_ WSLCVirtualMachineProperties* Properties) override;
+    IFACEMETHOD(GetGuestConnector)(_Out_ LPWSTR* Connector) override;
+    IFACEMETHOD(GetCrashDumpListener)(_Out_ HANDLE* Socket) override;
 
 private:
     bool FeatureEnabled(WSLCFeatureFlags Value) const;
+    bool BackendSupports(VmFeature Feature) const;
 
     std::recursive_mutex m_lock;
 
     std::unique_ptr<IVirtualMachineBackend> m_backend;
+    VmPlatformCapabilities m_capabilities;
     std::filesystem::path m_bootFilesPath;
     ULONG m_bootTimeoutMs{};
 
@@ -69,10 +71,12 @@ private:
     bool m_swiotlbConfigured = false;
 
     VmGuestListener m_guestListener;
+    VmGuestListener m_crashDumpListener;
     wil::unique_event m_vmExitEvent{wil::EventOptions::ManualReset};
     std::shared_ptr<DmesgCollector> m_dmesgCollector;
     std::optional<wsl::core::Config> m_natConfig;
     std::unique_ptr<wsl::core::INetworkingEngine> m_networkingEngine;
+    wsl::core::IPortMapper* m_portMapper = nullptr;
 };
 
 //
@@ -86,7 +90,7 @@ class WSLCVirtualMachineFactory
     : public common::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IWSLCVirtualMachineFactory, IFastRundown>
 {
 public:
-    WSLCVirtualMachineFactory(_In_ const WSLCSessionSettings* Settings, WSLCVirtualMachineBackendFactory BackendFactory);
+    WSLCVirtualMachineFactory(_In_ const WSLCSessionSettings* Settings, BackendKind Backend);
 
     IFACEMETHOD(CreateVirtualMachine)(_Out_ IWSLCVirtualMachine** Vm) override;
 
@@ -112,7 +116,7 @@ private:
     WSLCFeatureFlags m_featureFlags{};
     std::string m_hostLoopback;
     WSLCSessionStorageFlags m_storageFlags{};
-    WSLCVirtualMachineBackendFactory m_backendFactory;
+    BackendKind m_backend{};
 };
 
 } // namespace wsl::windows::service::wslc

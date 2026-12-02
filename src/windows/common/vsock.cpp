@@ -4,12 +4,6 @@
 #include "vsock.hpp"
 #include "socket.hpp"
 
-namespace {
-
-constexpr DWORD c_handshakeTimeoutMs = 30000;
-
-} // namespace
-
 SOCKADDR_UN wsl::windows::common::vsock::GetUnixSocketAddress(_In_ const std::filesystem::path& Path)
 {
     SOCKADDR_UN address{};
@@ -21,7 +15,8 @@ SOCKADDR_UN wsl::windows::common::vsock::GetUnixSocketAddress(_In_ const std::fi
     return address;
 }
 
-wil::unique_socket wsl::windows::common::vsock::Connect(_In_ const std::filesystem::path& VsockPath, _In_ unsigned long Port, _In_opt_ HANDLE ExitHandle)
+wil::unique_socket wsl::windows::common::vsock::Connect(
+    _In_ const std::filesystem::path& VsockPath, _In_ unsigned long Port, _In_ gsl::span<const HANDLE> ExitHandles, _In_ DWORD Timeout)
 {
     wil::unique_socket socket{::socket(AF_UNIX, SOCK_STREAM, 0)};
     THROW_WIN32_IF(static_cast<DWORD>(WSAGetLastError()), !socket);
@@ -32,14 +27,15 @@ wil::unique_socket wsl::windows::common::vsock::Connect(_In_ const std::filesyst
         static_cast<DWORD>(WSAGetLastError()), connect(socket.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR);
 
     const auto request = std::format("CONNECT {}\n", Port);
-    wsl::windows::common::socket::Send(socket.get(), gsl::make_span(reinterpret_cast<const gsl::byte*>(request.data()), request.size()), ExitHandle);
+    wsl::windows::common::socket::Send(
+        socket.get(), gsl::make_span(reinterpret_cast<const gsl::byte*>(request.data()), request.size()), ExitHandles);
 
     std::array<char, 64> response{};
     size_t responseLength = 0;
     for (; responseLength < response.size() - 1; ++responseLength)
     {
         const auto bytesRead = wsl::windows::common::socket::Receive(
-            socket.get(), gsl::make_span(reinterpret_cast<gsl::byte*>(&response[responseLength]), 1), ExitHandle, MSG_WAITALL, c_handshakeTimeoutMs);
+            socket.get(), gsl::make_span(reinterpret_cast<gsl::byte*>(&response[responseLength]), 1), ExitHandles, MSG_WAITALL, Timeout);
         THROW_HR_IF_MSG(
             HRESULT_FROM_WIN32(ERROR_CONNECTION_ABORTED), bytesRead == 0, "vsock bridge closed during CONNECT handshake");
         if (response[responseLength] == '\n')

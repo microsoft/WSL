@@ -18,6 +18,7 @@ Abstract:
 #pragma once
 #include "wslc.h"
 #include "hcs.hpp"
+#include "GuestConnector.h"
 #include "WSLCProcess.h"
 #include "WSLCContainerMetadata.h"
 #include <thread>
@@ -220,9 +221,10 @@ public:
         return m_vm->GetTerminationReason(Reason, Details);
     }
 
-    GUID VmId() const
+    // Connects to guest ports, regardless of the virtual machine backend.
+    const wsl::windows::common::GuestConnector& Guest() const
     {
-        return m_vmId;
+        return m_guest;
     }
 
     bool FeatureEnabled(WSLCFeatureFlags Flag) const;
@@ -271,7 +273,8 @@ private:
     int32_t ExpectClosedChannelOrError(wsl::shared::SocketChannel& Channel);
 
     ConnectedSocket ConnectSocket(wsl::shared::SocketChannel& Channel, int32_t Fd);
-    std::string GetVhdDevicePath(ULONG Lun);
+    LX_MINI_INIT_MOUNT_DEVICE_TYPE DiskDeviceType() const;
+    std::string GetDiskDevicePath(ULONG DiskId);
     void LaunchPortRelay();
 
     HRESULT MountWindowsFolderImpl(_In_ LPCWSTR WindowsPath, _In_ LPCSTR LinuxPath, _In_ WSLCMountFlags Flags = WSLCMountFlagsNone);
@@ -304,7 +307,8 @@ private:
 
     std::shared_ptr<VmPortReservations> m_reservations = std::make_shared<VmPortReservations>();
 
-    GUID m_vmId{};
+    WSLCVirtualMachineProperties m_properties{};
+    wsl::windows::common::GuestConnector m_guest;
 
     std::shared_ptr<VMProcessRegistry> m_processRegistry = std::make_shared<VMProcessRegistry>();
 

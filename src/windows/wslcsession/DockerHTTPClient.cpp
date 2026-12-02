@@ -13,7 +13,7 @@ Abstract:
 
     The flow of an HTTP request is:
 
-    - Create a new hvsocket channel by sending a WSLC_FORK message to init.
+    - Create a new guest socket channel by sending a WSLC_FORK message to init.
     - Connect the new socket to the docker unix socket server via WSLC_UNIX_CONNECT
     - Once connected, send the HTTP request over that socket.
 
@@ -134,8 +134,9 @@ std::string DockerHTTPClient::URL::Escape(const std::string& Value)
     return wsl::shared::string::WideToMultiByte(escaped.c_str());
 }
 
-DockerHTTPClient::DockerHTTPClient(wsl::shared::SocketChannel&& Channel, std::vector<HANDLE>&& CancelEvents, GUID VmId, ULONG ConnectTimeoutMs) :
-    m_cancelEvents(std::move(CancelEvents)), m_channel(std::move(Channel)), m_vmId(VmId), m_connectTimeoutMs(ConnectTimeoutMs)
+DockerHTTPClient::DockerHTTPClient(
+    wsl::shared::SocketChannel&& Channel, std::vector<HANDLE>&& CancelEvents, wsl::windows::common::GuestConnector Guest, ULONG ConnectTimeoutMs) :
+    m_cancelEvents(std::move(CancelEvents)), m_channel(std::move(Channel)), m_guest(std::move(Guest)), m_connectTimeoutMs(ConnectTimeoutMs)
 {
 }
 
@@ -728,11 +729,9 @@ wil::unique_socket DockerHTTPClient::ConnectSocket()
 
     THROW_HR_IF_MSG(E_FAIL, response.Pid <= 0, "fork() returned %i", response.Pid);
 
-    // Connect the new hvsocket.
+    // Connect the new guest socket.
     wsl::shared::SocketChannel newChannel{
-        wsl::windows::common::hvsocket::Connect(m_vmId, response.Port, m_cancelEvents, m_connectTimeoutMs),
-        "DockerClient",
-        std::vector<HANDLE>(m_cancelEvents)};
+        m_guest.Connect(response.Port, m_cancelEvents, m_connectTimeoutMs), "DockerClient", std::vector<HANDLE>(m_cancelEvents)};
     lock.reset();
 
     // Connect that socket to the docker unix socket.

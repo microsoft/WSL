@@ -14,6 +14,64 @@ constexpr auto c_guestIpv4Address = L"10.0.0.2";
 constexpr auto c_guestIpv4PrefixLength = 24;
 constexpr auto c_gatewayIpv4Address = L"10.0.0.1";
 
+// Converts an IPv4-mapped IPv6 address to the IPv4 address it maps.
+SOCKADDR_INET NormalizeAddress(const SOCKADDR_INET& Address)
+{
+    if (Address.si_family != AF_INET6 || !IN6_IS_ADDR_V4MAPPED(&Address.Ipv6.sin6_addr))
+    {
+        return Address;
+    }
+
+    SOCKADDR_INET ipv4Address{};
+    ipv4Address.Ipv4.sin_family = AF_INET;
+    ipv4Address.Ipv4.sin_port = Address.Ipv6.sin6_port;
+    memcpy(&ipv4Address.Ipv4.sin_addr, &Address.Ipv6.sin6_addr.u.Byte[12], sizeof(ipv4Address.Ipv4.sin_addr));
+    return ipv4Address;
+}
+
+VmPortBindingRequest CreatePortBindingRequest(const SOCKADDR_INET& HostAddress, int Protocol, uint16_t HostPort, uint16_t GuestPort)
+{
+    VmPortBindingRequest request{};
+    request.Protocol = (Protocol == IPPROTO_UDP) ? TransportProtocol_Udp : TransportProtocol_Tcp;
+    if (HostAddress.si_family == AF_INET)
+    {
+        request.ListenAddress.family = IpAddressFamily_V4;
+        std::copy_n(
+            reinterpret_cast<const BYTE*>(&HostAddress.Ipv4.sin_addr),
+            sizeof(HostAddress.Ipv4.sin_addr),
+            std::begin(request.ListenAddress.bytes));
+    }
+    else
+    {
+        request.ListenAddress.family = IpAddressFamily_V6;
+        std::copy_n(HostAddress.Ipv6.sin6_addr.u.Byte, sizeof(HostAddress.Ipv6.sin6_addr), std::begin(request.ListenAddress.bytes));
+        request.ListenScopeId = HostAddress.Ipv6.sin6_scope_id;
+    }
+
+    request.HostPort = HostPort;
+    request.GuestPort = GuestPort;
+    return request;
+}
+
+// Returns a port that the host stack reports unused on the given address. The port isn't reserved.
+uint16_t FindUnusedPort(const SOCKADDR_INET& Address, int Protocol)
+{
+    wil::unique_socket socket{::socket(Address.si_family, Protocol == IPPROTO_UDP ? SOCK_DGRAM : SOCK_STREAM, Protocol)};
+    THROW_WIN32_IF(static_cast<DWORD>(WSAGetLastError()), !socket);
+
+    auto bindAddress = Address;
+    INETADDR_SET_PORT(reinterpret_cast<PSOCKADDR>(&bindAddress), 0);
+    THROW_WIN32_IF(
+        static_cast<DWORD>(WSAGetLastError()),
+        bind(socket.get(), reinterpret_cast<const sockaddr*>(&bindAddress), sizeof(bindAddress)) == SOCKET_ERROR);
+
+    SOCKADDR_INET boundAddress{};
+    int length = sizeof(boundAddress);
+    THROW_WIN32_IF(static_cast<DWORD>(WSAGetLastError()), getsockname(socket.get(), reinterpret_cast<sockaddr*>(&boundAddress), &length) == SOCKET_ERROR);
+
+    return ntohs(INETADDR_PORT(reinterpret_cast<const SOCKADDR*>(&boundAddress)));
+}
+
 } // namespace
 
 VmNetworkAdapterRequest wsl::core::CreateOpenVmmConsommeNetworkAdapterRequest(bool EnableDnsTunneling, const wsl::shared::string::MacAddress& ClientMac)
@@ -85,16 +143,18 @@ OpenVmmConsommeNetworking::OpenVmmConsommeNetworking(
     GnsChannel&& GnsChannel,
     bool EnableLocalhostRelay,
     bool EnableDnsTunneling,
-    bool EnableIpv6) :
+    bool EnableIpv6,
+    std::string HostLoopback) :
     m_backend(Backend),
     m_device(Adapter.Id),
     m_adapterId(Adapter.GuestInstanceId.value()),
     m_gnsChannel(std::move(GnsChannel)),
     m_enableLocalhostRelay(EnableLocalhostRelay),
     m_enableDnsTunneling(EnableDnsTunneling),
-    m_enableIpv6(EnableIpv6)
+    m_enableIpv6(EnableIpv6),
+    m_hostLoopback(std::move(HostLoopback))
 {
-    THROW_HR_IF(E_UNEXPECTED, EnableLocalhostRelay && !LoopbackAdapter.has_value());
+    THROW_HR_IF(E_UNEXPECTED, (EnableLocalhostRelay || !m_hostLoopback.empty()) && !LoopbackAdapter.has_value());
     if (LoopbackAdapter.has_value())
     {
         m_loopbackDevice = LoopbackAdapter->Id;
@@ -151,6 +211,11 @@ void OpenVmmConsommeNetworking::Initialize()
 
     UpdateDns();
     lock.reset();
+
+    if (!m_hostLoopback.empty())
+    {
+        SetupHostLoopback();
+    }
 
     // As with HCS Consomme, resend the guest's DNS settings when the host's DNS suffixes or connectivity change.
     m_dnsSuffixRegistryWatcher.emplace([this]() noexcept { RefreshDns(); });
@@ -250,15 +315,7 @@ void OpenVmmConsommeNetworking::HandlePortNotification(SOCKADDR_INET addr, int p
         "Unsupported bind protocol %d",
         protocol);
 
-    if (addr.si_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&addr.Ipv6.sin6_addr))
-    {
-        SOCKADDR_IN ipv4Address{};
-        ipv4Address.sin_family = AF_INET;
-        ipv4Address.sin_port = addr.Ipv6.sin6_port;
-        memcpy(&ipv4Address.sin_addr, &addr.Ipv6.sin6_addr.u.Byte[12], sizeof(ipv4Address.sin_addr));
-        addr = {};
-        addr.Ipv4 = ipv4Address;
-    }
+    addr = NormalizeAddress(addr);
 
     // Binds that reserve nothing on the host stay in the guest; returning success lets Linux validate them itself.
     if ((addr.si_family != AF_INET && addr.si_family != AF_INET6) || (addr.si_family == AF_INET6 && !m_enableIpv6))
@@ -371,24 +428,159 @@ void OpenVmmConsommeNetworking::ModifyPort(bool loopbackDevice, const SOCKADDR_I
 
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), m_portBindings.contains(key));
 
-    VmPortBindingRequest request{};
-    request.Protocol = (protocol == IPPROTO_UDP) ? TransportProtocol_Udp : TransportProtocol_Tcp;
-    if (ipv4)
+    const auto request = CreatePortBindingRequest(hostAddress, protocol, port, port);
+    m_portBindings.emplace(key, m_backend.BindPort(loopbackDevice ? m_loopbackDevice.value() : m_device, request).Id);
+}
+
+HRESULT OpenVmmConsommeNetworking::MapPort(_In_ const SOCKADDR_INET& ListenAddress, _In_ USHORT GuestPort, _In_ int Protocol, _Out_ USHORT* AllocatedHostPort)
+try
+{
+    RETURN_HR_IF(E_POINTER, AllocatedHostPort == nullptr);
+    *AllocatedHostPort = 0;
+    RETURN_HR_IF_MSG(E_INVALIDARG, Protocol != IPPROTO_TCP && Protocol != IPPROTO_UDP, "Invalid protocol: %i", Protocol);
+
+    *AllocatedHostPort = ModifyMappedPort(ListenAddress, Protocol, GuestPort, true);
+    return S_OK;
+}
+CATCH_RETURN()
+
+HRESULT OpenVmmConsommeNetworking::UnmapPort(_In_ const SOCKADDR_INET& ListenAddress, _In_ USHORT GuestPort, _In_ int Protocol)
+try
+{
+    RETURN_HR_IF_MSG(E_INVALIDARG, Protocol != IPPROTO_TCP && Protocol != IPPROTO_UDP, "Invalid protocol: %i", Protocol);
+
+    ModifyMappedPort(ListenAddress, Protocol, GuestPort, false);
+    return S_OK;
+}
+CATCH_RETURN()
+
+// Forwards a host endpoint to a guest port on the caller's request. As with HCS Consomme, the localhost relay serves
+// 127.0.0.1 and wildcard IPv4 endpoints through loopback0, so that the guest sees connections from 127.0.0.1. Other
+// endpoints, including IPv6 ones that the relay can't serve, are forwarded to eth0, where the guest listens on every
+// address.
+uint16_t OpenVmmConsommeNetworking::ModifyMappedPort(SOCKADDR_INET hostAddress, int protocol, uint16_t guestPort, bool allocate)
+{
+    hostAddress = NormalizeAddress(hostAddress);
+    THROW_HR_IF_MSG(
+        E_INVALIDARG, hostAddress.si_family != AF_INET && hostAddress.si_family != AF_INET6, "Invalid family: %hu", hostAddress.si_family);
+
+    // As in ModifyPort, callers store the port in host byte order.
+    const bool ipv4 = hostAddress.si_family == AF_INET;
+    auto hostPort = ipv4 ? hostAddress.Ipv4.sin_port : hostAddress.Ipv6.sin6_port;
+    if (!ipv4 && !m_enableIpv6)
     {
-        request.ListenAddress.family = IpAddressFamily_V4;
-        std::copy_n(
-            reinterpret_cast<const BYTE*>(&hostAddress.Ipv4.sin_addr),
-            sizeof(hostAddress.Ipv4.sin_addr),
-            std::begin(request.ListenAddress.bytes));
+        return hostPort;
+    }
+
+    const bool loopback = ipv4 ? IN4_IS_ADDR_LOOPBACK(&hostAddress.Ipv4.sin_addr) : IN6_IS_ADDR_LOOPBACK(&hostAddress.Ipv6.sin6_addr);
+    const bool unspecified =
+        ipv4 ? IN4_IS_ADDR_UNSPECIFIED(&hostAddress.Ipv4.sin_addr) : IN6_IS_ADDR_UNSPECIFIED(&hostAddress.Ipv6.sin6_addr);
+
+    // As with HCS Consomme, 127.0.0.1 is the only IPv4 loopback address that's forwarded.
+    if (ipv4 && loopback && hostAddress.Ipv4.sin_addr.s_addr != htonl(INADDR_LOOPBACK))
+    {
+        return hostPort;
+    }
+
+    const bool mapLoopback = m_enableLocalhostRelay && ipv4 && (loopback || unspecified);
+    const bool mapEth0 = !(mapLoopback && loopback);
+    const auto address = wsl::windows::common::string::SockAddrInetToString(hostAddress);
+
+    auto lock = m_lock.lock_exclusive();
+    if (!allocate)
+    {
+        const auto entry = m_mappedPorts.find(MappedPortKey{protocol, address, hostPort});
+        THROW_HR_IF_MSG(
+            HRESULT_FROM_WIN32(ERROR_NOT_FOUND), entry == m_mappedPorts.end(), "Port not mapped: %hs:%hu, protocol: %d", address.c_str(), hostPort, protocol);
+
+        for (const auto binding : entry->second)
+        {
+            m_backend.UnbindPort(binding);
+        }
+
+        m_mappedPorts.erase(entry);
+        return hostPort;
+    }
+
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), hostPort != 0 && m_mappedPorts.contains(MappedPortKey{protocol, address, hostPort}));
+
+    const auto bindPorts = [&](uint16_t port) {
+        std::vector<VmPortBindingId> bindings;
+        auto unbindOnFailure = wil::scope_exit([&] {
+            for (const auto binding : bindings)
+            {
+                LOG_IF_FAILED(wil::ResultFromException([&] { m_backend.UnbindPort(binding); }));
+            }
+        });
+
+        if (mapLoopback)
+        {
+            auto loopbackAddress = hostAddress;
+            loopbackAddress.Ipv4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            bindings.push_back(
+                m_backend.BindPort(m_loopbackDevice.value(), CreatePortBindingRequest(loopbackAddress, protocol, port, guestPort)).Id);
+        }
+
+        if (mapEth0)
+        {
+            bindings.push_back(m_backend.BindPort(m_device, CreatePortBindingRequest(hostAddress, protocol, port, guestPort)).Id);
+        }
+
+        const auto [entry, inserted] = m_mappedPorts.try_emplace(MappedPortKey{protocol, address, port}, std::move(bindings));
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !inserted);
+        unbindOnFailure.release();
+    };
+
+    // OpenVMM can't allocate a host port, so an ephemeral endpoint uses a port that the host reports unused. Another
+    // process can bind that port before OpenVMM does, so a failed attempt is retried with a new port.
+    if (hostPort != 0)
+    {
+        bindPorts(hostPort);
     }
     else
     {
-        request.ListenAddress.family = IpAddressFamily_V6;
-        std::copy_n(hostAddress.Ipv6.sin6_addr.u.Byte, sizeof(hostAddress.Ipv6.sin6_addr), std::begin(request.ListenAddress.bytes));
-        request.ListenScopeId = hostAddress.Ipv6.sin6_scope_id;
+        constexpr int c_maxAttempts = 5;
+        for (int attempt = 1;; ++attempt)
+        {
+            hostPort = FindUnusedPort(hostAddress, protocol);
+            const auto result = wil::ResultFromException([&] { bindPorts(hostPort); });
+            if (SUCCEEDED(result))
+            {
+                break;
+            }
+
+            THROW_HR_IF_MSG(result, attempt == c_maxAttempts, "Failed to bind an ephemeral port after %d attempts", attempt);
+            LOG_HR_MSG(result, "Failed to bind ephemeral port %hu, attempt %d", hostPort, attempt);
+        }
     }
 
-    request.HostPort = port;
-    request.GuestPort = port;
-    m_portBindings.emplace(key, m_backend.BindPort(loopbackDevice ? m_loopbackDevice.value() : m_device, request).Id);
+    WSL_LOG(
+        "OpenVmmConsommeMapPort",
+        TraceLoggingValue(address.c_str(), "address"),
+        TraceLoggingValue(hostPort, "hostPort"),
+        TraceLoggingValue(guestPort, "guestPort"),
+        TraceLoggingValue(protocol, "protocol"),
+        TraceLoggingValue(mapLoopback, "loopback0"),
+        TraceLoggingValue(mapEth0, "eth0"));
+
+    return hostPort;
+}
+
+void OpenVmmConsommeNetworking::SetupHostLoopback()
+{
+    IpAddress loopback{};
+    loopback.family = IpAddressFamily_V4;
+    const auto loopbackAddress = htonl(INADDR_LOOPBACK);
+    std::memcpy(loopback.bytes, &loopbackAddress, sizeof(loopbackAddress));
+
+    VmDnsRecord record{};
+    record.Type = DnsRecordType_A;
+    record.Name = m_hostLoopback;
+    record.Address = m_backend.CreateVirtualAddress(m_loopbackDevice.value(), loopback);
+    m_backend.CreateDnsRecord(m_device, record);
+
+    WSL_LOG(
+        "OpenVmmConsommeSetupHostLoopback",
+        TraceLoggingValue(m_hostLoopback.c_str(), "dnsName"),
+        TraceLoggingValue(wsl::windows::common::string::IpAddressToWstring(record.Address).c_str(), "virtualAddress"));
 }
