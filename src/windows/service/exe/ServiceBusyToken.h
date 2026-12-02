@@ -22,6 +22,10 @@ public:
 
     static void Initialize() noexcept;
 
+#ifndef WSL_OFFICIAL_BUILD
+    static void SignalOnExitForTest() noexcept;
+#endif
+
 private:
     static inline wil::srwlock s_lock;
     _Guarded_by_(s_lock) static inline size_t s_count {};

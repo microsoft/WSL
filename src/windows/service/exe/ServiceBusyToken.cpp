@@ -3,6 +3,7 @@
 #include "precomp.h"
 #include "ServiceBusyToken.h"
 #include "InstallGuard.h"
+#include "registry.hpp"
 #include <stop_token>
 
 namespace wsl::windows::service {
@@ -44,7 +45,7 @@ try
     THROW_LAST_ERROR_IF(!event);
 
     // Reject an event not owned by the service.
-    THROW_HR_IF(E_ACCESSDENIED, !wsl::windows::common::install::IsOwnedByService(event.get()));
+    THROW_HR_IF_MSG(E_ACCESSDENIED, !wsl::windows::common::install::IsOwnedByService(event.get()), "%ls is not owned by the WSL service", wsl::windows::common::install::c_serviceBusyEventName);
 
     // An existing, abandoned event may need to be reset
     event.ResetEvent();
@@ -52,6 +53,25 @@ try
     s_busyEvent = std::move(event);
 }
 CATCH_LOG()
+
+#ifndef WSL_OFFICIAL_BUILD
+void ServiceBusyToken::SignalOnExitForTest() noexcept
+try
+{
+    if (wsl::windows::common::registry::ReadDword(
+            HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\Test", L"SignalBusyEventOnExit", 0) == 0)
+    {
+        return;
+    }
+
+    auto lock = s_lock.lock_exclusive();
+    THROW_HR_IF_MSG(E_UNEXPECTED, !s_busyEvent, "Service busy event is unavailable for shutdown test");
+
+    s_busyEvent.SetEvent();
+    s_busyEvent.reset();
+}
+CATCH_LOG()
+#endif
 
 ServiceBusyToken::ServiceBusyToken() noexcept
 {

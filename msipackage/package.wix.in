@@ -894,11 +894,6 @@
         <Property Id="ARPNOMODIFY" Value="yes" Secure="yes" />
         <Property Id="ARPSYSTEMCOMPONENT" Value="yes" Secure="yes" />
 
-        <!-- Test-only: allows tripping the guard for WSL being busy during installation -->
-        <?if "${OFFICIAL_BUILD}" != "TRUE" ?>
-            <Property Id="WSL_TEST_INSTALL_BUSY" Secure="yes" />
-        <?endif?>
-
         <!-- Setting REINSTALLMODE to AMUS will force all re-installed components to re-install all files, registry keys and shortcuts. 
         This is useful during downgrades since components with KeyPath set will not removed if their KeyPath points to valid file / registry key.
         -->

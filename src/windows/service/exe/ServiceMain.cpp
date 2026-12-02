@@ -268,6 +268,10 @@ void WslService::ServiceStopped()
     // isn't done initializing. Clearing the COM objects before calling CoUninitialize() works around the issue.
     winrt::clear_factory_cache();
 
+#ifndef WSL_OFFICIAL_BUILD
+    wsl::windows::service::ServiceBusyToken::SignalOnExitForTest();
+#endif
+
     // Tear down telemetry.
     WslTraceLoggingUninitialize();
 

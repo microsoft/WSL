@@ -855,8 +855,9 @@ class InstallerTests
 
 #ifndef WSL_OFFICIAL_BUILD
         // The currently running WSL process should not authorize an installation from this test host.
+        RegistryKeyChange<std::wstring> busy(HKEY_LOCAL_MACHINE, c_configKey, L"InstallBusy", L"1");
         const auto previousProductCode = GetMsiProductCode();
-        VERIFY_ARE_EQUAL(ERROR_INSTALL_FAILURE, RunDirectMsiInstall(L"WSL_TEST_INSTALL_BUSY=1"));
+        VERIFY_ARE_EQUAL(ERROR_INSTALL_FAILURE, RunDirectMsiInstall());
         VERIFY_IS_TRUE(IsMsiPackageInstalled());
         VERIFY_ARE_EQUAL(previousProductCode, GetMsiProductCode());
         ValidatePackageInstalledProperly();
@@ -899,7 +900,7 @@ class InstallerTests
     TEST_METHOD(MsiRunningInstanceGuard)
     {
 #ifdef WSL_OFFICIAL_BUILD
-        LogSkipped("This test case requires the test-only WSL_TEST_INSTALL_BUSY property");
+        LogSkipped("This test case requires a non-official build");
         return;
 #else
         auto restore = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { InstallMsi(); });
@@ -913,7 +914,8 @@ class InstallerTests
         VERIFY_IS_FALSE(previousVersion.empty());
 
         // Installing with the MSI API should fail when WSL is busy
-        VERIFY_ARE_EQUAL(ERROR_INSTALL_FAILURE, RunDirectMsiInstall(L"WSL_TEST_INSTALL_BUSY=1"));
+        RegistryKeyChange<std::wstring> busy(HKEY_LOCAL_MACHINE, c_configKey, L"InstallBusy", L"1");
+        VERIFY_ARE_EQUAL(ERROR_INSTALL_FAILURE, RunDirectMsiInstall());
         VERIFY_IS_TRUE(IsMsiPackageInstalled());
         VERIFY_ARE_EQUAL(previousProductCode, GetMsiProductCode());
         ValidateInstalledVersion(previousVersion.c_str());
@@ -921,7 +923,7 @@ class InstallerTests
 
         // Installing with msiexec should succeed even if WSL is busy
         PrepareForMsiOperation();
-        CallMsiExec(std::format(L"/qn /norestart /i \"{}\" WSL_TEST_INSTALL_BUSY=1 /L*V \"{}\"", m_msiPath, GenerateMsiLogPath()));
+        CallMsiExec(std::format(L"/qn /norestart /i \"{}\" /L*V \"{}\"", m_msiPath, GenerateMsiLogPath()));
         VERIFY_IS_TRUE(IsMsiPackageInstalled());
         VERIFY_ARE_NOT_EQUAL(previousProductCode, GetMsiProductCode());
         ValidatePackageInstalledProperly();
@@ -932,13 +934,14 @@ class InstallerTests
     TEST_METHOD(MsiRunningInstanceGuardCanBeSkipped)
     {
 #ifdef WSL_OFFICIAL_BUILD
-        LogSkipped("This test case requires the test-only WSL_TEST_INSTALL_BUSY property");
+        LogSkipped("This test case requires a non-official build");
         return;
 #else
+        RegistryKeyChange<std::wstring> busy(HKEY_LOCAL_MACHINE, c_configKey, L"InstallBusy", L"1");
         const auto previousProductCode = GetMsiProductCode();
-        VERIFY_ARE_EQUAL(ERROR_INSTALL_FAILURE, RunDirectMsiInstall(L"WSL_TEST_INSTALL_BUSY=1 SKIPBUSYCHECK=0"));
+        VERIFY_ARE_EQUAL(ERROR_INSTALL_FAILURE, RunDirectMsiInstall(L"SKIPBUSYCHECK=0"));
 
-        const auto exitCode = RunDirectMsiInstall(L"WSL_TEST_INSTALL_BUSY=1 SKIPBUSYCHECK=1");
+        const auto exitCode = RunDirectMsiInstall(L"SKIPBUSYCHECK=1");
         VERIFY_IS_TRUE(exitCode == ERROR_SUCCESS || exitCode == ERROR_SUCCESS_REBOOT_REQUIRED);
         VERIFY_IS_TRUE(IsMsiPackageInstalled());
         VERIFY_ARE_EQUAL(previousProductCode, GetMsiProductCode());
@@ -949,14 +952,15 @@ class InstallerTests
     TEST_METHOD(MsiRunningInstanceGuardAllowsIdleAndUnknown)
     {
 #ifdef WSL_OFFICIAL_BUILD
-        LogSkipped("This test case requires the test-only WSL_TEST_INSTALL_BUSY property");
+        LogSkipped("This test case requires a non-official build");
         return;
 #else
         const auto previousProductCode = GetMsiProductCode();
         for (const auto* busy : {L"0", L"error"})
         {
             // Direct installation should proceed when WSL is not busy, or we fail to determine if it is busy.
-            const auto exitCode = RunDirectMsiInstall(std::format(L"WSL_TEST_INSTALL_BUSY={}", busy).c_str());
+            RegistryKeyChange<std::wstring> change(HKEY_LOCAL_MACHINE, c_configKey, L"InstallBusy", busy);
+            const auto exitCode = RunDirectMsiInstall();
             VERIFY_IS_TRUE(exitCode == ERROR_SUCCESS || exitCode == ERROR_SUCCESS_REBOOT_REQUIRED);
             VERIFY_IS_TRUE(IsMsiPackageInstalled());
             VERIFY_ARE_EQUAL(previousProductCode, GetMsiProductCode());
@@ -968,12 +972,13 @@ class InstallerTests
     TEST_METHOD(MsiRunningInstanceGuardAllowsUninstall)
     {
 #ifdef WSL_OFFICIAL_BUILD
-        LogSkipped("This test case requires the test-only WSL_TEST_INSTALL_BUSY property");
+        LogSkipped("This test case requires a non-official build");
         return;
 #else
         auto restore = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { InstallMsi(); });
 
-        const auto exitCode = RunDirectMsiInstall(L"REMOVE=ALL WSL_TEST_INSTALL_BUSY=1");
+        RegistryKeyChange<std::wstring> busy(HKEY_LOCAL_MACHINE, c_configKey, L"InstallBusy", L"1");
+        const auto exitCode = RunDirectMsiInstall(L"REMOVE=ALL");
         VERIFY_IS_TRUE(exitCode == ERROR_SUCCESS || exitCode == ERROR_SUCCESS_REBOOT_REQUIRED);
         VERIFY_IS_FALSE(IsMsiPackageInstalled());
 #endif

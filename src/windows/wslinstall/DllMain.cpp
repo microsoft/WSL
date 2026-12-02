@@ -825,10 +825,11 @@ extern "C" UINT __stdcall WslFinalizeInstallation(MSIHANDLE install)
     return NOERROR;
 }
 
-bool IsWslRunning(MSIHANDLE install)
+bool IsWslRunning()
 {
 #ifndef WSL_OFFICIAL_BUILD
-    const auto testBusy = GetMsiProperty(install, L"WSL_TEST_INSTALL_BUSY");
+    const auto testBusy =
+        ReadString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\Test", L"InstallBusy", L"");
     THROW_HR_IF(E_FAIL, testBusy == L"error");
     if (testBusy == L"0" || testBusy == L"1")
     {
@@ -852,7 +853,7 @@ extern "C" UINT __stdcall WslCheckForRunningInstances(MSIHANDLE install)
     {
         WSL_INSTALL_LOG("WslCheckForRunningInstances");
 
-        if (IsWslRunning(install))
+        if (IsWslRunning())
         {
             WSL_INSTALL_LOG("WslRunningInstancesDetected");
             if (!IsExplicitInstall(install))

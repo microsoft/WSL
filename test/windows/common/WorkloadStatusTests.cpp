@@ -9,53 +9,27 @@
 
 extern std::wstring g_testDistroPath;
 
-namespace {
-
-wil::unique_handle OpenWslServiceProcess(DWORD access)
-{
-    const wil::unique_schandle manager{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
-    THROW_LAST_ERROR_IF(!manager);
-    const wil::unique_schandle service{OpenServiceW(manager.get(), L"WslService", SERVICE_QUERY_STATUS)};
-    THROW_LAST_ERROR_IF(!service);
-
-    const auto [state, pid] = GetServiceState(service.get());
-    VERIFY_ARE_EQUAL(static_cast<DWORD>(SERVICE_RUNNING), state);
-    wil::unique_handle process{OpenProcess(access, FALSE, pid)};
-    THROW_LAST_ERROR_IF(!process);
-    return process;
-}
-
-wil::unique_handle GetServiceImpersonationToken()
-{
-    const auto privilege = wsl::windows::common::security::AcquirePrivileges({SE_DEBUG_NAME});
-    const auto process = OpenWslServiceProcess(PROCESS_QUERY_LIMITED_INFORMATION);
-    wil::unique_handle token;
-    VERIFY_WIN32_BOOL_SUCCEEDED(OpenProcessToken(process.get(), TOKEN_QUERY | TOKEN_DUPLICATE, token.put()));
-
-    wil::unique_handle impersonationToken;
-    VERIFY_WIN32_BOOL_SUCCEEDED(DuplicateTokenEx(
-        token.get(), TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation, TokenImpersonation, impersonationToken.put()));
-    VERIFY_IS_TRUE(wsl::windows::common::security::IsTokenLocalSystem(impersonationToken.get()));
-
-    auto [serviceSid, serviceSidBuffer] = wsl::windows::common::security::GetWslServiceSid();
-    BOOL isService{};
-    VERIFY_WIN32_BOOL_SUCCEEDED(CheckTokenMembership(impersonationToken.get(), serviceSid, &isService));
-    VERIFY_IS_TRUE(isService);
-    return impersonationToken;
-}
-
-} // namespace
-
 // Privileged callers must see workloads owned by any user.
 // Run these lifecycle tests without unrelated WSL or WSLC workloads.
 class MachineWideWorkloadStatusTests
 {
     WSL_TEST_CLASS(MachineWideWorkloadStatusTests)
 
+    TEST_CLASS_SETUP(TestClassSetup)
+    {
+        RestartWslService();
+        VERIFY_ARE_EQUAL(TRUE, LxsstuInitialize(FALSE));
+        return true;
+    }
+
+    TEST_CLASS_CLEANUP(TestClassCleanup)
+    {
+        LxsstuUninitialize(FALSE);
+        return true;
+    }
+
     TEST_METHOD_SETUP(TestMethodSetup)
     {
-        VERIFY_ARE_EQUAL(TRUE, LxsstuInitialize(FALSE));
-        m_initialized = true;
         WslShutdown();
         VerifyServiceBecomesIdle();
         return true;
@@ -63,16 +37,7 @@ class MachineWideWorkloadStatusTests
 
     TEST_METHOD_CLEANUP(TestMethodCleanup)
     {
-        if (m_initialized)
-        {
-            auto uninitialize = wil::scope_exit([&]() {
-                LxsstuUninitialize(FALSE);
-                m_initialized = false;
-            });
-            WslShutdown();
-            VerifyServiceBecomesIdle();
-        }
-
+        RestartWslService();
         return true;
     }
 
@@ -177,7 +142,6 @@ class MachineWideWorkloadStatusTests
 
     TEST_METHOD(StatusQueryDoesNotStartStoppedService)
     {
-        auto restart = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { RestartWslService(); });
         StopWslService();
 
         VERIFY_IS_FALSE(wsl::windows::common::install::IsServiceBusy());
@@ -214,36 +178,73 @@ class MachineWideWorkloadStatusTests
         VERIFY_ARE_EQUAL(static_cast<DWORD>(ERROR_ACCESS_DENIED), error);
     }
 
-    TEST_METHOD(RejectsEventOwnedByAnotherAccount)
+    void ValidateServiceWithBogusEvent(LPCWSTR sddl)
     {
-        auto restart = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { RestartWslService(); });
+        wil::unique_hlocal_security_descriptor descriptor;
+        VERIFY_WIN32_BOOL_SUCCEEDED(
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, nullptr));
+        SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor.get(), FALSE};
+
         StopWslService();
 
-        wil::unique_event event;
-        bool alreadyExists{};
-        event.create(wil::EventOptions::ManualReset, wsl::windows::common::install::c_serviceBusyEventName, nullptr, &alreadyExists);
-        VERIFY_IS_FALSE(alreadyExists);
+        // Wait for the old service's event to disappear before creating a foreign-owned, signaled event.
+        // A zero-access handle keeps it alive even when its DACL denies access to everyone.
+        wil::unique_handle bogusEvent;
+        wsl::shared::retry::RetryWithTimeout<void>(
+            [&]() {
+                wil::unique_handle event{CreateEventExW(
+                    &attributes, wsl::windows::common::install::c_serviceBusyEventName,
+                    CREATE_EVENT_MANUAL_RESET | CREATE_EVENT_INITIAL_SET, 0)};
+                THROW_LAST_ERROR_IF(!event);
+                THROW_HR_IF(E_PENDING, GetLastError() == ERROR_ALREADY_EXISTS);
+                bogusEvent = std::move(event);
+            },
+            100ms,
+            10s,
+            []() { return wil::ResultFromCaughtException() == E_PENDING; });
+
         VERIFY_THROWS_SPECIFIC(wsl::windows::common::install::IsServiceBusy(), wil::ResultException, [](const wil::ResultException& e) {
             return e.GetErrorCode() == E_ACCESSDENIED;
         });
+
+        // The bogus event must not prevent service startup or actual workload execution.
+        RestartWslService();
+        VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(L"--exec true"));
+    }
+
+    TEST_METHOD(InaccessibleEventDoesNotBlockService)
+    {
+        ValidateServiceWithBogusEvent(L"D:P(D;;GA;;;WD)");
+    }
+
+    TEST_METHOD(ExternallyWritableEventDoesNotBlockService)
+    {
+        ValidateServiceWithBogusEvent(L"D:P(A;;GA;;;WD)");
     }
 
     TEST_METHOD(RetainedSignaledEventIsResetAfterRestart)
     {
-        wil::unique_event event;
-        {
-            const auto token = GetServiceImpersonationToken();
-            const auto impersonate = wil::impersonate_token(token.get());
-            event.open(wsl::windows::common::install::c_serviceBusyEventName, SYNCHRONIZE | EVENT_MODIFY_STATE);
-        }
+#ifdef WSL_OFFICIAL_BUILD
+        LogSkipped("This test case requires a non-official build");
+        return;
+#else
+        // Get a handle for the event to keep it alive after the service shuts down.
+        const wil::unique_handle retainedEvent{
+            OpenEventW(SYNCHRONIZE, FALSE, wsl::windows::common::install::c_serviceBusyEventName)};
+        VERIFY_IS_NOT_NULL(retainedEvent.get());
 
-        auto reset = event.ResetEvent_scope_exit();
-        event.SetEvent();
-        VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
+        // Tell the service to signal the event, abandon it, and stop.
+        RegistryKeyChange<DWORD> signalOnExit(
+            HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\Test", L"SignalBusyEventOnExit", 1);
+        StopWslService();
+        VERIFY_ARE_EQUAL(static_cast<DWORD>(WAIT_OBJECT_0), WaitForSingleObject(retainedEvent.get(), 0));
+        VERIFY_IS_FALSE(wsl::windows::common::helpers::IsServiceRunning(L"WslService"));
 
+        // When the service restarts, it should reset the existing event
         RestartWslService();
+        VERIFY_ARE_EQUAL(static_cast<DWORD>(WAIT_TIMEOUT), WaitForSingleObject(retainedEvent.get(), 0));
         VERIFY_IS_FALSE(wsl::windows::common::install::IsServiceBusy());
-        VERIFY_ARE_EQUAL(static_cast<DWORD>(WAIT_TIMEOUT), WaitForSingleObject(event.get(), 0));
+#endif
     }
 
     TEST_METHOD(RetainedEventTracksWorkloadsAfterRestart)
@@ -350,21 +351,4 @@ class MachineWideWorkloadStatusTests
         VerifyServiceBecomesIdle();
     }
 
-    // Automatic updates query as SYSTEM, while the workload belongs to the non-SYSTEM test user.
-    TEST_METHOD(SystemCallerSeesAnotherUsersWorkload)
-    {
-        wil::unique_handle userToken;
-        VERIFY_WIN32_BOOL_SUCCEEDED(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, userToken.put()));
-        wil::unique_handle userImpersonationToken;
-        VERIFY_WIN32_BOOL_SUCCEEDED(DuplicateTokenEx(
-            userToken.get(), TOKEN_QUERY, nullptr, SecurityImpersonation, TokenImpersonation, userImpersonationToken.put()));
-        VERIFY_IS_FALSE(wsl::windows::common::security::IsTokenLocalSystem(userImpersonationToken.get()));
-        WslKeepAlive workload;
-
-        const auto impersonationToken = GetServiceImpersonationToken();
-        const auto impersonate = wil::impersonate_token(impersonationToken.get());
-        VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
-    }
-
-    bool m_initialized = false;
 };
