@@ -2722,10 +2722,10 @@ For privacy information about this product please visit https://aka.ms/privacy.<
     <comment>{Locked="WSLC"}Product names should not be translated</comment>
   </data>
   <data name="WSLCCLI_ComposeUpDesc" xml:space="preserve">
-    <value>Start and attach to a compose session.</value>
+    <value>Start and attach to a Compose project.</value>
   </data>
   <data name="WSLCCLI_ComposeUpLongDesc" xml:space="preserve">
-    <value>Start all containers in a compose session, then attach interactively and display their output.</value>
+    <value>Start all containers in a Compose project, then attach interactively and display their output.</value>
   </data>
   <data name="WSLCCLI_ComposeStartDesc" xml:space="preserve">
     <value>Start a Compose project.</value>

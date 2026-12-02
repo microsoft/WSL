@@ -82,10 +82,13 @@ services:
         VERIFY_IS_TRUE(runningProject.has_value());
         VERIFY_ARE_EQUAL(std::string{"running(1)"}, runningProject->Status);
 
-        result = RunWslc(L"compose list --quiet");
-        result.Verify({.Stderr = L"", .ExitCode = 0});
-        const auto quietOutput = result.GetStdoutLines();
-        VERIFY_ARE_NOT_EQUAL(quietOutput.end(), std::ranges::find(quietOutput, ProjectName));
+        for (const auto& command : {L"compose list --quiet", L"compose list --quiet --format json"})
+        {
+            result = RunWslc(command);
+            result.Verify({.Stderr = L"", .ExitCode = 0});
+            const auto quietOutput = result.GetStdoutLines();
+            VERIFY_ARE_NOT_EQUAL(quietOutput.end(), std::ranges::find(quietOutput, ProjectName));
+        }
 
         result = RunWslc(L"compose list");
         result.Verify({.Stderr = L"", .ExitCode = 0});

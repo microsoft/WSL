@@ -5,7 +5,6 @@
 #include "ComposeService.h"
 #include "ComposeTasks.h"
 #include "TableData.h"
-#include "TableRenderer.h"
 #include <filesystem.hpp>
 
 using namespace wsl::windows::wslc::argument;
@@ -198,27 +197,37 @@ void GetComposeProjects(CLIExecutionContext& context)
         context.Data.Get<Data::Session>(), context.Args.GetValue<ArgType::All>(), context.Args.GetValue<ArgType::Format>(models::FormatType::Table)));
 }
 
-void ListComposeProjects(CLIExecutionContext& context)
+void FormatComposeOutput(CLIExecutionContext& context)
 {
     const auto& projects = context.Data.Get<Data::ComposeProjects>();
     if (context.Args.GetValue<ArgType::Quiet>())
     {
+        TableData table{Localization::WSLCCLI_TableHeaderName()};
+        table.ShowHeader = false;
+        table.Reserve(projects.size());
         for (const auto& project : projects)
         {
-            context.Terminal.Output(L"{}\n", wsl::shared::string::MultiByteToWide(project.Name));
+            table.AddRow({wsl::shared::string::MultiByteToWide(project.Name)});
         }
 
+        context.Data.Add<Data::Table>(std::move(table));
         return;
     }
 
     switch (context.Args.GetValue<ArgType::Format>(models::FormatType::Table))
     {
     case models::FormatType::Json:
+    {
+        std::vector<std::wstring> json;
+        json.reserve(projects.size());
         for (const auto& project : projects)
         {
-            context.Terminal.Output(L"{}\n", wsl::shared::ToJsonW(project, wsl::shared::c_jsonCompactIndent));
+            json.push_back(wsl::shared::ToJsonW(project, wsl::shared::c_jsonCompactIndent));
         }
+
+        context.Data.Add<Data::Json>(std::move(json));
         break;
+    }
 
     case models::FormatType::Table:
     {
@@ -229,7 +238,7 @@ void ListComposeProjects(CLIExecutionContext& context)
             table.AddRow({wsl::shared::string::MultiByteToWide(project.Name), wsl::shared::string::MultiByteToWide(project.Status)});
         }
 
-        RenderTable(context.Terminal, table);
+        context.Data.Add<Data::Table>(std::move(table));
         break;
     }
 

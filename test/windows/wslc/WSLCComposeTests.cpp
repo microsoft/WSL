@@ -587,6 +587,64 @@ class WSLCComposeTests
         VERIFY_SUCCEEDED(m_defaultSession->DeleteNetwork(std::format("{}_default", projectPath.filename().string()).c_str()));
     }
 
+    TEST_METHOD(ComposeRemoveRechecksContainerState)
+    {
+        const std::string projectKey{"compose-remove-race"};
+        std::vector<wsl::windows::common::RunningWSLCContainer> containers;
+        for (const auto number : {1, 2})
+        {
+            WSLCContainerLauncher launcher("alpine:latest", std::format("{}-{}", projectKey, number), {"/bin/sleep", "3600"});
+            launcher.AddLabel("com.microsoft.wslc.compose.project", projectKey);
+            launcher.AddLabel("com.microsoft.wslc.compose.service", "service");
+            launcher.AddLabel("com.microsoft.wslc.compose.container-number", std::to_string(number));
+            launcher.AddLabel("com.microsoft.wslc.compose.metadata-version", "1");
+            containers.emplace_back(launcher.Create(*m_defaultSession));
+        }
+
+        const auto firstId = containers.front().Id();
+        const auto secondId = containers.back().Id();
+        ComposeRequestStorage removeRequest{projectKey, WSLCComposeActionRemove};
+        auto progress = Microsoft::WRL::Make<TestComposeProgressCallback>(false, "container:remove:compose-remove-race-1:1/2");
+        VERIFY_IS_NOT_NULL(progress.Get());
+
+        ComposeCall removeCall(*m_defaultSession, removeRequest, progress.Get());
+        progress->WaitUntilBlocked();
+        VERIFY_SUCCEEDED(containers.front().Start(WSLCContainerStartFlagsNone, nullptr, nullptr));
+        progress->Continue();
+
+        const auto result = removeCall.TakeResult();
+        VERIFY_SUCCEEDED(result.value.Result);
+        VERIFY_ARE_EQUAL(1u, result.value.AffectedContainersCount);
+        VERIFY_ARE_EQUAL(secondId, std::string{result.value.AffectedContainers[0].Id});
+        VERIFY_ARE_EQUAL(WslcContainerStateDeleted, result.value.AffectedContainers[0].State);
+        VERIFY_ARE_EQUAL(WslcContainerStateRunning, containers.front().State());
+        VERIFY_ARE_EQUAL(WslcContainerStateDeleted, containers.back().State());
+        containers.back().SetDeleteOnClose(false);
+
+        VERIFY_SUCCEEDED(containers.front().Get().Stop(WSLCSignalSIGTERM, 0));
+        auto deletedProgress =
+            Microsoft::WRL::Make<TestComposeProgressCallback>(false, "container:remove:compose-remove-race-1:1/1");
+        VERIFY_IS_NOT_NULL(deletedProgress.Get());
+
+        ComposeCall deletedCall(*m_defaultSession, removeRequest, deletedProgress.Get());
+        deletedProgress->WaitUntilBlocked();
+        VERIFY_SUCCEEDED(containers.front().Get().Delete(WSLCDeleteFlagsNone));
+        containers.front().SetDeleteOnClose(false);
+        deletedProgress->Continue();
+
+        const auto deletedResult = deletedCall.TakeResult();
+        VERIFY_SUCCEEDED(deletedResult.value.Result);
+        VERIFY_ARE_EQUAL(1u, deletedResult.value.AffectedContainersCount);
+        VERIFY_ARE_EQUAL(firstId, std::string{deletedResult.value.AffectedContainers[0].Id});
+        VERIFY_ARE_EQUAL(WslcContainerStateDeleted, deletedResult.value.AffectedContainers[0].State);
+
+        for (const auto& id : {firstId, secondId})
+        {
+            wil::com_ptr<IWSLCContainer> container;
+            VERIFY_ARE_EQUAL(WSLC_E_CONTAINER_NOT_FOUND, m_defaultSession->OpenContainer(id.c_str(), &container));
+        }
+    }
+
     TEST_METHOD(ComposeNetworkCollisionRejectedBeforeMutation)
     {
         const std::string projectName{"compose-network-collision"};

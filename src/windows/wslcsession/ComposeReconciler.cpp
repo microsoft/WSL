@@ -232,7 +232,9 @@ std::vector<WSLCContainerEntry> ComposeReconciler::Remove(
         }
     }
 
-    auto result = ObserveContainers(stoppedContainers);
+    auto observed = ObserveContainers(stoppedContainers);
+    std::vector<WSLCContainerEntry> result;
+    result.reserve(stoppedContainers.size());
     for (size_t index = 0; index < stoppedContainers.size(); ++index)
     {
         cancellation.Check();
@@ -245,7 +247,12 @@ std::vector<WSLCContainerEntry> ComposeReconciler::Remove(
             cancellation.Check();
         }
 
-        const HRESULT deleteResult = container->DeleteImpl(WSLCDeleteFlagsNone);
+        const HRESULT deleteResult = container->TryPruneImpl();
+        if (deleteResult == S_FALSE)
+        {
+            continue;
+        }
+
         if (deleteResult == RPC_E_DISCONNECTED)
         {
             WSLCContainerState state{};
@@ -253,7 +260,8 @@ std::vector<WSLCContainerEntry> ComposeReconciler::Remove(
             THROW_HR_IF(deleteResult, state != WslcContainerStateDeleted);
         }
         THROW_IF_FAILED_EXCEPT(deleteResult, RPC_E_DISCONNECTED);
-        result[index].State = WslcContainerStateDeleted;
+        observed[index].State = WslcContainerStateDeleted;
+        result.emplace_back(observed[index]);
     }
 
     return result;

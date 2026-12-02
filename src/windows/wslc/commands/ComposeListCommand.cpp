@@ -1,6 +1,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
 #include "precomp.h"
+#include "CommonTasks.h"
 #include "ComposeCommand.h"
 #include "ComposeTasks.h"
 #include "SessionTasks.h"
@@ -36,7 +37,8 @@ void ComposeListCommand::ExecuteInternal(CLIExecutionContext& context) const
     context
         << ResolveSession
         << GetComposeProjects
-        << ListComposeProjects;
+        << FormatComposeOutput
+        << PrintFormattedOutput;
 }
 // clang-format on
 
