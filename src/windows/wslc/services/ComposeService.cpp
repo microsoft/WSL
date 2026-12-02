@@ -166,13 +166,16 @@ namespace {
             wsl::windows::common::wslutil::COMOutputHandle stdoutHandle;
             wsl::windows::common::wslutil::COMOutputHandle stderrHandle;
 
-            THROW_IF_FAILED(container->Attach(nullptr, &stdinHandle, &stdoutHandle, &stderrHandle));
+            THROW_IF_FAILED(container->Attach(FALSE, nullptr, &stdinHandle, &stdoutHandle, &stderrHandle));
 
             io.AddHandle(std::make_unique<wsl::windows::common::io::RelayHandle<wsl::windows::common::io::ReadHandle>>(
                 stdoutHandle.Release(), GetStdHandle(STD_OUTPUT_HANDLE)));
 
-            io.AddHandle(std::make_unique<wsl::windows::common::io::RelayHandle<wsl::windows::common::io::ReadHandle>>(
-                stderrHandle.Release(), GetStdHandle(STD_ERROR_HANDLE)));
+            if (!stderrHandle.Empty())
+            {
+                io.AddHandle(std::make_unique<wsl::windows::common::io::RelayHandle<wsl::windows::common::io::ReadHandle>>(
+                    stderrHandle.Release(), GetStdHandle(STD_ERROR_HANDLE)));
+            }
         }
 
         io.Run({});

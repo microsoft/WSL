@@ -48,7 +48,7 @@ namespace {
                 identifier.remove_prefix(separator + 2);
             }
 
-            m_path = std::filesystem::temp_directory_path() / std::format(L"wslc_ut_{}_{}", identifier, GetCurrentProcessId());
+            m_path = std::filesystem::temp_directory_path() / (std::wstring{L"wslc_ut_"} + std::wstring{identifier});
             std::filesystem::remove_all(m_path);
             std::filesystem::create_directories(m_path);
             m_path = std::filesystem::canonical(m_path);
