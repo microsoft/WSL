@@ -9436,11 +9436,25 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_IS_TRUE(std::filesystem::create_directory(directory));
         auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(directory); });
 
-        const auto verifyRejected = [](const std::filesystem::path& path) {
+        wil::unique_mutex mutex{wsl::windows::common::install::c_installLogMutexName};
+
+        // Windows mutexes are recursive, so try to lock it in a separate thread to verify that it's not locked.
+        const auto verifyReleased = [&]() {
+            const auto acquired = std::async(std::launch::async, [&]() {
+                                      auto lock = mutex.acquire(nullptr, 1000);
+                                      return static_cast<bool>(lock);
+                                  }).get();
+
+            VERIFY_IS_TRUE(acquired);
+        };
+
+        const auto verifyRejected = [&](const std::filesystem::path& path) {
             VERIFY_THROWS_SPECIFIC(
                 wsl::windows::common::install::WriteInstallLogImpl(path.wstring(), "must not be written"),
                 wil::ResultException,
                 [](const wil::ResultException& e) { return e.GetErrorCode() == E_ACCESSDENIED; });
+
+            verifyReleased();
         };
 
         verifyRejected(directory);
@@ -9449,6 +9463,8 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         const auto target = directory / L"target.txt";
         const auto link = directory / L"log.txt";
         wsl::windows::common::install::WriteInstallLogImpl(target.wstring(), "original content");
+        verifyReleased();
+
         const auto original = ReadFileContent(target.wstring());
         VERIFY_IS_TRUE(original.ends_with(L": original content\n"));
 
@@ -9460,6 +9476,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_WIN32_BOOL_SUCCEEDED(CreateHardLinkW(link.c_str(), target.c_str(), nullptr));
         verifyRejected(link);
         VERIFY_ARE_EQUAL(original, ReadFileContent(target.wstring()));
+        VERIFY_IS_TRUE(std::filesystem::remove(link));
     }
 
     TEST_METHOD(RingBufferDelimitedStrings)
