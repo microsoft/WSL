@@ -36,4 +36,12 @@ struct ComposeProject
     std::variant<ComposeProjectFiles, std::string> Value;
 };
 
+struct ComposeProjectInformation
+{
+    std::string Name;
+    std::string Status;
+
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(ComposeProjectInformation, Name, Status);
+};
+
 } // namespace wsl::windows::wslc::models
