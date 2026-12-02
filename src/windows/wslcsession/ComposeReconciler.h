@@ -55,7 +55,6 @@ private:
     };
 
     std::shared_ptr<ProjectLock> ResolveProjectLock(std::string_view projectKey);
-    ComposeExecutionResult ForceKill(std::string_view projectKey, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
     static std::vector<WSLCContainerEntry> ObserveContainers(const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers);
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> Create(
         const ComposeSpec& project, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);

@@ -81,7 +81,6 @@ The supported document input contains exactly one document.
 | `Attach` | Documents or project key | Return discovered container identities and hand off running containers' output streams when a callback is supplied. |
 | `Stop` | Documents or project key | Stop discovered containers with their configured default signal and the supplied per-container timeout, accepting containers that are already stopped. |
 | `Remove` | Documents or project key | Remove stopped project containers, retaining running containers. |
-| `ForceKill` | Documents or project key | Independently rediscover supported project containers and send SIGKILL to running members, including uncached containers. |
 
 `Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
 `LONG_MAX`. All other actions require `WSLCComposeActionOptionsTypeNone`.
@@ -98,17 +97,12 @@ Lock acquisition waits on the project mutex, caller cancellation, session
 termination, and caller-process exit. Abandoned mutexes fail execution, and
 recursive acquisition rejects nested project execution. Interpretation happens
 before acquiring that lock, and `Validate` completes without acquiring it.
-`ForceKill` bypasses the project lock so escalation can interrupt a graceful
-stop that holds it.
 
 Observation requirements are action-specific. `Create` and `Up` collect project
 containers, networks, labeled volumes, and referenced volumes. `Start`, `Attach`,
-`Stop`, `Remove`, and `ForceKill` observe only containers; they do not list or
+`Stop`, and `Remove` observe only containers; they do not list or
 inspect networks or volumes, including volumes mounted by those containers.
 `Remove` deletes stopped containers and performs no network or volume cleanup.
-Resource scope is separate from metadata policy: ordinary actions reject
-unsupported container metadata, while force-kill escalation excludes those
-containers. Malformed supported container identities fail both paths.
 
 The lock coordinates operations using this reconciler. Direct Docker operations
 have independent synchronization.
@@ -179,7 +173,7 @@ absent.
 
 Multiple operations can be submitted concurrently. Within one session, operations
 on the same project wait for its execution lock; operations on different projects
-have independent locks. `Validate` and force-kill escalation do not acquire a project lock.
+have independent locks. `Validate` does not acquire a project lock.
 
 Callbacks are synchronous and serialized on the incoming execution thread. Sequence
 numbers start at one for each operation. Native callback payloads are borrowed

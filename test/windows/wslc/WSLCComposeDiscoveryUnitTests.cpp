@@ -338,8 +338,7 @@ class WSLCComposeDiscoveryUnitTests
 
     TEST_METHOD(ContainerActionsDoNotReadNetworksOrVolumes)
     {
-        for (const auto action :
-             {WSLCComposeActionStart, WSLCComposeActionAttach, WSLCComposeActionStop, WSLCComposeActionRemove, WSLCComposeActionForceKill})
+        for (const auto action : {WSLCComposeActionStart, WSLCComposeActionAttach, WSLCComposeActionStop, WSLCComposeActionRemove})
         {
             Reader reader;
             reader.Containers.emplace_back(Container("container", 1, "running"));
@@ -376,7 +375,7 @@ class WSLCComposeDiscoveryUnitTests
         }
     }
 
-    TEST_METHOD(UnsupportedMetadataFailsNormalActionsButIsExcludedFromEscalation)
+    TEST_METHOD(UnsupportedMetadataAndMalformedIdentitiesFailAllObservedActions)
     {
         Reader reader;
         reader.Containers = {Container("supported"), Container("unsupported", 2)};
@@ -389,15 +388,9 @@ class WSLCComposeDiscoveryUnitTests
                              }));
         }
 
-        reader.BeforeRead = [](std::string_view operation) {
-            THROW_HR_IF(E_UNEXPECTED, operation != "list-containers" && operation != "inspect-container");
-        };
-        const auto snapshot = Observe(reader, ComposeObservationRequest::ForAction(WSLCComposeActionForceKill, c_project));
-        VERIFY_ARE_EQUAL(size_t{1}, snapshot.Containers.size());
-        VERIFY_ARE_EQUAL(std::string{"supported"}, snapshot.Containers.front().State.Id);
         reader.Containers.front().Config.Labels->erase(label::c_service);
         for (const auto action :
-             {WSLCComposeActionCreate, WSLCComposeActionUp, WSLCComposeActionStart, WSLCComposeActionAttach, WSLCComposeActionStop, WSLCComposeActionRemove, WSLCComposeActionForceKill})
+             {WSLCComposeActionCreate, WSLCComposeActionUp, WSLCComposeActionStart, WSLCComposeActionAttach, WSLCComposeActionStop, WSLCComposeActionRemove})
         {
             VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), wil::ResultFromException([&] {
                                  Observe(reader, ComposeObservationRequest::ForAction(action, c_project));

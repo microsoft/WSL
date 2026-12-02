@@ -21,20 +21,6 @@ ComposeExecutionResult ComposeReconciler::Execute(
     std::optional<wsl::windows::common::Error>& primaryError)
 {
     cancellation.Check();
-    switch (action)
-    {
-    case WSLCComposeActionForceKill:
-        // Escalation must proceed while a graceful stop owns the project mutex.
-        return ForceKill(projectKey, cancellation, progressReporter);
-    case WSLCComposeActionValidate:
-    case WSLCComposeActionCreate:
-    case WSLCComposeActionUp:
-    case WSLCComposeActionStart:
-    case WSLCComposeActionAttach:
-    case WSLCComposeActionStop:
-    case WSLCComposeActionRemove:
-        break;
-    }
     auto projectLockEntry = ResolveProjectLock(projectKey);
     auto projectLock = cancellation.AcquireMutex(projectLockEntry->Lock.get());
     // Kernel mutexes are recursive; nested execution must not interleave project mutations.
@@ -104,7 +90,6 @@ ComposeExecutionResult ComposeReconciler::Execute(
         };
 
     case WSLCComposeActionValidate:
-    case WSLCComposeActionForceKill:
     default:
         THROW_HR(E_INVALIDARG);
     }
@@ -113,28 +98,6 @@ ComposeExecutionResult ComposeReconciler::Execute(
         .AffectedContainers = ObserveContainers(containers),
         .Containers = std::move(containers),
     };
-}
-
-ComposeExecutionResult ComposeReconciler::ForceKill(std::string_view projectKey, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter)
-{
-    auto activity = m_session.CreateActivityToken();
-    auto observed = m_session.ObserveComposeProject(ComposeObservationRequest::ForAction(WSLCComposeActionForceKill, projectKey), cancellation);
-    std::erase_if(observed.Containers, [](const auto& container) { return container.State.State.Status != "running"; });
-    auto containers = m_session.ResolveComposeContainers(observed, cancellation);
-    for (size_t index = 0; index < containers.size(); ++index)
-    {
-        cancellation.Check();
-        const auto& container = containers[index];
-        if (progressReporter)
-        {
-            wil::unique_cotaskmem_ansistring name;
-            THROW_IF_FAILED(container->GetNameImpl(&name));
-            progressReporter("kill", name.get(), index + 1, containers.size(), "container");
-            cancellation.Check();
-        }
-        THROW_IF_FAILED_EXCEPT(container->KillImpl(WSLCSignalSIGKILL), WSLC_E_CONTAINER_NOT_RUNNING);
-    }
-    return {.AffectedContainers = ObserveContainers(containers)};
 }
 
 std::shared_ptr<ComposeReconciler::ProjectLock> ComposeReconciler::ResolveProjectLock(std::string_view projectKey)

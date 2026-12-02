@@ -28,7 +28,6 @@ WSLCComposeOperation::Request WSLCComposeOperation::CaptureRequest(const WSLCCom
     case WSLCComposeActionStart:
     case WSLCComposeActionAttach:
     case WSLCComposeActionRemove:
-    case WSLCComposeActionForceKill:
         THROW_HR_IF(E_INVALIDARG, request.ActionOptions.Type != WSLCComposeActionOptionsTypeNone);
         break;
     default:
@@ -192,7 +191,6 @@ ComposeExecutionResult WSLCComposeOperation::RunOperation(std::string& projectKe
     case WSLCComposeActionStart:
     case WSLCComposeActionStop:
     case WSLCComposeActionRemove:
-    case WSLCComposeActionForceKill:
         break;
     }
     ReportStatusNoThrow(WSLCComposeStatusSucceeded);

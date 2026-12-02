@@ -274,10 +274,6 @@ ComposeObservationRequest ComposeObservationRequest::ForAction(WSLCComposeAction
     case WSLCComposeActionRemove:
         result.Scope = ComposeObservationScope::Containers;
         break;
-    case WSLCComposeActionForceKill:
-        result.Scope = ComposeObservationScope::Containers;
-        result.UnsupportedMetadata = ComposeUnsupportedMetadataPolicy::Exclude;
-        break;
     case WSLCComposeActionValidate:
     default:
         THROW_HR(E_INVALIDARG);
@@ -295,14 +291,6 @@ ComposeObservedState ComposeDiscovery::Observe(
         break;
     case ComposeObservationScope::Containers:
         THROW_HR_IF(E_INVALIDARG, !request.ExpectedResources.empty() || !request.ReferencedVolumes.empty());
-        break;
-    default:
-        THROW_HR(E_INVALIDARG);
-    }
-    switch (request.UnsupportedMetadata)
-    {
-    case ComposeUnsupportedMetadataPolicy::Reject:
-    case ComposeUnsupportedMetadataPolicy::Exclude:
         break;
     default:
         THROW_HR(E_INVALIDARG);
@@ -369,11 +357,6 @@ ComposeObservedState ComposeDiscovery::Observe(
         {
             checkCancelled();
             ValidateObservation(HasValue(entry.Labels, compose::label::c_project, request.ProjectName), request.ProjectName, entry.Id);
-            if (request.UnsupportedMetadata == ComposeUnsupportedMetadataPolicy::Exclude &&
-                !HasValue(entry.Labels, compose::label::c_metadataVersion, compose::label::c_metadataVersionValue))
-            {
-                continue;
-            }
             auto state = reader.InspectContainer(entry.Id);
             if (!state)
             {

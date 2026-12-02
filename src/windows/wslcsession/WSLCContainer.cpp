@@ -3958,13 +3958,7 @@ try
 {
     auto sessionLifetime = ResolveSession();
     WSLCExecutionContext context(&m_session);
-    return KillImpl(Signal);
-}
-CATCH_RETURN();
 
-HRESULT WSLCContainer::KillImpl(WSLCSignal Signal)
-try
-{
     // Hold a VM lease for the same reason as Stop(): --rm can self-delete and drop activity.
     auto vmLease = m_session.Runtime().AcquireVmLease();
     return CallImpl(&WSLCContainerImpl::Stop, Signal, {}, true);

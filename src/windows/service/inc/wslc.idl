@@ -620,7 +620,6 @@ typedef enum _WSLCComposeAction
     WSLCComposeActionAttach,
     WSLCComposeActionStop,
     WSLCComposeActionRemove,
-    WSLCComposeActionForceKill,
 } WSLCComposeAction;
 
 typedef enum _WSLCComposeProjectType

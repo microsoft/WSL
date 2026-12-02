@@ -38,10 +38,6 @@ namespace {
             {
                 return wsl::shared::Localization::WSLCCLI_ComposeProgressStopping();
             }
-            if (operationValue == "kill")
-            {
-                return wsl::shared::Localization::WSLCCLI_ComposeProgressKilling();
-            }
         }
 
         return operation == nullptr ? std::wstring{} : wsl::shared::string::MultiByteToWide(operation);

@@ -49,12 +49,6 @@ enum class ComposeObservationScope
     Containers,
 };
 
-enum class ComposeUnsupportedMetadataPolicy
-{
-    Reject,
-    Exclude,
-};
-
 enum class ComposeHostEvidence
 {
     Unavailable,
@@ -121,7 +115,6 @@ struct ComposeObservationRequest
 
     std::string ProjectName;
     ComposeObservationScope Scope{ComposeObservationScope::Project};
-    ComposeUnsupportedMetadataPolicy UnsupportedMetadata{ComposeUnsupportedMetadataPolicy::Reject};
     std::vector<ComposeExpectedResource> ExpectedResources;
     std::set<std::string> ReferencedVolumes;
 };

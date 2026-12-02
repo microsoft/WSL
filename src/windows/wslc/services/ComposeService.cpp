@@ -439,7 +439,61 @@ void ComposeService::Stop(Terminal& terminal, models::Session& session, const mo
 
 void ComposeService::ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey)
 {
-    Execute(terminal, session, models::ComposeProject{projectKey}, WSLCComposeActionForceKill, nullptr);
+    namespace label = wsl::windows::service::wslc::compose::label;
+
+    [[maybe_unused]] auto operation = session.BeginContainerOperation();
+    const std::string metadataVersionFilter = std::format("{}={}", label::c_metadataVersion, label::c_metadataVersionValue);
+    const std::string projectFilter = std::format("{}={}", label::c_project, projectKey);
+    const std::array filters{
+        WSLCFilter{.Key = "label", .Value = metadataVersionFilter.c_str()},
+        WSLCFilter{.Key = "label", .Value = projectFilter.c_str()},
+    };
+
+    WSLCListContainersOptions options{};
+    options.Flags = WSLCListContainersFlagsNone;
+    options.Limit = -1;
+    options.Filters = filters.data();
+    options.FiltersCount = static_cast<ULONG>(filters.size());
+
+    wsl::windows::common::wslc::unique_container_entry_array containers;
+    wil::unique_cotaskmem_array_ptr<WSLCContainerPortMapping> ports;
+    THROW_IF_FAILED(
+        session.Get()->ListContainers(&options, &containers, containers.size_address<ULONG>(), &ports, ports.size_address<ULONG>()));
+
+    std::vector<std::pair<std::string, wil::com_ptr<IWSLCContainer>>> running;
+    for (const auto& entry : containers)
+    {
+        if (entry.State != WslcContainerStateRunning)
+        {
+            continue;
+        }
+
+        wil::com_ptr<IWSLCContainer> container;
+        const HRESULT openResult = session.Get()->OpenContainer(entry.Id, &container);
+        if (openResult == WSLC_E_CONTAINER_NOT_FOUND)
+        {
+            continue;
+        }
+        THROW_IF_FAILED(openResult);
+
+        running.emplace_back(entry.Name, std::move(container));
+    }
+
+    for (size_t index = 0; index < running.size(); ++index)
+    {
+        const auto& [name, container] = running[index];
+        terminal.Info(
+            L"{}\n",
+            wsl::shared::Localization::MessageWslcComposeProgress(
+                wsl::shared::Localization::WSLCCLI_ComposeProgressKilling(),
+                wsl::shared::Localization::MessageWslcComposeResource(
+                    wsl::shared::Localization::WSLCCLI_ComposeResourceContainer(), wsl::shared::string::MultiByteToWide(name)),
+                index + 1,
+                running.size()));
+
+        const HRESULT killResult = container->Kill(WSLCSignalSIGKILL);
+        THROW_IF_FAILED_EXCEPT(killResult, WSLC_E_CONTAINER_NOT_RUNNING);
+    }
 }
 
 void ComposeService::Remove(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
