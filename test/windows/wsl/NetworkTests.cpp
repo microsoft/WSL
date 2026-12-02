@@ -1186,6 +1186,7 @@ class NetworkTests
 
         wsl::shared::hns::DNS dns;
         dns.ServerList = std::format(L"fe80::1%{}", wsl::shared::string::GuidToString<wchar_t>(AdapterId));
+        // Target lo to verify the DNS scope comes from eth0's GUID, not the request interface.
         SendDeviceSettingsRequest(L"lo", dns, ModifyRequestType::Update, GuestEndpointResourceType::DNS);
 
         const auto resolvConf = LxsstuLaunchWslAndCaptureOutput(L"cat /etc/resolv.conf", 0).first;

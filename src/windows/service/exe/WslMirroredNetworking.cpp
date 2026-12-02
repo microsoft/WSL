@@ -1016,16 +1016,6 @@ _Check_return_ bool wsl::core::networking::WslMirroredNetworkManager::SyncIpStat
 
     if (!endpoint.StateTracking->InitialSyncComplete)
     {
-        // Drop this adapter's cached DNS scope to force a resend: a recreated adapter may have a different Linux interface index.
-        const auto zoneSuffix = '%' + wsl::shared::string::GuidToString<char>(endpoint.InterfaceGuid);
-        for (auto& server : m_trackedDnsInfo.Servers)
-        {
-            if (server.ends_with(zoneSuffix))
-            {
-                server.erase(server.size() - zoneSuffix.size());
-            }
-        }
-
         // Tell GNS that we're ready to start pushing addresses and routes to Linux on this interface.
         hns::InitialIpConfigurationNotification notification{};
         notification.targetDeviceName = wsl::shared::string::GuidToString<wchar_t>(endpoint.InterfaceGuid);
