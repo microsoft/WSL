@@ -54,7 +54,7 @@ class WSLCE2EComposeLifecycleTests
                 R"(
 services:
   owned:
-    name: {}
+    container_name: {}
     image: {}
     command: ["/bin/sh", "-c", "while true; do echo compose-lifecycle; sleep 1; done"]
 )",
@@ -121,7 +121,7 @@ services:
                 R"(
 services:
  owned:
-   name: {}
+   container_name: {}
    image: {}
    command: ["/bin/sleep", "99999"]
    volumes:

@@ -41,7 +41,7 @@ class WSLCE2EComposeRemoveTests
                 R"(
 services:
   owned:
-    name: {}
+    container_name: {}
     image: {}
     command: ["/bin/sh", "-c", "while true; do sleep 1; done"]
 )",
