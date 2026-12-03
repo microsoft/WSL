@@ -33,13 +33,16 @@ bool wsl::windows::common::install::IsExplicitInstallClient(std::wstring_view cl
     const wil::unique_process_handle process{OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)};
     THROW_LAST_ERROR_IF_NULL(process.get());
 
-    // Check if the process is msiexec or wsl.
+    // Check if the process is one of the allowed processes:
+    // * Double-click on the MSI -> msiexec.exe
+    // * 'wsl --update' -> wsl.exe
+    // * MSIX install -> wslinstaller.exe
     // TODO: Consider if we need additional validation. For example, checking for a MS signature,
     // a specific location, or the original file name.
     std::wstring path;
     THROW_IF_FAILED(wil::QueryFullProcessImageNameW(process.get(), 0, path));
     const auto name = std::filesystem::path(path).filename().wstring();
-    return _wcsicmp(name.c_str(), L"msiexec.exe") == 0 || _wcsicmp(name.c_str(), L"wsl.exe") == 0;
+    return _wcsicmp(name.c_str(), L"msiexec.exe") == 0 || _wcsicmp(name.c_str(), L"wsl.exe") == 0 || _wcsicmp(name.c_str(), L"wslinstaller.exe") == 0;
 }
 
 bool wsl::windows::common::install::IsServiceBusyEventTrusted(HANDLE handle)
