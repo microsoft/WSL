@@ -31,6 +31,16 @@ wil::unique_hfile CreateFile(
     _In_ LPCWSTR fileName, _In_ DWORD desiredAccess, _In_ DWORD shareMode, _In_ DWORD creationDisposition, _In_ DWORD flagsAndAttributes, _In_ PSID userSid);
 
 /// <summary>
+/// Creates a new file with the same protected security policy as CreateVhd.
+/// </summary>
+wil::unique_hfile CreateVhdFile(_In_ LPCWSTR target, _In_ PSID userSid, _In_ DWORD desiredAccess = GENERIC_WRITE, _In_ DWORD shareMode = 0);
+
+/// <summary>
+/// The caller must prevent source writes/deletion and retain the destination handle until committing the copy.
+/// </summary>
+wil::unique_hfile CopyVhd(_In_ HANDLE source, _In_ LPCWSTR target, _In_ PSID userSid);
+
+/// <summary>
 /// Create a VHD of the specified size, granting full access only to the specified user and BUILTIN\Administrators.
 /// Administrator access preserves compatibility with older WSL versions; inherited access is disabled.
 /// </summary>
