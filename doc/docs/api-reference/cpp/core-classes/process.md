@@ -24,6 +24,7 @@
 - `GetInputStream()` requires `ProcessSettings::EnableStandardInput(true)`.
 - `OutputReceived` and `ErrorReceived` require `ProcessOutputMode::Event`.
 - `Exited` is raised by the exit callback in event mode, and by waiting on the process exit event in stream/discard mode.
+- `Close()` waits for native IO callback rundown when called outside the process's own IO callback. Calling it from that callback fails and leaves the process open. See [Shutdown and DLL lifetime](../index.md#shutdown-and-dll-lifetime).
 
 **Examples**
 
