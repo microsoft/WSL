@@ -225,7 +225,7 @@ class MachineWideWorkloadStatusTests
         VERIFY_ARE_EQUAL(static_cast<DWORD>(ERROR_ACCESS_DENIED), error);
     }
 
-    void ValidateServiceWithBogusEvent(LPCWSTR sddl)
+    wil::unique_handle CreateBogusServiceBusyEvent(LPCWSTR sddl)
     {
         wil::unique_hlocal_security_descriptor descriptor;
         VERIFY_WIN32_BOOL_SUCCEEDED(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, nullptr));
@@ -252,6 +252,13 @@ class MachineWideWorkloadStatusTests
             return e.GetErrorCode() == E_ACCESSDENIED;
         });
 
+        return bogusEvent;
+    }
+
+    void ValidateServiceWithBogusEvent(LPCWSTR sddl)
+    {
+        const auto bogusEvent = CreateBogusServiceBusyEvent(sddl);
+
         // The bogus event must not prevent service startup or actual workload execution.
         RestartWslService();
         VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(L"--exec true"));
@@ -265,6 +272,46 @@ class MachineWideWorkloadStatusTests
     TEST_METHOD(ExternallyWritableEventDoesNotBlockService)
     {
         ValidateServiceWithBogusEvent(L"D:P(A;;GA;;;WD)");
+    }
+
+    TAEF_BEGIN_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE(RecoversBusyEventWithActiveWslcSession)
+    TEST_METHOD_PROPERTY(L"Ignore[not(@Version=2)]", L"true")
+    TEST_METHOD_PROPERTY(L"TestCategory", L"WSLC")
+    TAEF_END_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE()
+    TEST_METHOD(RecoversBusyEventWithActiveWslcSession)
+    {
+        for (const auto* sddl : {L"D:P(D;;GA;;;WD)", L"D:P(A;;GA;;;WD)"})
+        {
+            auto bogusEvent = CreateBogusServiceBusyEvent(sddl);
+            RestartWslService();
+
+            wil::com_ptr<IWSLCSessionManager> manager;
+            VERIFY_SUCCEEDED(CoCreateInstance(__uuidof(WSLCSessionManager), nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&manager)));
+            wsl::windows::common::security::ConfigureForCOMImpersonation(manager.get());
+
+            // A session should start normally even with a bogus event blocking the tracking of busy status
+            WSLCSessionSettings settings{};
+            settings.DisplayName = L"wsl-workload-status-recovery-first";
+            settings.CpuCount = 1;
+            settings.MemoryMb = 2048;
+            settings.BootTimeoutMs = 30 * 1000;
+
+            wil::com_ptr<IWSLCSession> firstSession;
+            VERIFY_SUCCEEDED(manager->CreateSession(&settings, WSLCSessionFlagsNone, nullptr, &firstSession));
+            wsl::windows::common::security::ConfigureForCOMImpersonation(firstSession.get());
+            auto firstCleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { VERIFY_SUCCEEDED(firstSession->Terminate()); });
+
+            bogusEvent.reset();
+
+            // After dropping the bogus event, the service should be able to track the busy status
+            settings.DisplayName = L"wsl-workload-status-recovery-second";
+            wil::com_ptr<IWSLCSession> secondSession;
+            VERIFY_SUCCEEDED(manager->CreateSession(&settings, WSLCSessionFlagsNone, nullptr, &secondSession));
+            wsl::windows::common::security::ConfigureForCOMImpersonation(secondSession.get());
+            auto secondCleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { VERIFY_SUCCEEDED(secondSession->Terminate()); });
+
+            VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
+        }
     }
 
     TEST_METHOD(RetainedSignaledEventIsResetAfterRestart)

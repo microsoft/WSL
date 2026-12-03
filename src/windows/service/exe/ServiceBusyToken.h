@@ -3,7 +3,6 @@
 #pragma once
 
 #include <cstddef>
-#include <thread>
 #include <wil/resource.h>
 #include "defs.h"
 
@@ -28,6 +27,13 @@ public:
 
 private:
     static inline wil::srwlock s_lock;
+
+    _Requires_exclusive_lock_held_(s_lock)
+    static void CreateEventIfNeeded();
+
+    _Requires_exclusive_lock_held_(s_lock)
+    static void UpdateEventStateForCurrentCount();
+
     _Guarded_by_(s_lock) static inline size_t s_count {};
 
     // When this event is signaled, it means that the service is busy.

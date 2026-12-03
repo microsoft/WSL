@@ -20,7 +20,6 @@ Abstract:
 #include "LxssUserSessionFactory.h"
 #include "ServiceBusyToken.h"
 #include "WSLCSessionManagerFactory.h"
-#include "wslservice.h"
 #include <ctime>
 
 using namespace wsl::windows::common::registry;

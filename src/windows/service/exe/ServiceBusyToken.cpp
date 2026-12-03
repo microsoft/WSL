@@ -4,17 +4,26 @@
 #include "ServiceBusyToken.h"
 #include "InstallGuard.h"
 #include "registry.hpp"
-#include <stop_token>
 
 namespace wsl::windows::service {
 
-// Reporting that the service is busy is not strictly necessary.
-// If anything fails here, we proceed normally.
 void ServiceBusyToken::Initialize() noexcept
 try
 {
     auto lock = s_lock.lock_exclusive();
+    CreateEventIfNeeded();
+    if (s_busyEvent)
+    {
+        // An existing, abandoned event may need to be reset
+        s_busyEvent.ResetEvent();
+    }
+}
+CATCH_LOG()
 
+// Reporting that the service is busy is not strictly necessary.
+// If anything fails here, we proceed normally.
+void ServiceBusyToken::CreateEventIfNeeded()
+{
     if (s_busyEvent)
     {
         return;
@@ -39,9 +48,10 @@ try
     THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr));
 
     SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor.get(), FALSE};
+    auto flags = CREATE_EVENT_MANUAL_RESET | (s_count > 0 ? CREATE_EVENT_INITIAL_SET : 0);
+    auto access = SYNCHRONIZE | READ_CONTROL | EVENT_MODIFY_STATE;
     wil::unique_event event;
-    event.reset(CreateEventExW(
-        &attributes, wsl::windows::common::install::c_serviceBusyEventName, CREATE_EVENT_MANUAL_RESET, SYNCHRONIZE | READ_CONTROL | EVENT_MODIFY_STATE));
+    event.reset(CreateEventExW(&attributes, wsl::windows::common::install::c_serviceBusyEventName, flags, access));
     THROW_LAST_ERROR_IF(!event);
 
     THROW_HR_IF_MSG(
@@ -50,12 +60,22 @@ try
         "%ls must be owned by and writable only by the WSL service",
         wsl::windows::common::install::c_serviceBusyEventName);
 
-    // An existing, abandoned event may need to be reset
-    event.ResetEvent();
-
     s_busyEvent = std::move(event);
 }
-CATCH_LOG()
+
+void ServiceBusyToken::UpdateEventStateForCurrentCount()
+{
+    CreateEventIfNeeded();
+
+    if (s_count > 0)
+    {
+        s_busyEvent.SetEvent();
+    }
+    else
+    {
+        s_busyEvent.ResetEvent();
+    }
+}
 
 #ifndef WSL_OFFICIAL_BUILD
 void ServiceBusyToken::SignalOnExitForTest() noexcept
@@ -81,25 +101,21 @@ ServiceBusyToken::ServiceBusyToken() noexcept
     try
     {
         auto lock = s_lock.lock_exclusive();
-
-        // Signal the event on the first workload
-        if (s_busyEvent && ++s_count == 1)
-        {
-            s_busyEvent.SetEvent();
-        }
+        ++s_count;
+        UpdateEventStateForCurrentCount();
     }
     CATCH_LOG()
 }
 
 ServiceBusyToken::~ServiceBusyToken()
 {
-    auto lock = s_lock.lock_exclusive();
-
-    // Reset the event if there are no more workloads
-    if (s_busyEvent && --s_count == 0)
+    try
     {
-        s_busyEvent.ResetEvent();
+        auto lock = s_lock.lock_exclusive();
+        --s_count;
+        UpdateEventStateForCurrentCount();
     }
+    CATCH_LOG()
 }
 
 } // namespace wsl::windows::service

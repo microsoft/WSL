@@ -22,14 +22,12 @@ Abstract:
 #include "PluginTests.h"
 #include "wslc.h"
 #include "wslcsdk.h"
-#include "WslInstall.h"
 
 using namespace wsl::windows::common::registry;
 using unique_msi_handle = wil::unique_any<MSIHANDLE, decltype(MsiCloseHandle), &MsiCloseHandle>;
 
 extern std::wstring g_dumpFolder;
 extern std::wstring g_pipelineBuildId;
-extern std::wstring g_testDistroPath;
 
 class InstallerTests
 {
