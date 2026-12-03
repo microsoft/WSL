@@ -1965,6 +1965,9 @@ secrets:
         verifyProjectKey("declared", "explicit", "explicit");
         verifyProjectKey("'!!!'", "explicit", "explicit");
         verifyProjectKey("''", directoryName);
+        verifyProjectKey("1e309", "1e309");
+        verifyProjectKey("0x10000000000000000", "0x10000000000000000");
+        verifyProjectKey(".1_", "1_");
 
         const auto verifyRejected =
             [&](std::string_view name, const std::wstring& expectedMessage, std::optional<std::string> explicitProjectName = std::nullopt) {
@@ -1977,7 +1980,8 @@ secrets:
 
         const auto notString = wsl::shared::Localization::MessageWslcComposeNameStringExpected(
             std::filesystem::absolute(composePath).lexically_normal().wstring());
-        for (const auto name : {"123", "-1", "0x1A", "0o17", "1_000", "1e3", ".5", ".inf", "true", "FALSE", "~", "", "[a, b]"})
+        for (const auto name :
+             {"123", "-1", "0x1A", "0o17", "1_000", "1e3", ".5", ".1_0", "1e-400", ".inf", "true", "FALSE", "~", "", "[a, b]"})
         {
             verifyRejected(name, notString);
         }

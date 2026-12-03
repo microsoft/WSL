@@ -15,6 +15,8 @@ Abstract:
 #include "precomp.h"
 #include "ComposeSpec.h"
 #include <yaml-cpp/yaml.h>
+#include <charconv>
+#include <cmath>
 #include <regex>
 
 using wsl::shared::Localization;
@@ -28,8 +30,82 @@ namespace {
         THROW_HR_WITH_USER_ERROR(E_INVALIDARG, message);
     }
 
+    bool IsDigit(char value)
+    {
+        return value >= '0' && value <= '9';
+    }
+
+    // Each '_' must sit between two digits.
+    bool HasValidDigitSeparators(std::string_view value)
+    {
+        for (size_t i = 0; i < value.size(); ++i)
+        {
+            if (value[i] == '_' && (i == 0 || i + 1 == value.size() || !IsDigit(value[i - 1]) || !IsDigit(value[i + 1])))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Integer literal with an optional sign and 0x, 0o, 0b, or leading-0 octal prefix that fits in [-2^63, 2^64).
+    bool IsInteger(std::string_view value)
+    {
+        bool negative = false;
+        if (!value.empty() && (value.front() == '+' || value.front() == '-'))
+        {
+            negative = value.front() == '-';
+            value.remove_prefix(1);
+        }
+
+        int base = 10;
+        if (value.size() >= 3 && value[0] == '0')
+        {
+            switch (value[1])
+            {
+            case 'x':
+            case 'X':
+                base = 16;
+                break;
+            case 'o':
+            case 'O':
+                base = 8;
+                break;
+            case 'b':
+            case 'B':
+                base = 2;
+                break;
+            }
+        }
+
+        if (base != 10)
+        {
+            value.remove_prefix(2);
+        }
+        else if (value.starts_with('0'))
+        {
+            base = 8;
+        }
+
+        uint64_t magnitude{};
+        const auto end = value.data() + value.size();
+        const auto [next, error] = std::from_chars(value.data(), end, magnitude, base);
+        if (error != std::errc{} || next != end)
+        {
+            return false;
+        }
+
+        return !negative || magnitude <= (uint64_t{1} << 63);
+    }
+
+    // Overflowing floats resolve to strings; underflowing floats are still floats.
+    bool IsFloat(const std::string& value, const std::regex& syntax)
+    {
+        return std::regex_match(value, syntax) && !std::isinf(std::strtod(value.c_str(), nullptr));
+    }
+
     // Plain scalars that the Compose reference parser (go-yaml v3) resolves to null, boolean, integer, or float.
-    // Integers accept a sign, '_' separators, and 0x, 0o, 0b, or leading-0 octal prefixes.
     bool IsNonStringPlainScalar(std::string_view value)
     {
         static constexpr std::array<std::string_view, 22> c_reserved{
@@ -44,21 +120,27 @@ namespace {
         const auto first = value.front();
         if (first == '.')
         {
+            if (!HasValidDigitSeparators(value))
+            {
+                return false;
+            }
+
             static const std::regex c_fraction{R"(\.[0-9]+([eE][-+]?[0-9]+)?)"};
-            return std::regex_match(value.begin(), value.end(), c_fraction);
+            std::string fraction{value};
+            std::erase(fraction, '_');
+            return IsFloat(fraction, c_fraction);
         }
 
-        if (first != '+' && first != '-' && (first < '0' || first > '9'))
+        if (first != '+' && first != '-' && !IsDigit(first))
         {
             return false;
         }
 
-        static const std::regex c_number{R"([-+]?(0[xX][0-9a-fA-F]+|0[oO][0-7]+|0[bB][01]+|0[0-7]*|[1-9][0-9]*))"
-                                         R"(|[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?)"};
-
-        std::string digits{value};
-        std::erase(digits, '_');
-        return std::regex_match(digits, c_number);
+        // Separators are discarded without placement checks when the scalar starts with a sign or digit.
+        static const std::regex c_float{R"([-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?)"};
+        std::string number{value};
+        std::erase(number, '_');
+        return IsInteger(number) || IsFloat(number, c_float);
     }
 
     // True for quoted, block, or !!str-tagged scalars, and for plain scalars that do not resolve to another type.
