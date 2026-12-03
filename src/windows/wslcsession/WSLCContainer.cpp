@@ -4063,6 +4063,21 @@ try
 }
 CATCH_RETURN();
 
+HRESULT WSLCContainer::TryPruneImpl()
+try
+{
+    auto vmLease = m_session.Runtime().AcquireVmLease();
+    auto [lock, impl] = LockImpl();
+    if (!impl->TryPrune())
+    {
+        return S_FALSE;
+    }
+
+    m_onDeleted(impl.get());
+    return S_OK;
+}
+CATCH_RETURN();
+
 void WSLCContainer::CacheState(WSLCContainerState state, const Microsoft::WRL::ComPtr<IWSLCProcess>& initProcess) noexcept
 {
     auto cacheLock = m_cacheLock.lock_exclusive();

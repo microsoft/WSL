@@ -619,6 +619,7 @@ typedef enum _WSLCComposeAction
     WSLCComposeActionStart,
     WSLCComposeActionAttach,
     WSLCComposeActionStop,
+    WSLCComposeActionRemove,
     WSLCComposeActionKill,
 } WSLCComposeAction;
 
@@ -649,7 +650,7 @@ typedef struct _WSLCComposeDocumentCollection
 
 typedef struct _WSLCComposeProject
 {
-    // Documents supports every action; ProjectKey supports Start, Attach, Stop, and Kill.
+    // Documents supports every action; ProjectKey supports Start, Attach, Stop, Remove, and Kill.
     // ProjectKey is the exact normalized project name within the owning WSLC session.
     WSLCComposeProjectType Type;
 
@@ -767,6 +768,23 @@ typedef struct _WSLCComposeOperationResult
     [unique, size_is(AffectedContainersCount)] WSLCContainerEntry* AffectedContainers;
     ULONG AffectedContainersCount;
 } WSLCComposeOperationResult;
+
+typedef enum _WSLCListComposeProjectsFlags
+{
+    WSLCListComposeProjectsFlagsNone = 0,
+    WSLCListComposeProjectsFlagsAll = 0x1,
+} WSLCListComposeProjectsFlags;
+
+cpp_quote("#define WSLCListComposeProjectsFlagsValid (WSLCListComposeProjectsFlagsAll)")
+
+typedef struct _WSLCComposeProjectSummary
+{
+    WSLCComposeProjectKey ProjectKey;
+    ULONG CreatedContainersCount;
+    ULONG RunningContainersCount;
+    ULONG ExitedContainersCount;
+    ULONG OtherContainersCount;
+} WSLCComposeProjectSummary;
 
 typedef struct _WSLCDeletedImageInformation
 {
@@ -1028,6 +1046,10 @@ interface IWSLCSession : IUnknown
         [in, unique] IComposeProgressCallback* ProgressCallback,
         [in, unique, system_handle(sh_event)] HANDLE CancelEvent,
         [out] WSLCComposeOperationResult* Result);
+    HRESULT ListComposeProjects(
+        [in] WSLCListComposeProjectsFlags Flags,
+        [out, size_is(, *Count)] WSLCComposeProjectSummary** Projects,
+        [out] ULONG* Count);
     // Used only for testing. Fails the next CreateNetwork after dockerd created the network, so the
     // rollback path can be exercised.
     HRESULT SetNetworkFaultsForTest([in] BOOL FailCreateInspect);

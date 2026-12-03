@@ -425,6 +425,8 @@ public:
     HRESULT StopImpl(WSLCSignal Signal, LONG TimeoutSeconds);
     HRESULT KillImpl(WSLCSignal Signal);
     HRESULT DeleteImpl(WSLCDeleteFlags Flags);
+    // S_FALSE means the container is ineligible for pruning.
+    HRESULT TryPruneImpl();
     HRESULT GetStateImpl(WSLCContainerState* State);
     HRESULT GetIdImpl(WSLCContainerId Id);
     HRESULT GetNameImpl(LPSTR* Name);

@@ -4,11 +4,13 @@
 #include "ArgumentConvertedTypes.h"
 #include "ComposeService.h"
 #include "ComposeTasks.h"
+#include "TableData.h"
 #include <filesystem.hpp>
 
 using namespace wsl::windows::wslc::argument;
 using namespace wsl::windows::wslc::execution;
 using namespace wsl::windows::wslc::services;
+using namespace wsl::windows::cli::table;
 using namespace wsl::shared;
 
 namespace wsl::windows::wslc::task {
@@ -187,6 +189,68 @@ void CreateCompose(CLIExecutionContext& context)
 {
     auto& session = context.Data.Get<Data::Session>();
     ComposeService::Create(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), context.CreateCancelEvent());
+}
+
+void GetComposeProjects(CLIExecutionContext& context)
+{
+    context.Data.Add<Data::ComposeProjects>(ComposeService::List(
+        context.Data.Get<Data::Session>(), context.Args.GetValue<ArgType::All>(), context.Args.GetValue<ArgType::Format>(models::FormatType::Table)));
+}
+
+void FormatComposeOutput(CLIExecutionContext& context)
+{
+    const auto& projects = context.Data.Get<Data::ComposeProjects>();
+    if (context.Args.GetValue<ArgType::Quiet>())
+    {
+        TableData table{Localization::WSLCCLI_TableHeaderName()};
+        table.ShowHeader = false;
+        table.Reserve(projects.size());
+        for (const auto& project : projects)
+        {
+            table.AddRow({wsl::shared::string::MultiByteToWide(project.Name)});
+        }
+
+        context.Data.Add<Data::Table>(std::move(table));
+        return;
+    }
+
+    switch (context.Args.GetValue<ArgType::Format>(models::FormatType::Table))
+    {
+    case models::FormatType::Json:
+    {
+        std::vector<std::wstring> json;
+        json.reserve(projects.size());
+        for (const auto& project : projects)
+        {
+            json.push_back(wsl::shared::ToJsonW(project, wsl::shared::c_jsonCompactIndent));
+        }
+
+        context.Data.Add<Data::Json>(std::move(json));
+        break;
+    }
+
+    case models::FormatType::Table:
+    {
+        TableData table{Localization::WSLCCLI_TableHeaderName(), Localization::WSLCCLI_TableHeaderStatus()};
+        table.Reserve(projects.size());
+        for (const auto& project : projects)
+        {
+            table.AddRow({wsl::shared::string::MultiByteToWide(project.Name), wsl::shared::string::MultiByteToWide(project.Status)});
+        }
+
+        context.Data.Add<Data::Table>(std::move(table));
+        break;
+    }
+
+    default:
+        THROW_HR(E_UNEXPECTED);
+    }
+}
+
+void RemoveCompose(CLIExecutionContext& context)
+{
+    auto& session = context.Data.Get<Data::Session>();
+    ComposeService::Remove(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), context.CreateCancelEvent());
 }
 
 void StartCompose(CLIExecutionContext& context)
