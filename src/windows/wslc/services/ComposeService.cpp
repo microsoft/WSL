@@ -289,8 +289,13 @@ std::string ComposeService::ResolveProjectKey(models::Session& session, const mo
 
 std::vector<models::ContainerInformation> ComposeService::ListContainers(models::Session& session, const std::string& projectKey, bool all)
 {
+    namespace label = wsl::windows::service::wslc::compose::label;
+
+    // Match the project membership rules used by compose list: containers with a missing or
+    // unsupported metadata version are not part of the project.
     const std::vector<std::pair<std::string, std::string>> filters{
-        {"label", std::format("{}={}", wsl::windows::service::wslc::compose::label::c_project, projectKey)}};
+        {"label", std::format("{}={}", label::c_project, projectKey)},
+        {"label", std::format("{}={}", label::c_metadataVersion, label::c_metadataVersionValue)}};
 
     auto containers = ContainerService::List(session, all, -1, filters);
     std::ranges::sort(containers, {}, &models::ContainerInformation::Name);
@@ -299,17 +304,8 @@ std::vector<models::ContainerInformation> ComposeService::ListContainers(models:
 
 std::string ComposeService::GetServiceName(const models::ContainerInformation& container)
 {
-    // Labels are reported as a comma separated list of key=value pairs.
-    const auto prefix = std::format("{}=", wsl::windows::service::wslc::compose::label::c_service);
-    for (const auto& label : wsl::shared::string::Split(container.Labels, ','))
-    {
-        if (label.starts_with(prefix))
-        {
-            return label.substr(prefix.size());
-        }
-    }
-
-    return {};
+    const auto it = container.Labels.find(wsl::windows::service::wslc::compose::label::c_service);
+    return it == container.Labels.end() ? std::string{} : it->second;
 }
 
 std::vector<std::string> ComposeService::ListServices(const std::vector<models::ContainerInformation>& containers)
