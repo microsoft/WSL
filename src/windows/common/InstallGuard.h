@@ -18,7 +18,9 @@ bool IsServiceBusy();
 // The client is the process that called MsiInstallProduct().
 bool IsExplicitInstallClient(std::wstring_view clientProcessId);
 
-// Checks whether an object is owned by WslService's SID.
-bool IsOwnedByService(HANDLE handle);
+// Checks that WslService owns the event and no other SID is granted write/control access.
+bool IsServiceBusyEventTrusted(HANDLE handle);
+bool IsServiceBusyEventTrusted(HANDLE handle, PSID serviceSid);
+bool IsServiceBusyEventDescriptorTrusted(PSECURITY_DESCRIPTOR descriptor, PSID serviceSid);
 
 } // namespace wsl::windows::common::install

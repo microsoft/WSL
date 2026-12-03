@@ -2538,11 +2538,17 @@ bool WslShutdown()
 
 void VerifyServiceBecomesIdle()
 {
-    VERIFY_NO_THROW(wsl::shared::retry::RetryWithTimeout<void>(
-        []() { THROW_HR_IF(E_PENDING, wsl::windows::common::install::IsServiceBusy()); },
-        std::chrono::milliseconds(100),
-        std::chrono::seconds(10),
-        []() { return wil::ResultFromCaughtException() == E_PENDING; }));
+    VERIFY_NO_THROW([]() {
+        wil::unique_event event;
+        event.open(wsl::windows::common::install::c_serviceBusyEventName, SYNCHRONIZE | READ_CONTROL);
+        THROW_HR_IF(E_ACCESSDENIED, !wsl::windows::common::install::IsServiceBusyEventTrusted(event.get()));
+
+        wsl::shared::retry::RetryWithTimeout<void>(
+            [&]() { THROW_HR_IF(E_PENDING, event.wait(0)); },
+            std::chrono::milliseconds(100),
+            std::chrono::seconds(10),
+            []() { return wil::ResultFromCaughtException() == E_PENDING; });
+    }());
 }
 
 void TerminateDistribution(LPCWSTR DistributionName)

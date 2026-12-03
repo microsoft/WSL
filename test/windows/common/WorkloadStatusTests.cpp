@@ -9,6 +9,53 @@
 
 extern std::wstring g_testDistroPath;
 
+class ServiceBusyEventSecurityTests
+{
+    WSL_TEST_CLASS(ServiceBusyEventSecurityTests)
+
+    void ValidateServiceBusyEventDescriptors(std::initializer_list<LPCWSTR> descriptors, bool expected)
+    {
+        auto [serviceSid, serviceSidBuffer] = wsl::windows::common::security::CreateSid(SECURITY_NT_AUTHORITY, SECURITY_LOCAL_SYSTEM_RID);
+        for (const auto* sddl : descriptors)
+        {
+            wil::unique_hlocal_security_descriptor descriptor;
+            VERIFY_WIN32_BOOL_SUCCEEDED(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, nullptr));
+            VERIFY_ARE_EQUAL(expected, wsl::windows::common::install::IsServiceBusyEventDescriptorTrusted(descriptor.get(), serviceSid), sddl);
+        }
+    }
+
+    TEST_METHOD(BusyEventAllowsAdditionalReaders)
+    {
+        ValidateServiceBusyEventDescriptors(
+            {L"O:SYD:P(A;;0x120002;;;SY)(A;;0x120000;;;BA)",
+             L"O:SYD:P(A;;GA;;;OW)(A;;0x120000;;;WD)",
+             L"O:SYD:P(D;;0x2;;;BU)(A;;GA;;;OW)(A;;GR;;;WD)"},
+            true);
+    }
+
+    TEST_METHOD(BusyEventRejectsAdditionalWriters)
+    {
+        ValidateServiceBusyEventDescriptors(
+            {L"O:SYD:P(A;;GA;;;OW)(A;;0x2;;;WD)",
+             L"O:SYD:P(A;;GA;;;OW)(A;;WD;;;WD)",
+             L"O:SYD:P(A;;GA;;;OW)(A;;WO;;;WD)",
+             L"O:SYD:P(A;;GA;;;OW)(A;;GW;;;WD)",
+             L"O:SYD:P(A;;GA;;;OW)(A;;GA;;;WD)",
+             L"O:SYD:NO_ACCESS_CONTROL"},
+            false);
+    }
+
+    TEST_METHOD(BusyEventRejectsUnexpectedOwner)
+    {
+        ValidateServiceBusyEventDescriptors({L"O:BAD:P(A;;GA;;;SY)", L"D:P(A;;GA;;;SY)"}, false);
+    }
+
+    TEST_METHOD(BusyEventRejectsMissingDacl)
+    {
+        ValidateServiceBusyEventDescriptors({L"O:SY"}, false);
+    }
+};
+
 // Privileged callers must see workloads owned by any user.
 // Run these lifecycle tests without unrelated WSL or WSLC workloads.
 class MachineWideWorkloadStatusTests
@@ -181,8 +228,7 @@ class MachineWideWorkloadStatusTests
     void ValidateServiceWithBogusEvent(LPCWSTR sddl)
     {
         wil::unique_hlocal_security_descriptor descriptor;
-        VERIFY_WIN32_BOOL_SUCCEEDED(
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, nullptr));
+        VERIFY_WIN32_BOOL_SUCCEEDED(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor, nullptr));
         SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor.get(), FALSE};
 
         StopWslService();
@@ -193,8 +239,7 @@ class MachineWideWorkloadStatusTests
         wsl::shared::retry::RetryWithTimeout<void>(
             [&]() {
                 wil::unique_handle event{CreateEventExW(
-                    &attributes, wsl::windows::common::install::c_serviceBusyEventName,
-                    CREATE_EVENT_MANUAL_RESET | CREATE_EVENT_INITIAL_SET, 0)};
+                    &attributes, wsl::windows::common::install::c_serviceBusyEventName, CREATE_EVENT_MANUAL_RESET | CREATE_EVENT_INITIAL_SET, 0)};
                 THROW_LAST_ERROR_IF(!event);
                 THROW_HR_IF(E_PENDING, GetLastError() == ERROR_ALREADY_EXISTS);
                 bogusEvent = std::move(event);
@@ -229,8 +274,7 @@ class MachineWideWorkloadStatusTests
         return;
 #else
         // Get a handle for the event to keep it alive after the service shuts down.
-        const wil::unique_handle retainedEvent{
-            OpenEventW(SYNCHRONIZE, FALSE, wsl::windows::common::install::c_serviceBusyEventName)};
+        const wil::unique_handle retainedEvent{OpenEventW(SYNCHRONIZE, FALSE, wsl::windows::common::install::c_serviceBusyEventName)};
         VERIFY_IS_NOT_NULL(retainedEvent.get());
 
         // Tell the service to signal the event, abandon it, and stop.
@@ -350,5 +394,4 @@ class MachineWideWorkloadStatusTests
         VERIFY_ARE_EQUAL(static_cast<DWORD>(WAIT_OBJECT_0), WaitForSingleObject(survivingHost.get(), 10000));
         VerifyServiceBecomesIdle();
     }
-
 };

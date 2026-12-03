@@ -13,7 +13,7 @@ bool wsl::windows::common::install::IsServiceBusy()
         return false;
     }
 
-    THROW_HR_IF(E_ACCESSDENIED, !IsOwnedByService(event.get()));
+    THROW_HR_IF(E_ACCESSDENIED, !IsServiceBusyEventTrusted(event.get()));
 
     // The event is signaled while the service is busy.
     const auto result = WaitForSingleObject(event.get(), 0);
@@ -42,11 +42,67 @@ bool wsl::windows::common::install::IsExplicitInstallClient(std::wstring_view cl
     return _wcsicmp(name.c_str(), L"msiexec.exe") == 0 || _wcsicmp(name.c_str(), L"wsl.exe") == 0;
 }
 
-bool wsl::windows::common::install::IsOwnedByService(HANDLE handle)
+bool wsl::windows::common::install::IsServiceBusyEventTrusted(HANDLE handle)
 {
     auto [serviceSid, serviceSidBuffer] = wsl::windows::common::security::GetWslServiceSid();
+    return IsServiceBusyEventTrusted(handle, serviceSid);
+}
+
+bool wsl::windows::common::install::IsServiceBusyEventTrusted(HANDLE handle, PSID serviceSid)
+{
     wil::unique_hlocal_security_descriptor descriptor;
+    THROW_IF_WIN32_ERROR(GetSecurityInfo(
+        handle, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, nullptr, &descriptor));
+    return IsServiceBusyEventDescriptorTrusted(descriptor.get(), serviceSid);
+}
+
+bool wsl::windows::common::install::IsServiceBusyEventDescriptorTrusted(PSECURITY_DESCRIPTOR descriptor, PSID serviceSid)
+{
+    // Must be owned by the service
     PSID owner{};
-    THROW_IF_WIN32_ERROR(GetSecurityInfo(handle, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor));
-    return owner && EqualSid(owner, serviceSid);
+    BOOL defaulted{};
+    THROW_IF_WIN32_BOOL_FALSE(GetSecurityDescriptorOwner(descriptor, &owner, &defaulted));
+    if (!owner || !EqualSid(owner, serviceSid))
+    {
+        return false;
+    }
+
+    // Must have a DACL to be able to limit signaling to the service
+    BOOL present{};
+    PACL dacl{};
+    THROW_IF_WIN32_BOOL_FALSE(GetSecurityDescriptorDacl(descriptor, &present, &dacl, &defaulted));
+    if (!present || !dacl)
+    {
+        return false;
+    }
+
+    for (DWORD index = 0; index < dacl->AceCount; ++index)
+    {
+        void* ace{};
+        THROW_IF_WIN32_BOOL_FALSE(GetAce(dacl, index, &ace));
+        const auto* header = static_cast<ACE_HEADER*>(ace);
+        if (WI_IsFlagSet(header->AceFlags, INHERIT_ONLY_ACE) || header->AceType == ACCESS_DENIED_ACE_TYPE)
+        {
+            // This ACE does not allow signaling so we look at the next one
+            continue;
+        }
+
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE)
+        {
+            return false;
+        }
+
+        const auto allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
+        constexpr ACCESS_MASK writeAccess = EVENT_MODIFY_STATE | WRITE_DAC | WRITE_OWNER | GENERIC_WRITE | GENERIC_ALL;
+        if (WI_IsAnyFlagSet(allowed->Mask, writeAccess))
+        {
+            // If the ACE allows signaling, it must be for the service or the creator owner (which is the service).
+            if (!EqualSid(&allowed->SidStart, serviceSid) && !IsWellKnownSid(&allowed->SidStart, WinCreatorOwnerRightsSid))
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }

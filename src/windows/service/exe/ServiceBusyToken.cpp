@@ -44,8 +44,11 @@ try
         &attributes, wsl::windows::common::install::c_serviceBusyEventName, CREATE_EVENT_MANUAL_RESET, SYNCHRONIZE | READ_CONTROL | EVENT_MODIFY_STATE));
     THROW_LAST_ERROR_IF(!event);
 
-    // Reject an event not owned by the service.
-    THROW_HR_IF_MSG(E_ACCESSDENIED, !wsl::windows::common::install::IsOwnedByService(event.get()), "%ls is not owned by the WSL service", wsl::windows::common::install::c_serviceBusyEventName);
+    THROW_HR_IF_MSG(
+        E_ACCESSDENIED,
+        !wsl::windows::common::install::IsServiceBusyEventTrusted(event.get(), serviceSid),
+        "%ls must be owned by and writable only by the WSL service",
+        wsl::windows::common::install::c_serviceBusyEventName);
 
     // An existing, abandoned event may need to be reset
     event.ResetEvent();
