@@ -1602,7 +1602,7 @@ Return Value:
     return g_IsVmMode;
 }
 
-int UtilListenVsockAnyPort(struct sockaddr_vm* Address, int Backlog, bool CloseOnExec, std::optional<int> SocketBuffer)
+int UtilListenVsockAnyPort(struct sockaddr_vm* Address, int Backlog, bool CloseOnExec, std::optional<int> SocketBufferSize)
 
 /*++
 
@@ -1618,7 +1618,7 @@ Arguments:
 
     CloseOnExec - Supplies a boolean specifying if the socket file descriptor should be closed on exec.
 
-    SocketBuffer - Optionally supplies the size to use for the socket send and receive buffers.
+    SocketBufferSize - Optionally supplies the size to use for the socket send and receive buffers.
 
 Return Value:
 
@@ -1640,9 +1640,9 @@ Return Value:
         goto ListenVsockAnyPortExit;
     }
 
-    if (SocketBuffer)
+    if (SocketBufferSize)
     {
-        int BufferSize = *SocketBuffer;
+        int BufferSize = *SocketBufferSize;
         Result = setsockopt(SocketFd, SOL_SOCKET, SO_SNDBUF, &BufferSize, sizeof(BufferSize));
         if (Result < 0)
         {
