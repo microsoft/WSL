@@ -43,7 +43,7 @@ static bool TryClaimDefaultNatNetworkId(const std::wstring& callerSid) noexcept
     return false;
 }
 
-static bool ValidateSavedNatRange(const GUID& networkId, const std::wstring& networkRange) noexcept
+static bool IsNatRangeAvailable(const GUID& networkId, const std::wstring& networkRange) noexcept
 {
     try
     {
@@ -696,33 +696,28 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetwork(wsl::
 {
     wsl::windows::common::hcs::unique_hcn_network natNetwork;
     wil::ResultFromException(WI_DIAGNOSTICS_INFO, [&] {
-        config.LoadSavedNatSettings(userToken, loadSavedNatIpAddress);
+        const auto user = wil::get_token_information<TOKEN_USER>(userToken);
+        config.NatNetworkUserSid = wsl::windows::common::wslutil::SidToString(user->User.Sid).get();
+        THROW_HR_IF(E_INVALIDARG, config.NatNetworkUserSid.empty());
 
         // Prevent multiple VMs from creating / deleting each other's networks at the same time.
         static wil::srwlock networkCreationLock;
         auto lock = networkCreationLock.lock_exclusive();
 
-        const auto useLegacyNetworkId = TryClaimDefaultNatNetworkId(config.NatNetworkUserSid);
-        const auto newNatNetworkId =
-            useLegacyNetworkId ? GetNatNetworkId(config.FirewallConfig.Enabled())
-                               : GetUserNatNetworkId(config.FirewallConfig.Enabled(), config.NatNetworkUserSid);
-        if (!IsEqualGUID(config.NatNetworkId, newNatNetworkId))
+        const auto useDefaultNetworkId = TryClaimDefaultNatNetworkId(config.NatNetworkUserSid);
+        const auto enableFirewall = config.FirewallConfig.Enabled();
+        if (useDefaultNetworkId)
         {
-            if (!config.NatNetwork.empty() || !config.NatGateway.empty() || !config.NatIpAddress.empty())
-            {
-                WSL_LOG(
-                    "SavedNatAddressSettingsDiscardedForNetworkIdMismatch",
-                    TraceLoggingGuid(config.NatNetworkId, "savedNetworkId"),
-                    TraceLoggingGuid(newNatNetworkId, "selectedNetworkId"));
-            }
-
-            config.ClearNatAddressSettings();
+            config.NatNetworkId = GetNatNetworkId(enableFirewall);
+            config.NatNetworkName = GetNatNetworkName(enableFirewall);
+        }
+        else
+        {
+            config.NatNetworkId = GetUserNatNetworkId(enableFirewall, config.NatNetworkUserSid);
+            config.NatNetworkName = GetUserNatNetworkName(enableFirewall, config.NatNetworkId);
         }
 
-        config.NatNetworkId = newNatNetworkId;
-        config.NatNetworkName =
-            useLegacyNetworkId ? GetNatNetworkName(config.FirewallConfig.Enabled())
-                               : GetUserNatNetworkName(config.FirewallConfig.Enabled(), config.NatNetworkId);
+        config.LoadSavedNatSettings(userToken, loadSavedNatIpAddress, useDefaultNetworkId);
 
         try
         {
@@ -771,7 +766,7 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetworkIntern
 {
     auto runAsSelf = wil::run_as_self();
 
-    if (!config.NatNetwork.empty() && !ValidateSavedNatRange(config.NatNetworkId, config.NatNetwork))
+    if (!config.NatNetwork.empty() && !IsNatRangeAvailable(config.NatNetworkId, config.NatNetwork))
     {
         WSL_LOG(
             "NatNetworking::CreateNetwork [DiscardSavedNetworkConstraints]",

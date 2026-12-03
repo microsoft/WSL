@@ -1840,26 +1840,26 @@ class NetworkTests
         VERIFY_IS_FALSE(wsl::core::networking::Ipv4NetworkPrefixesOverlap(L"10.0.0.0/8", L"172.16.0.0/12"));
         VERIFY_THROWS(wsl::core::networking::Ipv4NetworkPrefixesOverlap(L"InvalidRange", L"172.16.0.0/12"), wil::ResultException);
 
-        const auto configuration = wsl::core::networking::ParseIpv4NatConfiguration(L"192.168.16.0/20", L"192.168.16.1");
-        VERIFY_ARE_EQUAL(std::wstring{L"192.168.16.0/20"}, configuration.Network.CanonicalRange);
-        VERIFY_ARE_EQUAL(std::wstring{L"192.168.16.1"}, configuration.CanonicalGateway);
+        VERIFY_IS_TRUE(wsl::core::networking::ValidateIpv4NatConfiguration(L"192.168.16.0/20", L"192.168.16.1"));
+        VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(L"192.168.16.42/20", L"192.168.16.1"));
+        VERIFY_IS_TRUE(wsl::core::networking::ValidateIpv4NatConfiguration(L"10.0.0.0/30", L"10.0.0.1"));
 
-        const auto smallRange = wsl::core::networking::ParseIpv4NatConfiguration(L"10.0.0.0/30", L"10.0.0.1");
-        VERIFY_ARE_EQUAL(std::wstring{L"10.0.0.0/30"}, smallRange.Network.CanonicalRange);
-        const auto dockerRange = wsl::core::networking::ParseIpv4NatConfiguration(L"172.17.16.0/20", L"");
-        VERIFY_ARE_EQUAL(std::wstring{L"172.17.16.0/20"}, dockerRange.Network.CanonicalRange);
+        VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(std::nullopt, L"192.168.16.1"));
+        VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(L"192.168.16.0/20", std::nullopt));
+        VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(L"", L"192.168.16.1"));
+        VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(L"192.168.16.0/20", L""));
 
         VERIFY_IS_TRUE(wsl::core::networking::IsIpv6NetworkRange(L"fd00::/64"));
         VERIFY_IS_FALSE(wsl::core::networking::IsIpv6NetworkRange(L"192.168.16.0/20"));
 
         for (const auto* range : {L"fd00::/64", L"192.168.16.0/20x", L"192.168.16.0/x/20", L"192.168.16.0/276"})
         {
-            VERIFY_THROWS(wsl::core::networking::ParseIpv4NatConfiguration(range, L""), wil::ResultException);
+            VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(range, L"192.168.16.1"));
         }
 
         for (const auto* gateway : {L"InvalidGateway", L"192.168.16.0", L"192.168.31.255", L"192.168.32.1"})
         {
-            VERIFY_THROWS(wsl::core::networking::ParseIpv4NatConfiguration(L"192.168.16.0/20", gateway), wil::ResultException);
+            VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(L"192.168.16.0/20", gateway));
         }
     }
 
@@ -1872,7 +1872,7 @@ class NetworkTests
         const auto key = owner.OpenKey();
         const auto user = wil::get_token_information<TOKEN_USER>();
         const std::wstring sid{wsl::windows::common::wslutil::SidToString(user->User.Sid).get()};
-        const auto legacyNetworkId =
+        const auto defaultNetworkId =
             wsl::core::networking::GetNatNetworkId(AreExperimentalNetworkingFeaturesSupported() && IsHyperVFirewallSupported());
 
         for (const bool zeroBytes : {true, false})
@@ -1889,7 +1889,7 @@ class NetworkTests
             RestartWslService();
             const auto state = GetInterfaceState(L"eth0");
             VERIFY_IS_FALSE(state.V4Addresses.empty());
-            const auto network = wsl::core::networking::OpenNetwork(legacyNetworkId);
+            const auto network = wsl::core::networking::OpenNetwork(defaultNetworkId);
             VERIFY_IS_NOT_NULL(network.get());
             VERIFY_ARE_EQUAL(
                 wsl::windows::common::registry::ReadString(key.get(), nullptr, wsl::core::networking::c_defaultNatNetworkOwnerSid), sid);
