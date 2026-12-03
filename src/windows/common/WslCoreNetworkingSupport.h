@@ -413,7 +413,6 @@ struct Ipv4NetworkRange
     IN_ADDR Address{};
     BYTE PrefixLength{};
     ULONG Mask{};
-    std::wstring CanonicalRange;
 };
 
 inline Ipv4NetworkRange ParseIpv4NetworkRange(const std::wstring& networkRange)
@@ -430,10 +429,6 @@ inline Ipv4NetworkRange ParseIpv4NetworkRange(const std::wstring& networkRange)
     range.Address.s_addr &= mask;
     range.PrefixLength = prefixLength;
     range.Mask = mask;
-
-    wchar_t addressString[INET_ADDRSTRLEN]{};
-    THROW_HR_IF(E_INVALIDARG, InetNtopW(AF_INET, &range.Address, addressString, ARRAYSIZE(addressString)) == nullptr);
-    range.CanonicalRange = std::format(L"{}/{}", addressString, prefixLength);
     return range;
 }
 
@@ -466,38 +461,35 @@ inline bool IsAcceptableNetworkRange(const std::wstring& networkRange)
     return (range.Address.s_addr & mask) != (htonl(0xac110000) & mask);
 }
 
-struct Ipv4NatConfiguration
+inline bool ValidateIpv4NatConfiguration(
+    const std::optional<std::wstring>& networkRange, const std::optional<std::wstring>& gateway)
 {
-    Ipv4NetworkRange Network;
-    std::optional<IN_ADDR> GatewayAddress;
-    std::wstring CanonicalGateway;
-};
-
-inline Ipv4NatConfiguration ParseIpv4NatConfiguration(const std::wstring& networkRange, const std::wstring& gateway)
-{
-    Ipv4NatConfiguration configuration{};
-    configuration.Network = ParseIpv4NetworkRange(networkRange);
-
-    if (gateway.empty())
+    if (!networkRange || networkRange->empty() || !gateway || gateway->empty())
     {
-        return configuration;
+        return false;
+    }
+
+    Ipv4NetworkRange range{};
+    try
+    {
+        range = ParseIpv4NetworkRange(*networkRange);
+    }
+    catch (const wil::ResultException&)
+    {
+        LOG_CAUGHT_EXCEPTION();
+        return false;
     }
 
     IN_ADDR gatewayAddress{};
-    THROW_HR_IF(E_INVALIDARG, InetPtonW(AF_INET, gateway.c_str(), &gatewayAddress) != 1);
+    if (InetPtonW(AF_INET, gateway->c_str(), &gatewayAddress) != 1)
+    {
+        return false;
+    }
 
-    const auto networkAddress = configuration.Network.Address.s_addr;
-    const auto broadcastAddress = networkAddress | ~configuration.Network.Mask;
-    THROW_HR_IF(
-        E_INVALIDARG,
-        (gatewayAddress.s_addr & configuration.Network.Mask) != networkAddress || gatewayAddress.s_addr == networkAddress ||
-            gatewayAddress.s_addr == broadcastAddress);
-
-    wchar_t gatewayString[INET_ADDRSTRLEN]{};
-    THROW_HR_IF(E_INVALIDARG, InetNtopW(AF_INET, &gatewayAddress, gatewayString, ARRAYSIZE(gatewayString)) == nullptr);
-    configuration.GatewayAddress = gatewayAddress;
-    configuration.CanonicalGateway = gatewayString;
-    return configuration;
+    const auto networkAddress = range.Address.s_addr;
+    const auto broadcastAddress = networkAddress | ~range.Mask;
+    return (gatewayAddress.s_addr & range.Mask) == networkAddress && gatewayAddress.s_addr != networkAddress &&
+           gatewayAddress.s_addr != broadcastAddress;
 }
 
 inline std::vector<GUID> EnumerateNetworks(std::optional<wsl::shared::hns::NetworkFlags> queryFlags = {})

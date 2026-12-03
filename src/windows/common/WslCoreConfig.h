@@ -305,10 +305,10 @@ struct Config
     Config(_In_opt_ LPCWSTR Path = nullptr, _In_opt_ HANDLE UserToken = nullptr);
     ~Config() = default;
 
-    void Initialize(_In_opt_ HANDLE UserToken = nullptr);
+    void Initialize();
     void ParseConfigFile(_In_opt_ LPCWSTR ConfigFilePath, _In_opt_ HANDLE UserToken);
     void ClearNatAddressSettings() noexcept;
-    void LoadSavedNatSettings(_In_ HANDLE UserToken, bool loadSavedNatIpAddress);
+    void LoadSavedNatSettings(_In_ HANDLE UserToken, bool loadSavedNatIpAddress, bool useDefaultNetworkId);
     void SaveNetworkingSettings(_In_opt_ HANDLE UserToken) const;
     static unsigned long WriteConfigFile(_In_ LPCWSTR ConfigFilePath, _In_ ConfigKey KeyToWrite, _In_ bool RemoveKey = false);
 

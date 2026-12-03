@@ -24,8 +24,6 @@ constexpr auto c_natNetwork = L"NatNetwork";
 constexpr auto c_natIpAddress = L"NatIpAddress";
 constexpr auto c_natNetworkOwnerId = L"NatNetworkOwnerId";
 
-namespace {
-
 static std::wstring GetNatNetworkSettingsSubKey(const std::wstring& userSid)
 {
     THROW_HR_IF(E_INVALIDARG, userSid.empty());
@@ -52,12 +50,10 @@ static GUID ReadSavedNatNetworkOwner(HKEY key)
     return GUID_NULL;
 }
 
-} // namespace
-
 wsl::core::Config::Config(_In_opt_ LPCWSTR Path, _In_opt_ HANDLE UserToken)
 {
     ParseConfigFile(Path, UserToken);
-    Initialize(UserToken);
+    Initialize();
 }
 
 void wsl::core::Config::ParseConfigFile(_In_opt_ LPCWSTR ConfigFilePath, _In_opt_ HANDLE UserToken)
@@ -328,7 +324,7 @@ unsigned long wsl::core::Config::WriteConfigFile(_In_ LPCWSTR ConfigFilePath, _I
         _setting = _value; \
     }
 
-void wsl::core::Config::Initialize(_In_opt_ HANDLE UserToken)
+void wsl::core::Config::Initialize()
 {
     // Determine the maximum number of processors that can be added to the VM.
     // If the user did not supply a processor count, use the maximum.
@@ -530,51 +526,61 @@ void wsl::core::Config::ClearNatAddressSettings() noexcept
     NatIpAddress.clear();
 }
 
-void wsl::core::Config::LoadSavedNatSettings(_In_ HANDLE UserToken, bool loadSavedNatIpAddress)
+void wsl::core::Config::LoadSavedNatSettings(_In_ HANDLE UserToken, bool loadSavedNatIpAddress, bool useDefaultNetworkId)
 {
-    NatNetworkUserSid.clear();
     ClearNatAddressSettings();
-    NatNetworkId = GUID_NULL;
 
-    const auto user = wil::get_token_information<TOKEN_USER>(UserToken);
-    NatNetworkUserSid = wsl::windows::common::wslutil::SidToString(user->User.Sid).get();
-
-    std::optional<wsl::core::networking::Ipv4NatConfiguration> savedConfiguration;
-    if (!NatNetworkUserSid.empty())
+    try
     {
-        try
+        const auto machineKey = wsl::windows::common::registry::OpenLxssMachineKey(KEY_READ);
+        auto [settingsKey, openResult] = wsl::windows::common::registry::OpenKeyNoThrow(
+            machineKey.get(), GetNatNetworkSettingsSubKey(NatNetworkUserSid).c_str(), KEY_QUERY_VALUE);
+        const bool missingSavedSettings =
+            openResult == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || openResult == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+        const bool loadDefaultNatSettings = missingSavedSettings && useDefaultNetworkId;
+        std::optional<std::wstring> savedGateway;
+        std::optional<std::wstring> savedNetwork;
+        if (loadDefaultNatSettings)
         {
-            const auto machineKey = wsl::windows::common::registry::OpenLxssMachineKey(KEY_READ);
-            auto [settingsKey, openResult] = wsl::windows::common::registry::OpenKeyNoThrow(
-                machineKey.get(), GetNatNetworkSettingsSubKey(NatNetworkUserSid).c_str(), KEY_QUERY_VALUE);
-            if (openResult != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) && openResult != HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+            // Stock WSL stores the NAT range and gateway directly under the LXSS machine key.
+            savedGateway =
+                wsl::windows::common::registry::ReadOptionalString(machineKey.get(), nullptr, c_natGatewayAddress);
+            savedNetwork = wsl::windows::common::registry::ReadOptionalString(machineKey.get(), nullptr, c_natNetwork);
+        }
+        else if (!missingSavedSettings)
+        {
+            THROW_IF_FAILED(openResult);
+            const auto savedNetworkId = ReadSavedNatNetworkOwner(settingsKey.get());
+            if (IsEqualGUID(savedNetworkId, NatNetworkId))
             {
-                THROW_IF_FAILED(openResult);
-                NatNetworkId = ReadSavedNatNetworkOwner(settingsKey.get());
-                const auto savedGateway = wsl::windows::common::registry::ReadOptionalString(settingsKey.get(), nullptr, c_natGatewayAddress);
-                const auto savedNetwork = wsl::windows::common::registry::ReadOptionalString(settingsKey.get(), nullptr, c_natNetwork);
-                if (savedNetwork && !savedNetwork->empty() && savedGateway && !savedGateway->empty())
-                {
-                    savedConfiguration = wsl::core::networking::ParseIpv4NatConfiguration(*savedNetwork, *savedGateway);
-                }
-
-                NatGateway = savedConfiguration ? savedConfiguration->CanonicalGateway : L"";
-                NatNetwork = savedConfiguration ? savedConfiguration->Network.CanonicalRange : L"";
+                savedGateway =
+                    wsl::windows::common::registry::ReadOptionalString(settingsKey.get(), nullptr, c_natGatewayAddress);
+                savedNetwork = wsl::windows::common::registry::ReadOptionalString(settingsKey.get(), nullptr, c_natNetwork);
+            }
+            else
+            {
+                WSL_LOG(
+                    "SavedNatAddressSettingsDiscardedForNetworkIdMismatch",
+                    TraceLoggingGuid(savedNetworkId, "savedNetworkId"),
+                    TraceLoggingGuid(NatNetworkId, "selectedNetworkId"));
             }
         }
-        CATCH_LOG()
-    }
 
-    if (loadSavedNatIpAddress && savedConfiguration)
-    {
-        try
+        const bool validSavedConfiguration = wsl::core::networking::ValidateIpv4NatConfiguration(savedNetwork, savedGateway);
+        if (validSavedConfiguration)
+        {
+            NatGateway = *savedGateway;
+            NatNetwork = *savedNetwork;
+        }
+
+        if (loadSavedNatIpAddress && validSavedConfiguration)
         {
             auto runAsUser = wil::impersonate_token(UserToken);
             const auto userKey = wsl::windows::common::registry::OpenLxssUserKey();
             NatIpAddress = wsl::windows::common::registry::ReadString(userKey.get(), nullptr, c_natIpAddress, L"");
         }
-        CATCH_LOG()
     }
+    CATCH_LOG()
 }
 
 void wsl::core::FirewallConfiguration::Enable() noexcept
