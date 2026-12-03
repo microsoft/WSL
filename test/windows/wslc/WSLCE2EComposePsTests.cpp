@@ -114,7 +114,7 @@ services:
         result.Verify({.Stderr = L"", .ExitCode = 0});
         VERIFY_ARE_EQUAL((std::vector<std::wstring>{L"web", L"worker"}), GetOutputLines(result));
 
-        result = RunWslc(std::format(L"compose -p {} ps --all", ProjectName));
+        result = RunWslc(std::format(L"compose -p {} ps --all --no-trunc", ProjectName));
         result.Verify({.Stderr = L"", .ExitCode = 0});
         VERIFY_IS_TRUE(result.StdoutContainsSubstring(Localization::WSLCCLI_TableHeaderName()));
         VERIFY_IS_TRUE(result.StdoutContainsSubstring(Localization::WSLCCLI_TableHeaderService()));
