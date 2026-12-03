@@ -181,8 +181,10 @@ ComposeExecutionResult WSLCComposeOperation::RunOperation(std::string& projectKe
     switch (m_request.Action)
     {
     case WSLCComposeActionUp:
+        ReportStreams(result, true);
+        break;
     case WSLCComposeActionAttach:
-        ReportStreams(result);
+        ReportStreams(result, false);
         break;
     case WSLCComposeActionValidate:
     case WSLCComposeActionCreate:
@@ -253,21 +255,19 @@ void WSLCComposeOperation::ReportFailureDiagnosticNoThrow(HRESULT result, std::w
     }));
 }
 
-void WSLCComposeOperation::ReportStreams(const ComposeExecutionResult& result)
+void WSLCComposeOperation::ReportStreams(const ComposeExecutionResult& result, bool includeLogs)
 {
     if (!m_progressCallback)
     {
         return;
     }
 
-    // Attachment covers running project containers and succeeds when none are running.
     // TODO: Align standalone attach with Docker Compose service selection and its error when no target is running.
-    // TODO: Align attached up with Docker Compose attachment timing and log fallback for exited containers.
     for (size_t index = 0; index < result.AffectedContainers.size(); ++index)
     {
         m_cancellation.Check();
         const auto& entry = result.AffectedContainers[index];
-        if (entry.State != WslcContainerStateRunning)
+        if (!includeLogs && entry.State != WslcContainerStateRunning)
         {
             continue;
         }
@@ -276,12 +276,20 @@ void WSLCComposeOperation::ReportStreams(const ComposeExecutionResult& result)
         wsl::windows::common::wslutil::COMOutputHandle stdinHandle;
         wsl::windows::common::wslutil::COMOutputHandle stdoutHandle;
         wsl::windows::common::wslutil::COMOutputHandle stderrHandle;
-        const HRESULT attachResult = container->AttachImpl(FALSE, nullptr, &stdinHandle, &stdoutHandle, &stderrHandle);
-        if (attachResult == WSLC_E_CONTAINER_NOT_RUNNING)
+        if (includeLogs)
         {
-            continue;
+            // Up creates fresh containers, so their complete logs belong to this invocation.
+            THROW_IF_FAILED(container->LogsImpl(WSLCLogsFlagsFollow, &stdoutHandle, &stderrHandle, 0, 0, 0));
         }
-        THROW_IF_FAILED(attachResult);
+        else
+        {
+            const HRESULT attachResult = container->AttachImpl(FALSE, nullptr, &stdinHandle, &stdoutHandle, &stderrHandle);
+            if (attachResult == WSLC_E_CONTAINER_NOT_RUNNING)
+            {
+                continue;
+            }
+            THROW_IF_FAILED(attachResult);
+        }
 
         WSLCComposeStreams streams{};
         streams.Stdout = stdoutHandle;

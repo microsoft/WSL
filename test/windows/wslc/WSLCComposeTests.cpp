@@ -307,6 +307,34 @@ private:
     wil::unique_event m_continueEvent;
 };
 
+class CapturingComposeProgressCallback : public TestComposeProgressCallback
+{
+public:
+    using TestComposeProgressCallback::TestComposeProgressCallback;
+
+    HRESULT OnStreamsReady(const WSLCComposeStreams* streams) override
+    try
+    {
+        THROW_IF_FAILED(TestComposeProgressCallback::OnStreamsReady(streams));
+        THROW_HR_IF(E_UNEXPECTED, streams->Stdout.Type != WSLCHandleTypePipe || streams->Stderr.Type != WSLCHandleTypePipe);
+        const auto reader = [](HANDLE handle) {
+            return std::make_unique<PartialHandleRead>(wsl::windows::common::io::HandleWrapper{
+                wil::unique_handle{wsl::windows::common::wslutil::DuplicateHandle(handle, std::nullopt, FALSE)}});
+        };
+        Streams.push_back({reader(streams->Stdout.Handle.Pipe), reader(streams->Stderr.Handle.Pipe)});
+        return S_OK;
+    }
+    CATCH_RETURN();
+
+    struct StreamReaders
+    {
+        std::unique_ptr<PartialHandleRead> Stdout;
+        std::unique_ptr<PartialHandleRead> Stderr;
+    };
+
+    std::vector<StreamReaders> Streams;
+};
+
 class ComposeCall
 {
 public:
@@ -1926,6 +1954,94 @@ secrets:
         VERIFY_ARE_EQUAL(0u, result.value.AffectedContainersCount);
         VERIFY_ARE_EQUAL(std::vector<WSLCComposeStatus>{WSLCComposeStatusCancelled}, progress->Statuses());
         VERIFY_IS_TRUE(progress->ProgressEvents().empty());
+    }
+
+    TEST_METHOD(ComposeUpReplaysOutputFromContainersExitedBeforeHandoff)
+    {
+        const auto projectPath = std::filesystem::current_path() / "compose-up-output";
+        const auto composePath = projectPath / "compose.yaml";
+        const auto projectKey = projectPath.filename().string();
+        const auto firstName = projectKey + "-first-1";
+        const auto secondName = projectKey + "-second-1";
+        auto cleanup = wil::scope_exit([&]() {
+            for (const auto& name : {firstName, secondName})
+            {
+                wil::com_ptr<IWSLCContainer> container;
+                if (SUCCEEDED(m_defaultSession->OpenContainer(name.c_str(), &container)))
+                {
+                    LOG_IF_FAILED(container->Delete(WSLCDeleteFlagsForce));
+                }
+            }
+            LOG_IF_FAILED(m_defaultSession->DeleteNetwork((projectKey + "_default").c_str()));
+            std::error_code error;
+            std::filesystem::remove_all(projectPath, error);
+        });
+        VERIFY_IS_TRUE(std::filesystem::create_directory(projectPath));
+        WriteFileContent(composePath, R"(
+services:
+  first:
+    image: alpine:latest
+    command: ["/bin/sh", "-c", "printf 'first-out\\n'; printf 'first-err\\n' >&2"]
+  second:
+    image: alpine:latest
+    command: ["/bin/sh", "-c", "printf 'second-out\\n'; printf 'second-err\\n' >&2"]
+)");
+        ComposeRequestStorage request{composePath, WSLCComposeActionUp};
+        auto progress = Microsoft::WRL::Make<CapturingComposeProgressCallback>(false, std::format("container:start:{}:2/2", secondName));
+        VERIFY_IS_NOT_NULL(progress.Get());
+        ComposeCall operation(*m_defaultSession, request, progress.Get());
+        auto unblock = wil::scope_exit([&]() { progress->Continue(); });
+        progress->WaitUntilBlocked();
+
+        wil::com_ptr<IWSLCContainer> first;
+        VERIFY_SUCCEEDED(m_defaultSession->OpenContainer(firstName.c_str(), &first));
+        wsl::shared::retry::RetryWithTimeout<void>(
+            [&]() {
+                WSLCContainerState state{};
+                THROW_IF_FAILED(first->GetState(&state));
+                THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_RETRY), state != WslcContainerStateExited);
+            },
+            100ms,
+            std::chrono::milliseconds{c_waitTimeoutMs});
+        progress->Continue();
+
+        const auto result = operation.TakeResult();
+        VERIFY_SUCCEEDED(result.value.Result);
+        VERIFY_ARE_EQUAL(size_t{2}, progress->Streams.size());
+        const std::array<std::string, 2> names{"first", "second"};
+        for (size_t index = 0; index < names.size(); ++index)
+        {
+            auto& streams = progress->Streams[index];
+            streams.Stdout->ExpectClosed(c_waitTimeoutMs);
+            streams.Stderr->ExpectClosed(c_waitTimeoutMs);
+            VERIFY_ARE_EQUAL(names[index] + "-out\n", streams.Stdout->GetData());
+            VERIFY_ARE_EQUAL(names[index] + "-err\n", streams.Stderr->GetData());
+        }
+    }
+
+    TEST_METHOD(ComposeUpPresignaledCancellationSkipsStop)
+    {
+        const auto projectPath = std::filesystem::current_path() / "compose-up-presignaled";
+        const auto composePath = projectPath / "compose.yaml";
+        std::filesystem::create_directory(projectPath);
+        auto cleanup = wil::scope_exit([&]() {
+            std::error_code error;
+            std::filesystem::remove_all(projectPath, error);
+        });
+        std::ofstream(composePath) << "services: [";
+
+        wil::unique_file output;
+        VERIFY_ARE_EQUAL(0, tmpfile_s(&output));
+        wsl::windows::wslc::cli::Terminal terminal{output.get(), false, output.get(), false};
+        wsl::windows::wslc::models::Session session{m_defaultSession};
+        const wsl::windows::wslc::models::ComposeProject project{
+            wsl::windows::wslc::models::ComposeProjectFiles{{composePath}, projectPath, std::nullopt}};
+        wil::unique_event cancel{wil::EventOptions::ManualReset};
+        cancel.SetEvent();
+
+        VERIFY_ARE_EQUAL(0, wsl::windows::wslc::services::ComposeService::Up(terminal, session, project, cancel.get(), nullptr));
+        VERIFY_ARE_EQUAL(0, fflush(output.get()));
+        VERIFY_ARE_EQUAL(0L, ftell(output.get()));
     }
 
     TEST_METHOD(ComposeSameProjectSerializesAndQueuedOperationCanCancel)

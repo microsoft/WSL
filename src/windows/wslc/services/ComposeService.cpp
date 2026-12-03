@@ -126,6 +126,33 @@ namespace {
         bool ForceCancellationRequested{};
     };
 
+    bool IsCancellationRequested(HANDLE cancelEvent)
+    {
+        if (cancelEvent == nullptr)
+        {
+            return false;
+        }
+
+        const auto waitResult = WaitForSingleObject(cancelEvent, 0);
+        THROW_LAST_ERROR_IF(waitResult == WAIT_FAILED);
+        THROW_HR_IF(E_UNEXPECTED, waitResult != WAIT_OBJECT_0 && waitResult != WAIT_TIMEOUT);
+        return waitResult == WAIT_OBJECT_0;
+    }
+
+    std::wstring ComposeErrorText(HRESULT result)
+    {
+        common::Error error{.Code = result};
+        if (const auto* context = common::ExecutionContext::Current();
+            context != nullptr && context->ReportedError().has_value() && context->ReportedError()->Code == result)
+        {
+            error = *context->ReportedError();
+        }
+
+        const auto strings = common::wslutil::ErrorToString(error);
+        return wsl::shared::Localization::MessageErrorCode(
+            strings.Message.empty() ? strings.Code : strings.Message, common::wslutil::ErrorCodeToString(result));
+    }
+
     CompletedComposeOperation RunOperation(
         Terminal& terminal,
         models::Session& session,
@@ -167,15 +194,9 @@ namespace {
         CompletedComposeOperation completed;
         wil::unique_event operationCancelled{wil::EventOptions::ManualReset};
         wil::unique_event completionEvent{wil::EventOptions::ManualReset};
-        if (cancelEvent != nullptr)
+        if (IsCancellationRequested(cancelEvent))
         {
-            const auto cancellationState = WaitForSingleObject(cancelEvent, 0);
-            THROW_LAST_ERROR_IF(cancellationState == WAIT_FAILED);
-            THROW_HR_IF(E_UNEXPECTED, cancellationState != WAIT_OBJECT_0 && cancellationState != WAIT_TIMEOUT);
-            if (cancellationState == WAIT_OBJECT_0)
-            {
-                operationCancelled.SetEvent();
-            }
+            operationCancelled.SetEvent();
         }
 
         // Both threads share the MTA. Joining keeps request, result, and callback storage alive through native cleanup.
@@ -333,49 +354,51 @@ void ComposeService::Create(Terminal& terminal, models::Session& session, const 
 int ComposeService::Up(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent, HANDLE forceCancelEvent)
 {
     std::optional<std::string> projectKey;
-    auto stopOnCancellation = wil::scope_exit([&]() {
-        const HRESULT stopResult = wil::ResultFromException([&]() {
-            if (cancelEvent == nullptr)
-            {
-                return;
-            }
-
-            const auto waitResult = WaitForSingleObject(cancelEvent, 0);
-            THROW_LAST_ERROR_IF(waitResult == WAIT_FAILED);
-            THROW_HR_IF(E_UNEXPECTED, waitResult != WAIT_OBJECT_0 && waitResult != WAIT_TIMEOUT);
-            if (waitResult == WAIT_OBJECT_0)
-            {
-                terminal.Info(L"\n{}\n", wsl::shared::Localization::WSLCCLI_ComposeGracefullyStopping());
-                Execute(terminal, session, project, WSLCComposeActionStop, nullptr, c_defaultStopTimeoutSeconds, forceCancelEvent, [&]() {
-                    if (projectKey.has_value())
-                    {
-                        ForceKill(terminal, session, *projectKey);
-                    }
-                });
-            }
-        });
-
-        if (FAILED(stopResult))
+    const HRESULT operationResult = wil::ResultFromException([&]() {
+        auto completed = RunOperation(terminal, session, project, WSLCComposeActionUp, cancelEvent);
+        if (completed.Result.value.ProjectKey[0] != '\0')
         {
-            LOG_HR(stopResult);
-            LOG_IF_FAILED(wil::ResultFromException([&]() {
-                terminal.Error(
-                    L"{}\n",
-                    wsl::shared::Localization::MessageErrorCode(
-                        wsl::shared::Localization::WSLCCLI_ComposeStopAfterCancellationFailed(),
-                        wsl::windows::common::wslutil::ErrorCodeToString(stopResult)));
-            }));
+            projectKey.emplace(completed.Result.value.ProjectKey);
         }
+
+        const auto& value = completed.Result.value;
+        if (value.Result == HRESULT_FROM_WIN32(ERROR_CANCELLED) && value.Status == WSLCComposeOperationStatusCancelled &&
+            IsCancellationRequested(cancelEvent))
+        {
+            return;
+        }
+
+        const auto result = VerifyResult(std::move(completed));
+        AttachContainers(session, result, cancelEvent);
+    });
+    const auto operationError = FAILED(operationResult) ? ComposeErrorText(operationResult) : std::wstring{};
+
+    const HRESULT stopResult = wil::ResultFromException([&]() {
+        if (!projectKey.has_value() || !IsCancellationRequested(cancelEvent))
+        {
+            return;
+        }
+
+        terminal.Info(L"\n{}\n", wsl::shared::Localization::WSLCCLI_ComposeGracefullyStopping());
+        const models::ComposeProject stopProject{*projectKey};
+        Execute(terminal, session, stopProject, WSLCComposeActionStop, nullptr, c_defaultStopTimeoutSeconds, forceCancelEvent, [&]() {
+            ForceKill(terminal, session, *projectKey);
+        });
     });
 
-    auto completed = RunOperation(terminal, session, project, WSLCComposeActionUp, cancelEvent);
-    if (completed.Result.value.ProjectKey[0] != '\0')
+    if (FAILED(operationResult))
     {
-        projectKey.emplace(completed.Result.value.ProjectKey);
+        terminal.Error(L"{}\n", operationError);
+    }
+    if (FAILED(stopResult))
+    {
+        terminal.Error(
+            L"{}\n",
+            wsl::shared::Localization::MessageErrorCode(
+                wsl::shared::Localization::WSLCCLI_ComposeStopAfterCancellationFailed(), common::wslutil::ErrorCodeToString(stopResult)));
     }
 
-    const auto result = VerifyResult(std::move(completed));
-    return AttachContainers(session, result, cancelEvent);
+    return FAILED(operationResult) || FAILED(stopResult) ? 1 : 0;
 }
 
 void ComposeService::Start(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)

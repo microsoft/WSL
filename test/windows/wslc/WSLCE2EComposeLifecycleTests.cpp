@@ -6,6 +6,7 @@
 #include "WSLCE2EComposeHelpers.h"
 #include "WSLCExecutor.h"
 #include "WSLCE2EHelpers.h"
+#include <array>
 
 namespace WSLCE2ETests {
 
@@ -35,7 +36,7 @@ class WSLCE2EComposeLifecycleTests
         const auto composePath = projectDirectory / L"compose.yaml";
         WriteTestFileContent(composePath, "services:\n  bad name:\n    image: alpine:latest\n");
 
-        const auto result = RunWslc(std::format(L"compose -f \"{}\" create", composePath.wstring()));
+        const auto result = RunWslc(std::format(L"compose -f \"{}\" up", composePath.wstring()));
         result.Verify({.Stdout = L"", .ExitCode = 1});
         const auto message = wsl::shared::Localization::MessageWslcComposeServiceNameInvalid("bad name");
         VERIFY_IS_TRUE(result.StderrContainsSubstring(message));
@@ -183,6 +184,161 @@ services:
         VERIFY_ARE_EQUAL(0, up.Wait(120'000));
         VERIFY_ARE_EQUAL(128 + WSLCSignalSIGKILL, InspectContainer(ContainerName).State.ExitCode);
         VerifyComposeProjectStatus(ProjectName, L"exited(1)");
+    }
+
+    WSLC_TEST_METHOD(WSLCE2E_Compose_UpInterruptUsesResolvedProjectKey)
+    {
+        const auto projectDirectory = std::filesystem::current_path() / ProjectName;
+        auto directoryCleanup = SetupTestDirectory(projectDirectory);
+        const auto otherProjectName = ProjectName + L"-other";
+        auto resourceCleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+            Cleanup();
+            EnsureNetworkDoesNotExist(otherProjectName + L"_default");
+        });
+        const auto composePath = projectDirectory / L"compose.yaml";
+        const auto composeDocument = std::format(
+            R"(
+services:
+  owned:
+    name: {}
+    image: {}
+    command: ["/bin/sh", "-c", "while :; do echo compose-cancel-ready; sleep 1; done"]
+)",
+            WideToMultiByte(ContainerName),
+            WideToMultiByte(AlpineTestImage().NameAndTag()));
+        WriteTestFileContent(
+            composePath,
+            std::format(
+                R"(
+services:
+  owned:
+    name: {}
+    image: {}
+    command: ["/bin/sleep", "99999"]
+)",
+                WideToMultiByte(InactiveContainerName),
+                WideToMultiByte(AlpineTestImage().NameAndTag())));
+        RunWslc(std::format(L"compose -p {} -f \"{}\" create", otherProjectName, composePath.wstring()))
+            .Verify(
+                {.Stdout = L"",
+                 .Stderr = std::format(L"Creating Network {}_default (1/1)\r\nCreating Container {} (1/1)\r\n", otherProjectName, InactiveContainerName),
+                 .ExitCode = 0});
+        RunWslc(std::format(L"compose -p {} start", otherProjectName))
+            .Verify({.Stdout = L"", .Stderr = std::format(L"Starting Container {} (1/1)\r\n", InactiveContainerName), .ExitCode = 0});
+
+        const std::array<std::optional<std::string>, 3> changedDocuments{
+            std::format("name: {}\n{}", WideToMultiByte(otherProjectName), composeDocument), std::string{"services: ["}, std::nullopt};
+        for (const auto& changedDocument : changedDocuments)
+        {
+            WriteTestFileContent(composePath, composeDocument);
+            auto up = RunWslcInteractive(
+                std::format(L"compose -f \"{}\" up", composePath.wstring()), ElevationType::Elevated, std::nullopt, ProcessGroup::Create);
+            up.ExpectStdout("compose-cancel-ready\n");
+            up.ExpectStderr(WideToMultiByte(std::format(
+                L"Creating Network {}_default (1/1)\r\nCreating Container {} (1/1)\r\nStarting Container {} (1/1)\r\n", ProjectName, ContainerName, ContainerName)));
+
+            if (changedDocument.has_value())
+            {
+                WriteTestFileContent(composePath, *changedDocument);
+            }
+            else
+            {
+                VERIFY_IS_TRUE(std::filesystem::remove(composePath));
+            }
+
+            up.SendCtrlBreak();
+            up.ExpectStderr(WideToMultiByte(std::format(
+                L"\r\n{}\r\nStopping Container {} (1/1)\r\n", wsl::shared::Localization::WSLCCLI_ComposeGracefullyStopping(), ContainerName)));
+            VERIFY_ARE_EQUAL(0, up.Wait(120'000));
+            VERIFY_IS_FALSE(InspectContainer(ContainerName).State.Running);
+            VERIFY_IS_TRUE(InspectContainer(InactiveContainerName).State.Running);
+            VerifyComposeProjectStatus(ProjectName, L"exited(1)");
+            VerifyComposeProjectStatus(otherProjectName, L"running(1)");
+            EnsureContainerDoesNotExist(ContainerName);
+            EnsureNetworkDoesNotExist(ProjectName + L"_default");
+        }
+    }
+
+    WSLC_TEST_METHOD(WSLCE2E_Compose_UpReplaysStartupOutput)
+    {
+        const auto projectDirectory = std::filesystem::current_path() / ProjectName;
+        auto directoryCleanup = SetupTestDirectory(projectDirectory);
+        auto resourceCleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { Cleanup(); });
+        const auto composePath = projectDirectory / L"compose.yaml";
+        WriteTestFileContent(
+            composePath,
+            std::format(
+                R"(
+services:
+  owned:
+    name: {}
+    image: {}
+    command: ["/bin/sh", "-c", "i=0; while [ $i -lt 256 ]; do printf '%064d\\n' $i; printf 'err-%064d\\n' $i >&2; i=$((i + 1)); done"]
+)",
+                WideToMultiByte(ContainerName),
+                WideToMultiByte(AlpineTestImage().NameAndTag())));
+        std::wstring expectedStdout;
+        auto expectedStderr = std::format(
+            L"Creating Network {}_default (1/1)\r\nCreating Container {} (1/1)\r\nStarting Container {} (1/1)\r\n", ProjectName, ContainerName, ContainerName);
+        for (int index = 0; index < 256; ++index)
+        {
+            expectedStdout += std::format(L"{:064}\n", index);
+            expectedStderr += std::format(L"err-{:064}\n", index);
+        }
+
+        RunWslc(std::format(L"compose -f \"{}\" up", composePath.wstring())).Verify({.Stdout = expectedStdout, .Stderr = expectedStderr, .ExitCode = 0});
+        VERIFY_IS_FALSE(InspectContainer(ContainerName).State.Running);
+    }
+
+    WSLC_TEST_METHOD(WSLCE2E_Compose_UpInterruptReportsStopFailure)
+    {
+        const auto projectDirectory = std::filesystem::current_path() / ProjectName;
+        auto directoryCleanup = SetupTestDirectory(projectDirectory);
+        auto resourceCleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { Cleanup(); });
+        const auto composePath = projectDirectory / L"compose.yaml";
+        WriteTestFileContent(
+            composePath,
+            std::format(
+                R"(
+services:
+  owned:
+    name: {}
+    image: {}
+    command: ["/bin/sh", "-c", "while :; do echo compose-cancel-ready; sleep 1; done"]
+)",
+                WideToMultiByte(ContainerName),
+                WideToMultiByte(AlpineTestImage().NameAndTag())));
+        auto up = RunWslcInteractive(
+            std::format(L"compose -f \"{}\" up", composePath.wstring()), ElevationType::Elevated, std::nullopt, ProcessGroup::Create);
+        up.ExpectStdout("compose-cancel-ready\n");
+        up.ExpectStderr(WideToMultiByte(std::format(
+            L"Creating Network {}_default (1/1)\r\nCreating Container {} (1/1)\r\nStarting Container {} (1/1)\r\n", ProjectName, ContainerName, ContainerName)));
+        RunWslc(std::format(
+                    L"container create --name {} --label com.microsoft.wslc.compose.project={} "
+                    L"--label com.microsoft.wslc.compose.service=other --label com.microsoft.wslc.compose.container-number=1 "
+                    L"--label com.microsoft.wslc.compose.metadata-version=2 {}",
+                    InactiveContainerName,
+                    ProjectName,
+                    AlpineTestImage().NameAndTag()))
+            .Verify({.Stderr = L"", .ExitCode = 0});
+
+        std::wstring expectedError;
+        for (const auto character : wsl::shared::Localization::MessageErrorCode(
+                 wsl::shared::Localization::WSLCCLI_ComposeStopAfterCancellationFailed(),
+                 wsl::windows::common::wslutil::ErrorCodeToString(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))))
+        {
+            if (character == L'\n')
+            {
+                expectedError += L'\r';
+            }
+            expectedError += character;
+        }
+
+        up.SendCtrlBreak();
+        up.ExpectStderr(WideToMultiByte(
+            std::format(L"\r\n{}\r\n{}\r\n", wsl::shared::Localization::WSLCCLI_ComposeGracefullyStopping(), expectedError)));
+        VERIFY_ARE_EQUAL(1, up.Wait(120'000));
+        VERIFY_IS_TRUE(InspectContainer(ContainerName).State.Running);
     }
 
     WSLC_TEST_METHOD(WSLCE2E_Compose_Attach_SkipsInactiveContainers)

@@ -191,9 +191,12 @@ the CLI renders this failure through the result so it appears once.
 
 ## Stream handoff
 
-After reconciliation releases the project lock, `Up` and `Attach` open output
-streams for each running container and call `OnStreamsReady`. Attachment accepts
-a container that stops during handoff by skipping its streams. These are
+After reconciliation releases the project lock, `Up` opens following log streams
+for every created container and calls `OnStreamsReady`. The streams replay startup
+output, including output from containers that have already exited. Up replaces
+project containers, so their complete logs belong to the invocation.
+`Attach` opens live output streams for running containers and skips containers
+that stop during handoff. These are
 read-only stdout/stderr streams; interactive stdin and TTY are not supplied.
 Without a callback, the operation returns container identities without opening
 streams.
@@ -209,7 +212,11 @@ client-side relaying.
 
 The CLI keeps the VM active while relaying. Cancelling standalone attachment
 ends relaying; cancelling attached `Up` also requests graceful project stop,
-with force-kill escalation on the second interrupt.
+with force-kill escalation on the second interrupt during Stop. Cleanup uses the
+retained project key and does not reopen Compose files. Successfully handled
+Up cancellation, including cancellation during startup, returns exit code zero.
+An execution or Stop/Kill cleanup failure returns a nonzero exit code. Execution
+failure details are retained when cleanup also fails.
 
 ## Cancellation and partial state
 

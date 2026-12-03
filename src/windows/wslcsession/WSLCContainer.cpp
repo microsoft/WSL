@@ -4129,13 +4129,20 @@ CATCH_RETURN();
 HRESULT WSLCContainer::Logs(WSLCLogsFlags Flags, WSLCHandle* Stdout, WSLCHandle* Stderr, LONGLONG Since, LONGLONG Until, ULONGLONG Tail)
 try
 {
+    auto sessionLifetime = ResolveSession();
+    WSLCExecutionContext context(&m_session);
+    return LogsImpl(Flags, Stdout, Stderr, Since, Until, Tail);
+}
+CATCH_RETURN();
+
+HRESULT WSLCContainer::LogsImpl(WSLCLogsFlags Flags, WSLCHandle* Stdout, WSLCHandle* Stderr, LONGLONG Since, LONGLONG Until, ULONGLONG Tail)
+try
+{
     RETURN_HR_IF(E_POINTER, Stdout == nullptr || Stderr == nullptr);
 
     *Stdout = {};
     *Stderr = {};
 
-    auto sessionLifetime = ResolveSession();
-    WSLCExecutionContext context(&m_session);
     THROW_HR_IF_MSG(E_INVALIDARG, WI_IsAnyFlagSet(Flags, ~WSLCLogsFlagsValid), "Invalid flags: 0x%x", Flags);
 
     auto vmLease = m_session.Runtime().AcquireVmLease();
