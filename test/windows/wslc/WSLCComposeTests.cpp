@@ -1959,17 +1959,31 @@ secrets:
 
         const auto directoryName = projectPath.filename().string();
         verifyProjectKey("My.App_1", "myapp_1");
+        verifyProjectKey("'123'", "123");
+        verifyProjectKey("yes", "yes");
+        verifyProjectKey("!!str 1e3", "1e3");
         verifyProjectKey("declared", "explicit", "explicit");
-        verifyProjectKey("", directoryName);
-        verifyProjectKey("'!!!'", directoryName);
+        verifyProjectKey("'!!!'", "explicit", "explicit");
+        verifyProjectKey("''", directoryName);
 
-        const auto result = validate("[a, b]");
-        VERIFY_ARE_EQUAL(E_INVALIDARG, result.value.Result);
-        VERIFY_ARE_EQUAL(WSLCComposeOperationStatusFailed, result.value.Status);
-        VERIFY_IS_NOT_NULL(result.value.ErrorMessage);
-        const auto expectedMessage = wsl::shared::Localization::MessageWslcComposeNameScalarExpected(
+        const auto verifyRejected =
+            [&](std::string_view name, const std::wstring& expectedMessage, std::optional<std::string> explicitProjectName = std::nullopt) {
+                const auto result = validate(name, std::move(explicitProjectName));
+                VERIFY_ARE_EQUAL(E_INVALIDARG, result.value.Result);
+                VERIFY_ARE_EQUAL(WSLCComposeOperationStatusFailed, result.value.Status);
+                VERIFY_IS_NOT_NULL(result.value.ErrorMessage);
+                VERIFY_ARE_EQUAL(expectedMessage, std::wstring{result.value.ErrorMessage});
+            };
+
+        const auto notString = wsl::shared::Localization::MessageWslcComposeNameStringExpected(
             std::filesystem::absolute(composePath).lexically_normal().wstring());
-        VERIFY_ARE_EQUAL(expectedMessage, std::wstring{result.value.ErrorMessage});
+        for (const auto name : {"123", "-1", "0x1A", "0o17", "1_000", "1e3", ".5", ".inf", "true", "FALSE", "~", "", "[a, b]"})
+        {
+            verifyRejected(name, notString);
+        }
+
+        verifyRejected("123", notString, "explicit");
+        verifyRejected("'!!!'", wsl::shared::Localization::MessageWslcComposeProjectNameInvalid("!!!", WSLC_MAX_COMPOSE_PROJECT_NAME_LENGTH));
     }
 
 private:

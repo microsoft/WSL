@@ -15,6 +15,7 @@ Abstract:
 #include "precomp.h"
 #include "ComposeSpec.h"
 #include <yaml-cpp/yaml.h>
+#include <regex>
 
 using wsl::shared::Localization;
 
@@ -25,6 +26,56 @@ namespace {
     [[noreturn]] void ThrowInvalidComposeFile(std::wstring_view message)
     {
         THROW_HR_WITH_USER_ERROR(E_INVALIDARG, message);
+    }
+
+    // Plain scalars that the Compose reference parser (go-yaml v3) resolves to null, boolean, integer, or float.
+    // Integers accept a sign, '_' separators, and 0x, 0o, 0b, or leading-0 octal prefixes.
+    bool IsNonStringPlainScalar(std::string_view value)
+    {
+        static constexpr std::array<std::string_view, 22> c_reserved{
+            "~",    "null", "Null", "NULL", "true", "True",  "TRUE",  "false", "False", "FALSE", ".nan",
+            ".NaN", ".NAN", ".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF", "-.inf", "-.Inf", "-.INF"};
+
+        if (value.empty() || std::ranges::find(c_reserved, value) != c_reserved.end())
+        {
+            return true;
+        }
+
+        const auto first = value.front();
+        if (first == '.')
+        {
+            static const std::regex c_fraction{R"(\.[0-9]+([eE][-+]?[0-9]+)?)"};
+            return std::regex_match(value.begin(), value.end(), c_fraction);
+        }
+
+        if (first != '+' && first != '-' && (first < '0' || first > '9'))
+        {
+            return false;
+        }
+
+        static const std::regex c_number{R"([-+]?(0[xX][0-9a-fA-F]+|0[oO][0-7]+|0[bB][01]+|0[0-7]*|[1-9][0-9]*))"
+                                         R"(|[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?)"};
+
+        std::string digits{value};
+        std::erase(digits, '_');
+        return std::regex_match(digits, c_number);
+    }
+
+    // True for quoted, block, or !!str-tagged scalars, and for plain scalars that do not resolve to another type.
+    bool IsStringScalar(const YAML::Node& node)
+    {
+        if (!node.IsScalar())
+        {
+            return false;
+        }
+
+        const auto& tag = node.Tag();
+        if (tag == "!" || tag == "tag:yaml.org,2002:str")
+        {
+            return true;
+        }
+
+        return tag == "?" && !IsNonStringPlainScalar(node.Scalar());
     }
 
     std::vector<std::string> ParseComposeStringList(
@@ -205,18 +256,12 @@ namespace {
 
             if (key == "name")
             {
-                // A null name leaves the project name unset.
-                if (property.second.IsNull())
+                if (!IsStringScalar(property.second))
                 {
-                    continue;
+                    ThrowInvalidComposeFile(Localization::MessageWslcComposeNameStringExpected(path.wstring()));
                 }
 
-                if (!property.second.IsScalar())
-                {
-                    ThrowInvalidComposeFile(Localization::MessageWslcComposeNameScalarExpected(path.wstring()));
-                }
-
-                declaredProjectName = property.second.as<std::string>();
+                declaredProjectName = property.second.Scalar();
                 continue;
             }
 

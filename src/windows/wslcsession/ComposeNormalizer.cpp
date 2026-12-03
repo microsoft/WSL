@@ -12,7 +12,7 @@ namespace wsl::windows::service::wslc {
 
 namespace {
 
-    std::string SanitizeProjectName(std::string_view name)
+    std::string NormalizeProjectName(std::string_view name)
     {
         std::string result{name};
         std::ranges::transform(result, result.begin(), [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
@@ -22,12 +22,6 @@ namespace {
             result.erase(result.begin());
         }
 
-        return result;
-    }
-
-    std::string NormalizeProjectName(std::string_view name)
-    {
-        auto result = SanitizeProjectName(name);
         THROW_HR_WITH_USER_ERROR_IF(
             E_INVALIDARG,
             Localization::MessageWslcComposeProjectNameInvalid(std::string{name}, WSLC_MAX_COMPOSE_PROJECT_NAME_LENGTH),
@@ -42,8 +36,7 @@ namespace {
             return NormalizeProjectName(*documents.ExplicitProjectName);
         }
 
-        // A declared name that normalizes to an empty string falls back to the project directory.
-        if (!SanitizeProjectName(spec.DeclaredProjectName).empty())
+        if (!spec.DeclaredProjectName.empty())
         {
             return NormalizeProjectName(spec.DeclaredProjectName);
         }
