@@ -375,8 +375,11 @@ int GenerateSystemdUnits(int Argc, char** Argv)
         // When multiple distros are running, the second distro's getty fails because the tty is already held.
         THROW_LAST_ERROR_IF(symlink("/dev/null", std::format("{}/console-getty.service", installPath).c_str()) < 0);
 
-        // Mask systemd-timesyncd.service because WSL already synchronizes the shared VM clock with the Windows host.
-        THROW_LAST_ERROR_IF(symlink("/dev/null", std::format("{}/systemd-timesyncd.service", installPath).c_str()) < 0);
+        // Mask systemd-timesyncd.service only when WSL can synchronize the shared VM clock through /dev/ptp0.
+        if (access("/dev/ptp0", F_OK) == 0)
+        {
+            THROW_LAST_ERROR_IF(symlink("/dev/null", std::format("{}/systemd-timesyncd.service", installPath).c_str()) < 0);
+        }
 
         const auto sharedMountPath = automountRoot + "wsl";
         const auto mountGuardUnitContent = std::format(
