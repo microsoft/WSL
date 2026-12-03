@@ -1,17 +1,15 @@
 # WSLC Compose samples
 
 These runnable examples show the Compose functionality available on
-`feature/compose`. Functional tests execute these same files, without rewriting
-their Compose definitions.
-As features become available, extend these examples or add a new sample together
-with a functional test.
+`feature/compose`. Each sample has its own directory, Compose file, supporting
+assets, and README. Smoke tests execute the same Compose files unchanged.
 
-## Prerequisites
+## Setup
 
 Use Windows with a working WSLC installation built from `feature/compose`.
 The released WSL package may not contain these commands. Put that installation's
-`wslc.exe` on `PATH`, and run the commands below in PowerShell from the repository
-root. All commands use the default WSLC session.
+`wslc.exe` on `PATH` and use PowerShell for the sample commands.
+All commands use the default WSLC session.
 
 Download the images used by the samples:
 
@@ -20,97 +18,22 @@ wslc image pull alpine:latest
 wslc image pull python:3.12-alpine
 ```
 
-The web sample publishes Windows port `18080`; that port must be free.
-The project names beginning with `wslc-sample-` below are reserved for these
+The project names beginning with `wslc-sample-` are reserved for these
 examples. Do not use them for other workloads. Tests use separate project names.
 
 The samples use `create` followed by `start` so the shell remains available.
 There is no dependency on attached-mode input, terminal handling, or Ctrl-C.
 
-## 1. Hello: environment and working directory
+## Samples
 
-```powershell
-wslc compose -p wslc-sample-hello -f .\samples\compose\hello\compose.yaml create
-wslc compose -p wslc-sample-hello start
-wslc container logs wslc-sample-hello-greeter-1
-wslc compose list --all
-```
+| Sample | What it shows |
+| --- | --- |
+| [Hello](hello/README.md) | Environment variables, working directory, and a one-shot container. |
+| [Web](web/README.md) | A read-only Windows bind mount and a published HTTP port. |
+| [Network](network/README.md) | Service-name DNS, inter-service HTTP, and project stop/start. |
 
-The container prints the configured environment variable and working directory,
-then exits successfully:
-
-```text
-Hello from WSLC Compose!
-/tmp
-```
-
-If the logs are initially empty, run the logs command again. The project appears
-as `exited(1)` in `wslc compose list --all --format json`.
-
-Cleanup:
-
-```powershell
-wslc compose -p wslc-sample-hello remove
-wslc network remove wslc-sample-hello_default
-```
-
-## 2. Web: Windows bind mount and published port
-
-```powershell
-wslc compose -p wslc-sample-web -f .\samples\compose\web\compose.yaml create
-wslc compose -p wslc-sample-web start
-wslc compose list
-(Invoke-WebRequest -UseBasicParsing http://127.0.0.1:18080/).Content
-```
-
-Open `http://127.0.0.1:18080/` in a browser to see "Hello from WSLC Compose!".
-If the first request precedes server startup, retry it.
-The page comes from `samples\compose\web\site\index.html` on Windows, mounted
-read-only at `/www` in the container. Edit that file and refresh the browser to
-demonstrate live host-file access. Restore your edit before running the tests.
-
-Cleanup:
-
-```powershell
-wslc compose -p wslc-sample-web stop
-wslc compose -p wslc-sample-web remove
-wslc network remove wslc-sample-web_default
-```
-
-## 3. Network: two services and service-name DNS
-
-```powershell
-wslc compose -p wslc-sample-network -f .\samples\compose\network\compose.yaml create
-wslc compose -p wslc-sample-network start
-wslc compose list
-wslc container exec wslc-sample-network-client-1 wget -qO- http://server:8080/
-```
-
-The client resolves the service name `server` on the project's default network
-and prints:
-
-```text
-Hello from the Compose server!
-```
-
-If the first request precedes server startup, retry it. This sample publishes no
-host port. The client stays available for additional requests for 24 hours.
-
-Stop and restart both services as a project, then repeat the request:
-
-```powershell
-wslc compose -p wslc-sample-network stop
-wslc compose -p wslc-sample-network start
-wslc container exec wslc-sample-network-client-1 wget -qO- http://server:8080/
-```
-
-Cleanup:
-
-```powershell
-wslc compose -p wslc-sample-network stop
-wslc compose -p wslc-sample-network remove
-wslc network remove wslc-sample-network_default
-```
+After setup, follow the README in each sample directory for its prerequisites,
+run commands, expected results, and cleanup. Run its commands from that directory.
 
 ## Current boundaries
 
@@ -123,14 +46,20 @@ To apply edits to a Compose file, stop and remove its containers and network,
 then repeat `create` and `start`. `remove` deletes stopped containers; it does not
 delete the default network, which is why cleanup includes `network remove`.
 
-## Functional validation and adding samples
+## Smoke tests
 
-`test\windows\wslc\WSLCE2EComposeSampleTests.cpp` has one functional test per sample.
+`test\windows\wslc\WSLCE2EComposeSampleTests.cpp` has one simple smoke test per
+sample to check that its Compose file is valid and the sample works as expected.
+These are not exhaustive functional tests: they do not strictly assert every
+detail of the sample's output, configuration, or lifecycle. Detailed behavior
+belongs in feature-specific tests.
+
 The build copies the sample assets alongside `wsltests.dll`; the tests do not need
 a source checkout at runtime. Tests preload the existing Alpine and Python test
 images, so they do not need a public-registry download.
 
-From an elevated PowerShell, configure and build the entire project, then run:
+From an elevated PowerShell in the repository root, configure and build the
+entire project, then run:
 
 ```powershell
 cmake .
@@ -146,13 +75,26 @@ distribution. After that setup run succeeds, subsequent runs may use:
 .\bin\x64\debug\test.bat -f '/name:*WSLCE2E_Compose_Sample_*'
 ```
 
-The tests verify greeting output and exit status, the web page through the
-published Windows port and its read-only bind mount, and service-name HTTP
-communication before and after a project restart. They also verify project
-listing and removal. Port `18080` must be free during the web test.
+Each test creates and starts its sample, checks that the workload succeeds,
+then stops and removes it. The checks cover a successful container exit for
+Hello, an HTTP response for Web, and a successful service-to-service request for
+Network. Port `18080` must be free during the web test.
 
-When adding a feature sample, keep it self-contained in a new directory here,
-document its commands, expected results, prerequisites, and cleanup, and add a
-functional test that runs its checked-in Compose file unchanged. Use separate
-test project names and clean up containers and networks even when assertions
-fail.
+## Adding a sample
+
+1. Create a self-contained directory here with a `compose.yaml`, any supporting
+   assets, and its own `README.md`. Use features supported by `feature/compose`.
+2. Document what the sample shows, any prerequisites beyond shared setup, commands
+   to run from its directory, expected results, and cleanup. Choose a distinct
+   `wslc-sample-` project name.
+3. Add a smoke test in
+   `test\windows\wslc\WSLCE2EComposeSampleTests.cpp` that runs the checked-in
+   Compose file unchanged and checks that its workload succeeds. Keep the checks
+   simple and focused on successful execution. Use a separate test project name
+   and clean up containers and networks even when assertions fail.
+4. Link the sample in the table above and update shared setup for any new images
+   or dependencies. The build and test deployment copy all files under this
+   directory automatically.
+
+As features become available, extend an existing sample or add a new one together
+with its smoke-test coverage.
