@@ -1026,9 +1026,9 @@ class InstallerTests
     TAEF_END_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE()
     TEST_METHOD(MsiRunningInstanceGuardWithLiveWslcSession)
     {
-        WslShutdown();
+        RestartWslService();
         auto shutdownOnExit = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
-            WslShutdown();
+            RestartWslService();
             VerifyServiceBecomesIdle();
         });
 
