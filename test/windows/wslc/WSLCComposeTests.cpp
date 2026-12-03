@@ -1046,7 +1046,7 @@ services:
             120s);
     }
 
-    TEST_METHOD(ComposeOperationCancellation)
+    TEST_METHOD(ComposeUpCancellationBeforeCreateAllowsEmptyCleanup)
     {
         const auto projectPath = std::filesystem::current_path() / "compose-cancel";
         const auto composePath = projectPath / "compose.yaml";
@@ -1084,6 +1084,20 @@ services:
         VERIFY_ARE_EQUAL(0u, result.value.AffectedContainersCount);
         VERIFY_IS_TRUE(progress->OrderValid());
         VERIFY_ARE_EQUAL(WSLCComposeStatusCancelled, progress->Statuses().back());
+
+        ComposeRequestStorage stopRequest{std::string{result.value.ProjectKey}, WSLCComposeActionStop};
+        stopRequest.SetStopTimeout(0);
+        const auto explicitStop = WaitForCompose(*m_defaultSession, stopRequest);
+        VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), explicitStop.value.Result);
+
+        stopRequest.request.ActionOptions.Value.Stop.AllowEmptyProject = TRUE;
+        const auto cleanupResult = ExecuteCompose(*m_defaultSession, stopRequest);
+        VERIFY_ARE_EQUAL(WSLCComposeOperationStatusSucceeded, cleanupResult.value.Status);
+        VERIFY_ARE_EQUAL(0u, cleanupResult.value.AffectedContainersCount);
+
+        stopRequest.SetStopTimeout(MAXULONG);
+        const auto invalidTimeout = WaitForCompose(*m_defaultSession, stopRequest);
+        VERIFY_ARE_EQUAL(E_INVALIDARG, invalidTimeout.value.Result);
     }
 
     TEST_METHOD(ComposeLateCancellationDoesNotOverrideCompletedMutation)

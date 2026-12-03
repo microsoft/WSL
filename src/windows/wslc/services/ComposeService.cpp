@@ -159,7 +159,7 @@ namespace {
         const models::ComposeProject& project,
         WSLCComposeAction action,
         HANDLE cancelEvent,
-        std::optional<ULONG> timeout = std::nullopt,
+        std::optional<WSLCComposeStopOptions> stopOptions = std::nullopt,
         HANDLE forceCancelEvent = nullptr,
         std::function<void()> forceAction = {})
     {
@@ -178,10 +178,10 @@ namespace {
             request.Project.Value.ProjectKey = std::get<std::string>(project.Value).c_str();
         }
 
-        if (timeout.has_value())
+        if (stopOptions.has_value())
         {
             request.ActionOptions.Type = WSLCComposeActionOptionsTypeStop;
-            request.ActionOptions.Value.Stop.TimeoutSeconds = *timeout;
+            request.ActionOptions.Value.Stop = *stopOptions;
         }
         else
         {
@@ -275,11 +275,11 @@ namespace {
         const models::ComposeProject& project,
         WSLCComposeAction action,
         HANDLE cancelEvent,
-        std::optional<ULONG> timeout = std::nullopt,
+        std::optional<WSLCComposeStopOptions> stopOptions = std::nullopt,
         HANDLE forceCancelEvent = nullptr,
         std::function<void()> forceAction = {})
     {
-        return VerifyResult(RunOperation(terminal, session, project, action, cancelEvent, timeout, forceCancelEvent, std::move(forceAction)));
+        return VerifyResult(RunOperation(terminal, session, project, action, cancelEvent, stopOptions, forceCancelEvent, std::move(forceAction)));
     }
 
     int AttachContainers(models::Session& session, const ComposeOperationResult& result, HANDLE cancelEvent)
@@ -381,9 +381,15 @@ int ComposeService::Up(Terminal& terminal, models::Session& session, const model
 
         terminal.Info(L"\n{}\n", wsl::shared::Localization::WSLCCLI_ComposeGracefullyStopping());
         const models::ComposeProject stopProject{*projectKey};
-        Execute(terminal, session, stopProject, WSLCComposeActionStop, nullptr, c_defaultStopTimeoutSeconds, forceCancelEvent, [&]() {
-            ForceKill(terminal, session, *projectKey);
-        });
+        Execute(
+            terminal,
+            session,
+            stopProject,
+            WSLCComposeActionStop,
+            nullptr,
+            WSLCComposeStopOptions{.TimeoutSeconds = c_defaultStopTimeoutSeconds, .AllowEmptyProject = TRUE},
+            forceCancelEvent,
+            [&]() { ForceKill(terminal, session, *projectKey); });
     });
 
     if (FAILED(operationResult))
@@ -414,7 +420,7 @@ int ComposeService::Attach(Terminal& terminal, models::Session& session, const m
 
 void ComposeService::Stop(Terminal& terminal, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent)
 {
-    Execute(terminal, session, project, WSLCComposeActionStop, cancelEvent, timeout);
+    Execute(terminal, session, project, WSLCComposeActionStop, cancelEvent, WSLCComposeStopOptions{.TimeoutSeconds = timeout});
 }
 
 void ComposeService::ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey)

@@ -84,7 +84,9 @@ The supported document input contains exactly one document.
 
 `Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
 `LONG_MAX`. All other actions require `WSLCComposeActionOptionsTypeNone`.
-`Start`, `Attach`, and `Stop` fail with `ERROR_NOT_FOUND` when no containers match.
+`Start`, `Attach`, and explicit `Stop` requests fail with `ERROR_NOT_FOUND` when
+no containers match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an
+empty project succeeds under the same project lock as discovery and stopping.
 Stop attempts the remaining containers after a container stop failure and retains
 the first such failure and its error details; cancellation can interrupt the loop.
 Progress observer failures do not interrupt execution.

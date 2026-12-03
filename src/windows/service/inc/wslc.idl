@@ -673,6 +673,8 @@ typedef enum _WSLCComposeActionOptionsType
 typedef struct _WSLCComposeStopOptions
 {
     ULONG TimeoutSeconds;
+    // An interrupted Up can have a resolved project key with no containers to stop.
+    BOOL AllowEmptyProject;
 } WSLCComposeStopOptions;
 
 typedef struct _WSLCComposeActionOptions
