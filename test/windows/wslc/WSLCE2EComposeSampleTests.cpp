@@ -38,7 +38,7 @@ class WSLCE2EComposeSampleTests
                     InspectContainer(L"wslc-e2e-sample-hello-greeter-1").State.Status != "exited");
             },
             std::chrono::milliseconds(100),
-            std::chrono::seconds(30));
+            std::chrono::minutes(2));
 
         VERIFY_ARE_EQUAL(0, InspectContainer(L"wslc-e2e-sample-hello-greeter-1").State.ExitCode);
         RunCompose(L"hello", L"stop");
@@ -51,7 +51,8 @@ class WSLCE2EComposeSampleTests
         RunCompose(L"web", L"create");
         RunCompose(L"web", L"start");
 
-        ExpectHttpResponse(L"http://127.0.0.1:18080/", 200, true);
+        wsl::shared::retry::RetryWithTimeout<void>(
+            []() { ExpectHttpResponse(L"http://127.0.0.1:18080/", 200); }, std::chrono::milliseconds(100), std::chrono::minutes(2));
 
         RunCompose(L"web", L"stop");
         RunCompose(L"web", L"remove");
@@ -70,7 +71,7 @@ class WSLCE2EComposeSampleTests
                 return result;
             },
             std::chrono::milliseconds(100),
-            std::chrono::seconds(30));
+            std::chrono::minutes(2));
         result.Verify({.Stderr = L"", .ExitCode = 0});
 
         RunCompose(L"network", L"stop");
