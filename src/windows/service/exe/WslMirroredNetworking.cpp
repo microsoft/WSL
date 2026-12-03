@@ -2068,6 +2068,8 @@ void wsl::core::networking::WslMirroredNetworkManager::AddEndpointImpl(EndpointT
         // successfully tracked the added endpoint - release the scope guards
         removeEndpointOnError.release();
 
+        // A recreated mirrored endpoint can reuse its interface GUID but get a different Linux interface index.
+        // Refresh DNS settings scoped to that GUID so /etc/resolv.conf uses the current index.
         if (std::ranges::any_of(m_trackedDnsInfo.Servers, [&](const auto& server) { return server.ends_with(dnsScope); }))
         {
             m_dnsRefreshPending = true;
