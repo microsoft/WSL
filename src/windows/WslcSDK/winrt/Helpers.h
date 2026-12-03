@@ -60,6 +60,10 @@ void ReleaseOnBackgroundThread(std::unique_ptr<T> self) noexcept
         GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<PCWSTR>(&ReleaseOnBackgroundThread<T>), cleanup->Module.put()));
     FAIL_FAST_IF_WIN32_BOOL_FALSE(TrySubmitThreadpoolCallback(
         [](PTP_CALLBACK_INSTANCE instance, PVOID context) noexcept {
+            // Keep unload readiness false through COM apartment teardown.
+            ++winrt::get_module_lock();
+            auto releaseModuleLock = wil::scope_exit([]() { --winrt::get_module_lock(); });
+
             std::unique_ptr<Cleanup> work{static_cast<Cleanup*>(context)};
             FreeLibraryWhenCallbackReturns(instance, work->Module.release());
 

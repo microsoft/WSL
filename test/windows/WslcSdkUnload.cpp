@@ -1,6 +1,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
 #include "precomp.h"
+#include "LxssDynamicFunction.h"
 #include "wslc.h"
 #include <winrt/Microsoft.WSL.Containers.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -10,7 +11,73 @@ namespace WSLCSDK = winrt::Microsoft::WSL::Containers;
 
 namespace {
 
-constexpr DWORD c_completionTimeoutMs = 2 * 60 * 1000;
+struct CallbackState
+{
+    wil::unique_event releaseReturned{wil::EventOptions::ManualReset};
+    wil::unique_event resumeCallback{wil::EventOptions::ManualReset};
+    wil::unique_event callbackReturned{wil::EventOptions::ManualReset};
+    wil::unique_event spyRegistered{wil::EventOptions::ManualReset};
+    wil::unique_event uninitializing{wil::EventOptions::ManualReset};
+    wil::unique_event resumeUninitialize{wil::EventOptions::ManualReset};
+    wil::unique_event uninitialized{wil::EventOptions::ManualReset};
+    std::atomic<HRESULT> registrationResult{E_PENDING};
+    std::atomic<HRESULT> revocationResult{E_PENDING};
+};
+
+struct UninitializeSpy : winrt::implements<UninitializeSpy, IInitializeSpy>
+{
+    explicit UninitializeSpy(std::shared_ptr<CallbackState> state) : m_state(std::move(state))
+    {
+    }
+
+    void Register()
+    {
+        THROW_IF_FAILED(CoRegisterInitializeSpy(this, &m_cookie));
+    }
+
+    HRESULT __stdcall PreInitialize(DWORD, DWORD) noexcept override
+    {
+        return S_OK;
+    }
+
+    HRESULT __stdcall PostInitialize(HRESULT, DWORD, DWORD) noexcept override
+    {
+        return S_OK;
+    }
+
+    HRESULT __stdcall PreUninitialize(DWORD) noexcept override
+    {
+        m_state->uninitializing.SetEvent();
+        m_state->resumeUninitialize.wait();
+        return S_OK;
+    }
+
+    HRESULT __stdcall PostUninitialize(DWORD) noexcept override
+    {
+        auto lifetime = get_strong();
+        m_state->revocationResult = CoRevokeInitializeSpy(m_cookie);
+        m_state->uninitialized.SetEvent();
+        return S_OK;
+    }
+
+private:
+    std::shared_ptr<CallbackState> m_state;
+    ULARGE_INTEGER m_cookie{};
+};
+
+struct RegisterSpyOnRelease
+{
+    std::shared_ptr<CallbackState> State;
+
+    ~RegisterSpyOnRelease()
+    {
+        State->registrationResult = wil::ResultFromException([&]() {
+            auto spy = winrt::make_self<UninitializeSpy>(State);
+            spy->Register();
+        });
+        State->spyRegistered.SetEvent();
+    }
+};
 
 template <typename T>
 T GetFactory(HMODULE module, const wchar_t* className)
@@ -26,16 +93,21 @@ T GetFactory(HMODULE module, const wchar_t* className)
 
 void VerifyUnload(wil::unique_hmodule module, const std::filesystem::path& modulePath, WSLCSDK::Process process, winrt::Windows::Foundation::IUnknown owner)
 {
-    struct CallbackState
-    {
-        wil::unique_event releaseReturned{wil::EventOptions::ManualReset};
-        wil::unique_event resumeCallback{wil::EventOptions::ManualReset};
-        wil::unique_event callbackReturned{wil::EventOptions::ManualReset};
-        std::atomic<bool> callbackTimedOut{false};
+    auto canUnloadNow = [&]() {
+        wil::unique_hmodule reference;
+        THROW_LAST_ERROR_IF(!GetModuleHandleExW(0, modulePath.c_str(), reference.put()));
+        LxssDynamicFunction<decltype(DllCanUnloadNow)> function{wil::shared_hmodule{reference.release()}, "DllCanUnloadNow"};
+        return function();
     };
 
     auto state = std::make_shared<CallbackState>();
-    auto resumeOnExit = wil::scope_exit([&]() { state->resumeCallback.SetEvent(); });
+    auto resumeOnExit = wil::scope_exit([&]() {
+        state->resumeCallback.SetEvent();
+        state->resumeUninitialize.SetEvent();
+    });
+
+    // Register the spy on the worker when it destroys the process's event handlers.
+    process.Exited([registration = std::make_shared<RegisterSpyOnRelease>(state)](int32_t) {});
     process.OutputReceived([owner = std::move(owner), state](winrt::array_view<const uint8_t>) mutable {
         if (!owner)
         {
@@ -44,7 +116,7 @@ void VerifyUnload(wil::unique_hmodule module, const std::filesystem::path& modul
 
         owner = nullptr;
         state->releaseReturned.SetEvent();
-        state->callbackTimedOut = !state->resumeCallback.wait(c_completionTimeoutMs);
+        state->resumeCallback.wait();
         state->callbackReturned.SetEvent();
     });
 
@@ -58,25 +130,40 @@ void VerifyUnload(wil::unique_hmodule module, const std::filesystem::path& modul
         input.Close();
     }
 
-    THROW_HR_IF_MSG(
-        HRESULT_FROM_WIN32(WAIT_TIMEOUT), !state->releaseReturned.wait(c_completionTimeoutMs), "Final release did not return");
+    state->releaseReturned.wait();
+    THROW_HR_IF_MSG(E_UNEXPECTED, canUnloadNow() != S_FALSE, "SDK reported unload readiness while its IO callback was blocked");
 
     module.reset();
     THROW_HR_IF_MSG(
         E_UNEXPECTED, GetModuleHandleW(modulePath.c_str()) == nullptr, "SDK unloaded while its IO callback was blocked");
 
     state->resumeCallback.SetEvent();
-    THROW_HR_IF_MSG(
-        HRESULT_FROM_WIN32(WAIT_TIMEOUT), !state->callbackReturned.wait(c_completionTimeoutMs), "IO callback did not return");
-    THROW_HR_IF_MSG(E_UNEXPECTED, state->callbackTimedOut.load(), "IO callback timed out");
+    state->callbackReturned.wait();
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(c_completionTimeoutMs);
-    while (GetModuleHandleW(modulePath.c_str()) != nullptr && std::chrono::steady_clock::now() < deadline)
+    state->spyRegistered.wait();
+    THROW_IF_FAILED(state->registrationResult.load());
+    state->uninitializing.wait();
+    THROW_HR_IF_MSG(E_UNEXPECTED, canUnloadNow() != S_FALSE, "SDK reported unload readiness during COM teardown");
+
+    // Hold the caller's loader reference while waiting for unload readiness.
+    THROW_LAST_ERROR_IF(!GetModuleHandleExW(0, modulePath.c_str(), module.put()));
+    state->resumeUninitialize.SetEvent();
+    state->uninitialized.wait();
+    THROW_IF_FAILED(state->revocationResult.load());
+
+    HRESULT readyResult;
+    while ((readyResult = canUnloadNow()) == S_FALSE)
     {
         Sleep(10);
     }
 
-    THROW_HR_IF_MSG(E_UNEXPECTED, GetModuleHandleW(modulePath.c_str()) != nullptr, "SDK remained loaded after cleanup");
+    THROW_HR_IF_MSG(E_UNEXPECTED, readyResult != S_OK, "SDK did not become ready to unload");
+    module.reset();
+
+    while (GetModuleHandleW(modulePath.c_str()) != nullptr)
+    {
+        Sleep(10);
+    }
 }
 
 void Run(const wchar_t* sessionName, const wchar_t* storagePath, const wchar_t* imagePath, std::wstring_view ownerKind)
