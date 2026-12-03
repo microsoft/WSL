@@ -183,6 +183,7 @@ namespace {
             ThrowInvalidComposeFile(Localization::MessageWslcComposeMapExpected(path.wstring()));
         }
 
+        std::string declaredProjectName;
         for (const auto& property : root)
         {
             if (!property.first.IsScalar())
@@ -202,6 +203,23 @@ namespace {
                 continue;
             }
 
+            if (key == "name")
+            {
+                // A null name leaves the project name unset.
+                if (property.second.IsNull())
+                {
+                    continue;
+                }
+
+                if (!property.second.IsScalar())
+                {
+                    ThrowInvalidComposeFile(Localization::MessageWslcComposeNameScalarExpected(path.wstring()));
+                }
+
+                declaredProjectName = property.second.as<std::string>();
+                continue;
+            }
+
             if (key != "services")
             {
                 ThrowInvalidComposeFile(Localization::MessageWslcComposePropertyUnsupported(path.wstring(), key));
@@ -215,6 +233,7 @@ namespace {
         }
 
         ComposeSpec spec;
+        spec.DeclaredProjectName = std::move(declaredProjectName);
 
         spec.Containers.reserve(services.size());
         for (const auto& service : services)

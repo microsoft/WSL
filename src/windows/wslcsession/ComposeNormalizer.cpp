@@ -12,7 +12,7 @@ namespace wsl::windows::service::wslc {
 
 namespace {
 
-    std::string NormalizeProjectName(std::string_view name)
+    std::string SanitizeProjectName(std::string_view name)
     {
         std::string result{name};
         std::ranges::transform(result, result.begin(), [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
@@ -22,11 +22,39 @@ namespace {
             result.erase(result.begin());
         }
 
+        return result;
+    }
+
+    std::string NormalizeProjectName(std::string_view name)
+    {
+        auto result = SanitizeProjectName(name);
         THROW_HR_WITH_USER_ERROR_IF(
             E_INVALIDARG,
             Localization::MessageWslcComposeProjectNameInvalid(std::string{name}, WSLC_MAX_COMPOSE_PROJECT_NAME_LENGTH),
             result.empty() || result.size() > WSLC_MAX_COMPOSE_PROJECT_NAME_LENGTH);
         return result;
+    }
+
+    std::string ResolveProjectName(const ComposeDocuments& documents, const ComposeSpec& spec)
+    {
+        if (documents.ExplicitProjectName.has_value())
+        {
+            return NormalizeProjectName(*documents.ExplicitProjectName);
+        }
+
+        // A declared name that normalizes to an empty string falls back to the project directory.
+        if (!SanitizeProjectName(spec.DeclaredProjectName).empty())
+        {
+            return NormalizeProjectName(spec.DeclaredProjectName);
+        }
+
+        auto projectDirectory = documents.ProjectDirectory.lexically_normal();
+        if (projectDirectory.filename().empty())
+        {
+            projectDirectory = projectDirectory.parent_path();
+        }
+
+        return NormalizeProjectName(wsl::shared::string::WideToMultiByte(projectDirectory.filename().wstring()));
     }
 
 } // namespace
@@ -47,23 +75,7 @@ ComposeSpec ComposeNormalizer::Normalize(const ComposeDocuments& documents, cons
     const std::string content(reinterpret_cast<const char*>(document.Content.data()), document.Content.size());
     auto spec = ComposeSpec::Parse(document.SourcePath, document.BaseDirectory, content);
 
-    std::string projectName;
-    if (documents.ExplicitProjectName.has_value())
-    {
-        projectName = NormalizeProjectName(*documents.ExplicitProjectName);
-    }
-    else
-    {
-        auto projectDirectory = documents.ProjectDirectory.lexically_normal();
-        if (projectDirectory.filename().empty())
-        {
-            projectDirectory = projectDirectory.parent_path();
-        }
-
-        projectName = NormalizeProjectName(wsl::shared::string::WideToMultiByte(projectDirectory.filename().wstring()));
-    }
-
-    spec.ProjectName = std::move(projectName);
+    spec.ProjectName = ResolveProjectName(documents, spec);
     ValidateName(DefaultNetworkName(spec.ProjectName).c_str(), WSLC_MAX_NETWORK_NAME_LENGTH);
     std::set<std::string> containerNames;
     for (auto& container : spec.Containers)
