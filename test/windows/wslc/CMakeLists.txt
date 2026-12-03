@@ -17,6 +17,17 @@ target_sources(wsltests PRIVATE
     ${WSLC_TEST_HEADERS}
 )
 
+file(GLOB_RECURSE COMPOSE_SAMPLE_FILES CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/samples/compose/*"
+)
+
+foreach(sample_file IN LISTS COMPOSE_SAMPLE_FILES)
+    file(RELATIVE_PATH sample_path "${CMAKE_SOURCE_DIR}/samples/compose" "${sample_file}")
+    configure_file("${sample_file}"
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${CMAKE_BUILD_TYPE}/compose-samples/${sample_path}"
+        COPYONLY)
+endforeach()
+
 # N.B. These sources are compiled into wsltests, which is defined in the parent
 # directory. Source file properties are scoped to the directory that sets them,
 # so they would be ignored here. The precompiled header comes from the target
