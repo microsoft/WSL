@@ -1292,26 +1292,7 @@ std::shared_ptr<LxssRunningInstance> WslCoreVm::CreateInstanceInternal(
         DefaultUid,
         ClientLifetimeId,
         m_initializeDrvFs,
-        [this](ULONG Port, HANDLE ExitHandle) { return m_backend->ConnectGuest(GuestServicePort{Port}, ExitHandle); },
-        m_backend->GetGuestConnector(),
-        [this](ULONG Port) -> std::shared_ptr<const std::filesystem::path> {
-            auto socket = m_backend->CreateHostSocket(GuestServicePort{Port});
-            if (!socket)
-            {
-                return nullptr;
-            }
-
-            // N.B. Instances are stopped, releasing the socket, before the VM is terminated.
-            return {new std::filesystem::path{socket->Path}, [this, id = socket->Id](const std::filesystem::path* Path) {
-                        try
-                        {
-                            m_backend->CloseHostSocket(id);
-                        }
-                        CATCH_LOG()
-
-                        delete Path;
-                    }};
-        },
+        *m_backend,
         featureFlags,
         m_vmConfig.DistributionStartTimeout,
         m_vmConfig.InstanceIdleTimeout,

@@ -25,9 +25,7 @@ WslCoreInstance::WslCoreInstance(
     _In_ ULONG DefaultUid,
     _In_ ULONG64 ClientLifetimeId,
     _In_ const std::function<LX_INIT_DRVFS_MOUNT(HANDLE)>& DrvFsCallback,
-    _In_ GuestConnectionCallback ConnectGuest,
-    _In_ wsl::windows::common::GuestConnector Connector,
-    _In_ HostSocketCallback CreateHostSocket,
+    _In_ IVirtualMachineBackend& Backend,
     _In_ ULONG FeatureFlags,
     _In_ DWORD SocketTimeout,
     _In_ int IdleTimeout,
@@ -40,9 +38,9 @@ WslCoreInstance::WslCoreInstance(
     m_configuration(Configuration),
     m_defaultUid(DefaultUid),
     m_initializeDrvFs(DrvFsCallback),
-    m_connectGuest(std::move(ConnectGuest)),
-    m_guestConnector(std::move(Connector)),
-    m_createHostSocket(std::move(CreateHostSocket)),
+    m_backend(Backend),
+    m_connectGuest([&Backend](ULONG Port, HANDLE ExitHandle) { return Backend.ConnectGuest(GuestServicePort{Port}, ExitHandle); }),
+    m_guestConnector(Backend.GetGuestConnector()),
     m_ntClientLifetimeId(ClientLifetimeId),
     m_redirectorConnectionTargets{m_configuration.Name},
     m_socketTimeout(SocketTimeout),
@@ -138,9 +136,7 @@ WslCoreInstance::WslCoreInstance(
                 LX_UID_ROOT,
                 ClientLifetimeId,
                 DrvFsCallback,
-                m_connectGuest,
-                m_guestConnector,
-                m_createHostSocket,
+                m_backend,
                 systemDistroFeatureFlags,
                 m_socketTimeout,
                 IdleTimeout,
@@ -157,6 +153,22 @@ WslCoreInstance::~WslCoreInstance()
     {
         m_destroyingEvent.SetEvent();
         m_oobeThread.join();
+    }
+
+    ClosePlan9Socket();
+}
+
+void WslCoreInstance::ClosePlan9Socket() noexcept
+{
+    if (m_plan9Socket)
+    {
+        try
+        {
+            m_backend.CloseHostSocket(m_plan9Socket->Id);
+        }
+        CATCH_LOG()
+
+        m_plan9Socket.reset();
     }
 }
 
@@ -464,7 +476,7 @@ void WslCoreInstance::Initialize()
     {
         try
         {
-            m_plan9Socket = m_createHostSocket(m_plan9Port);
+            m_plan9Socket = m_backend.CreateHostSocket(GuestServicePort{m_plan9Port});
         }
         CATCH_LOG()
     }
@@ -577,7 +589,7 @@ void WslCoreInstance::Stop()
 
     // Remove the instance's Plan 9 Redirector connection targets.
     m_redirectorConnectionTargets.RemoveAll();
-    m_plan9Socket.reset();
+    ClosePlan9Socket();
 
     // If the instance was terminated, terminate the associated system distro.
     m_systemDistro.store(nullptr);
@@ -600,7 +612,7 @@ void WslCoreInstance::RegisterPlan9ConnectionTarget(_In_ HANDLE userToken)
     {
         using unique_unicode_string = wil::unique_struct<UNICODE_STRING, decltype(RtlFreeUnicodeString), RtlFreeUnicodeString>;
         unique_unicode_string socketPath;
-        THROW_IF_NTSTATUS_FAILED(RtlDosPathNameToNtPathName_U_WithStatus(m_plan9Socket->c_str(), &socketPath, nullptr, nullptr));
+        THROW_IF_NTSTATUS_FAILED(RtlDosPathNameToNtPathName_U_WithStatus(m_plan9Socket->Path.c_str(), &socketPath, nullptr, nullptr));
 
         m_redirectorConnectionTargets.AddConnectionTarget(
             userToken, {}, m_defaultUid, std::wstring_view{socketPath.Buffer, socketPath.Length / sizeof(WCHAR)});

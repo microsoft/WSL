@@ -17,6 +17,7 @@ Abstract:
 #include "precomp.h"
 #include <atomic>
 #include "hcs.hpp"
+#include "IVirtualMachineBackend.h"
 #include "LxssPort.h"
 #include "LxssCreateProcess.h"
 #include "LxssConsoleManager.h"
@@ -55,10 +56,7 @@ public:
     WslCoreInstance& operator=(const WslCoreInstance&) = delete;
     WslCoreInstance& operator=(WslCoreInstance&&) = delete;
 
-    // Creates a host AF_UNIX socket that relays to a guest port, closed when the returned path is released.
-    // Returns nullptr when host components can connect to guest ports over AF_HYPERV.
-    using HostSocketCallback = std::function<std::shared_ptr<const std::filesystem::path>(ULONG Port)>;
-
+    // N.B. Backend must remain valid until the instance is stopped, which happens before the VM is terminated.
     WslCoreInstance(
         _In_ HANDLE UserToken,
         _In_ wil::unique_socket& InitSocket,
@@ -69,9 +67,7 @@ public:
         _In_ ULONG DefaultUid,
         _In_ ULONG64 ClientLifetimeId,
         _In_ const std::function<LX_INIT_DRVFS_MOUNT(HANDLE)>& DrvFsCallback,
-        _In_ GuestConnectionCallback ConnectGuest,
-        _In_ wsl::windows::common::GuestConnector Connector,
-        _In_ HostSocketCallback CreateHostSocket,
+        _In_ IVirtualMachineBackend& Backend,
         _In_ ULONG FeatureFlags,
         _In_ DWORD SocketTimeout,
         _In_ int IdleTimeout,
@@ -125,6 +121,8 @@ public:
     wil::unique_socket CreateLinuxProcess(_In_ LPCSTR Path, _In_ LPCSTR* Arguments);
 
 private:
+    void ClosePlan9Socket() noexcept;
+
     void MountDrvfs(bool Admin) const;
 
     void ReadOOBEResult(wil::unique_socket&& Socket, wsl::windows::service::DistributionRegistration&& registration);
@@ -141,15 +139,16 @@ private:
     ULONG m_clientId{};
     ULONG m_defaultUid{};
     std::function<LX_INIT_DRVFS_MOUNT(HANDLE)> m_initializeDrvFs;
+    IVirtualMachineBackend& m_backend;
     GuestConnectionCallback m_connectGuest;
     wsl::windows::common::GuestConnector m_guestConnector;
-    HostSocketCallback m_createHostSocket;
     std::shared_ptr<WslCorePort> m_initChannel;
     std::shared_ptr<ConsoleManager> m_consoleManager;
     ULONG64 m_ntClientLifetimeId{};
     wsl::windows::common::redirector::ConnectionTargetManager m_redirectorConnectionTargets;
     ULONG m_plan9Port{LX_INIT_UTILITY_VM_INVALID_PORT};
-    std::shared_ptr<const std::filesystem::path> m_plan9Socket;
+    // The host AF_UNIX socket for the Plan 9 server, when P9Rdr can't connect to the guest over AF_HYPERV.
+    std::optional<VmHostSocket> m_plan9Socket;
     // System-distro access must not wait on m_lock, which can be held while waiting for OOBE.
     std::atomic<std::shared_ptr<WslCoreInstance>> m_systemDistro;
     WSLDistributionInformation m_distributionInfo{};

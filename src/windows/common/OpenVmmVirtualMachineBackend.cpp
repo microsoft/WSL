@@ -195,6 +195,25 @@ wil::unique_handle OpenVirtualDiskForRawAccess(const std::filesystem::path& Path
     return disk;
 }
 
+// Returns a scope guard that closes Handle, a handle value that was duplicated into Process.
+auto CloseRemoteHandleOnExit(HANDLE Process, HANDLE Handle)
+{
+    return wil::scope_exit([Process, Handle] {
+        LOG_IF_WIN32_BOOL_FALSE(DuplicateHandle(Process, Handle, nullptr, nullptr, 0, FALSE, DUPLICATE_CLOSE_SOURCE));
+    });
+}
+
+// Returns whether OpenVMM may still use the value of a handle that was duplicated into it for a call that failed.
+//
+// N.B. wslopenvmm registers the handle with OpenVMM before it sends the call's request. OpenVMM reads the value only while
+//      processing the registration, and makes its own duplicate. A call that timed out may have stopped waiting before
+//      OpenVMM processed the registration, so the handle is then left open until OpenVMM exits, so that its value can't
+//      be reused for another handle first.
+bool OpenVmmMayStillUseHandle(HRESULT Result)
+{
+    return Result == HRESULT_FROM_WIN32(WAIT_TIMEOUT);
+}
+
 // Fails unless Token may open the image of an attached disk for the access the disk needs, so that another requester
 // can reuse the attachment. The image is already open for raw access and can't be opened again, so this checks its
 // security descriptor instead, including the mandatory integrity label so that an unelevated requester can't write an
@@ -1375,15 +1394,20 @@ try
     const auto disk = OpenVirtualDiskForRawAccess(Path, ReadOnly, Token);
     HANDLE remoteDisk = nullptr;
     THROW_IF_WIN32_BOOL_FALSE(DuplicateHandle(GetCurrentProcess(), disk.get(), m_process.get(), &remoteDisk, 0, FALSE, DUPLICATE_SAME_ACCESS));
+
+    // OpenVMM duplicates the handle while attaching the disk, and its duplicate keeps the image attached, so this handle
+    // is closed once the call completes.
+    auto closeRemoteDisk = CloseRemoteHandleOnExit(m_process.get(), remoteDisk);
     const auto instanceId = wsl::shared::string::GuidToString<wchar_t>(InstanceId, wsl::shared::string::GuidToStringFlags::None);
     const auto result = WslOpenVmmVmAttachVirtioBlkHandle(
         m_vm.get(), instanceId.c_str(), Slot, static_cast<UINT64>(reinterpret_cast<ULONG_PTR>(remoteDisk)), ReadOnly);
 
-    // OpenVMM duplicates the handle while attaching the disk, and its duplicate keeps the image attached, so both handles
-    // can be closed once the call succeeds. As for file system shares, a failed call may still be in progress in OpenVMM,
-    // so the remote handle is then left open until OpenVMM exits.
+    if (OpenVmmMayStillUseHandle(result))
+    {
+        closeRemoteDisk.release();
+    }
+
     RETURN_IF_FAILED(result);
-    LOG_IF_WIN32_BOOL_FALSE(DuplicateHandle(m_process.get(), remoteDisk, nullptr, nullptr, 0, FALSE, DUPLICATE_CLOSE_SOURCE));
     return S_OK;
 }
 CATCH_RETURN()
@@ -1408,6 +1432,9 @@ void OpenVmmVirtualMachineBackend::AddFileSystemShareLocked(const VmFileSystemSh
     HANDLE remoteToken = nullptr;
     THROW_IF_WIN32_BOOL_FALSE(
         DuplicateHandle(GetCurrentProcess(), Token.get(), m_process.get(), &remoteToken, TOKEN_DUPLICATE | TOKEN_QUERY, FALSE, 0));
+
+    // OpenVMM duplicates the token while adding the share, so this handle is closed once the call completes.
+    auto closeRemoteToken = CloseRemoteHandleOnExit(m_process.get(), remoteToken);
     const auto result = WslOpenVmmVmAddShare(
         m_vm.get(),
         guestAddress.Tag.c_str(),
@@ -1424,12 +1451,12 @@ void OpenVmmVirtualMachineBackend::AddFileSystemShareLocked(const VmFileSystemSh
         TraceLoggingValue(guestAddress.Tag.c_str(), "tag"),
         TraceLoggingHResult(result, "result"));
 
-    // OpenVMM duplicates the token while adding the share, so its handle can be closed once the call
-    // succeeds. A failed call, for example one that timed out, may still be in progress in OpenVMM; the
-    // handle is left open so that its value cannot be reused for another handle. It is closed when
-    // OpenVMM exits.
+    if (OpenVmmMayStillUseHandle(result))
+    {
+        closeRemoteToken.release();
+    }
+
     THROW_IF_FAILED(result);
-    LOG_IF_WIN32_BOOL_FALSE(DuplicateHandle(m_process.get(), remoteToken, nullptr, nullptr, 0, FALSE, DUPLICATE_CLOSE_SOURCE));
     rollback.release();
 }
 
