@@ -6223,6 +6223,27 @@ class ConsommeTests
         // NetworkTests::VerifyLoopbackGuestToHost(L"::", IPPROTO_TCP);
     }
 
+    WSL2_TEST_METHOD(UdpReplyOnGuestLoopback)
+    {
+        CONSOMME_TEST_ONLY();
+
+        m_config->Update(LxssGenerateTestConfig({.networkingMode = wsl::core::NetworkingMode::Consomme}));
+
+        VERIFY_ARE_EQUAL(
+            LxsstuLaunchWsl(L"perl -MSocket -e 'alarm 5; "
+                            L"socket(my $server, AF_INET, SOCK_DGRAM, 0) or die $!; "
+                            L"bind($server, sockaddr_in(0, INADDR_ANY)) or die $!; "
+                            L"my ($port) = sockaddr_in(getsockname($server)); "
+                            L"socket(my $client, AF_INET, SOCK_DGRAM, 0) or die $!; "
+                            L"connect($client, sockaddr_in($port, inet_aton(q(127.0.0.2)))) or die $!; "
+                            L"send($client, q(ping), 0) or die $!; "
+                            L"my $peer = recv($server, my $data, 4, 0) // die $!; "
+                            L"send($server, $data, 0, $peer) or die $!; "
+                            L"recv($client, $data, 4, 0) // die $!; "
+                            L"exit($data ne q(ping));'"),
+            0L);
+    }
+
     WSL2_TEST_METHOD(UdpBindDoesNotPreventTcpBind)
     {
         CONSOMME_TEST_ONLY();
