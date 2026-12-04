@@ -1185,6 +1185,10 @@ NAT 네트워킹으로 대체합니다.</value>
   <data name="MessageConfigVirtio9pDisabled" xml:space="preserve">
     <value>wsl2.virtio9p를 사용할 수 없습니다. vsock 전송을 사용하여 9p로 대체합니다.</value>
   </data>
+  <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
+    <value>이 버전의 Windows에서는 experimental.memoryPageSize=small이 지원되지 않습니다. medium 값으로 대체합니다.</value>
+    <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
+  </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
     <value>wsl2.virtio를 사용하지 않도록 설정하면 Consomme 네트워킹이 지원되지 않습니다. networkingMode {}(으)로 대체합니다.</value>
     <comment>{Locked="wsl2.virtio"}{Locked="Consomme"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1281,6 +1285,10 @@ NAT 네트워킹으로 대체합니다.</value>
   </data>
   <data name="Settings_AutoMemoryReclaim.Header" xml:space="preserve">
     <value>자동 메모리 회수</value>
+  </data>
+  <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
+    <value>가상 머신 호스트의 기반 페이지 크기를 선택하세요. 기본값인 small은 기존 메모리 동작을 유지합니다. experimental.memoryPageSize를 medium으로 설정하면 2MiB 기반 페이지가 사용됩니다. 호스트 메모리 사용량과 할당 지연 시간이 증가할 수 있지만 성능이 향상될 수 있습니다. large 값은 향후 지원을 위해 예약되어 있으며 현재는 사용할 수 없습니다.</value>
+    <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
     <value>유휴 CPU 사용량을 감지한 후 캐시된 메모리를 자동으로 해제합니다. 캐시된 메모리를 느리게 해제하려면 gradual로 설정하고 즉시 해제하려면 dropcache로 설정합니다.</value>
