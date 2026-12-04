@@ -395,7 +395,7 @@ class WSLCComposeTests
             "version: \"3.8\"\n"
             "services:\n"
             "  basic:\n"
-            "    name: wslc-compose-basic\n"
+            "    container_name: wslc-compose-basic\n"
             "    image: alpine:latest\n"
             "    environment:\n"
             "      COMPOSE_TEST: enabled\n"
@@ -406,7 +406,7 @@ class WSLCComposeTests
             "    ports:\n"
             "      - \"0:8080\"\n"
             "  secondary:\n"
-            "    name: wslc-compose-secondary\n"
+            "    container_name: wslc-compose-secondary\n"
             "    image: alpine:latest\n"
             "    command: [\"/bin/sh\", \"-c\", \"while true; do echo secondary; sleep 1; done\"]\n");
 
@@ -927,8 +927,8 @@ services:
                 "urllib.request.urlopen(\\\"http://{}:8000/\\\", timeout=10) as response:\\n            "
                 "if response.status == 200:\\n                break\\n    except Exception:\\n        pass\\n    "
                 "time.sleep(1)\"]\n",
-                defaultNames ? "" : "    name: wslc-compose-http-server\n",
-                defaultNames ? "" : "    name: wslc-compose-http-client\n",
+                defaultNames ? "" : "    container_name: wslc-compose-http-server\n",
+                defaultNames ? "" : "    container_name: wslc-compose-http-client\n",
                 defaultNames ? "server" : "wslc-compose-http-server"));
 
         ComposeRequestStorage upRequest{composePath, WSLCComposeActionUp};
@@ -1578,7 +1578,7 @@ services:
             R"(
 services:
   invalid:
-    name: {}
+    container_name: {}
     image: alpine:latest
 )",
             containerName);
@@ -1593,7 +1593,7 @@ include:
                 R"(
 services:
   invalid:
-    name: {}
+    container_name: {}
     image: alpine:latest
     env_file: .env
 )",
@@ -1602,7 +1602,7 @@ services:
                 R"(
 services:
   invalid:
-    name: {}
+    container_name: {}
     image: alpine:latest
     label_file: labels.txt
 )",
@@ -1611,11 +1611,20 @@ services:
                 R"(
 services:
   invalid:
-    name: {}
+    container_name: {}
     image: alpine:latest
     extends:
       file: common.yaml
       service: common
+)",
+                containerName),
+            std::format(
+                R"(
+services:
+  invalid:
+    container_name: {}
+    name: alias
+    image: alpine:latest
 )",
                 containerName),
             std::format(
