@@ -88,7 +88,8 @@ The supported document input contains exactly one document.
 no containers match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an
 empty project succeeds under the same project lock as discovery and stopping.
 Stop attempts the remaining containers after a container stop failure and retains
-the first such failure and its error details; cancellation can interrupt the loop.
+the first such failure and its error details. Cancellation can interrupt the loop
+but does not replace an earlier stop failure.
 Progress observer failures do not interrupt execution.
 
 Execution holds a per-project lock from discovery through final observation.
@@ -212,11 +213,13 @@ Completion waits for stream handoff, not for container output to reach EOF.
 Signaling the native cancellation event after the call returns does not cancel
 client-side relaying.
 
-The CLI keeps the VM active while relaying. Cancelling standalone attachment
+The CLI keeps the VM active from before native execution through stream draining
+for `Up` and `Attach`. Cancelling standalone attachment
 ends relaying; cancelling attached `Up` also requests graceful project stop,
 with force-kill escalation on the second interrupt during Stop. Cleanup uses the
 retained project key and does not reopen Compose files. Successfully handled
-Up cancellation, including cancellation during startup, returns exit code zero.
+Up or Attach cancellation, including cancellation during startup, returns the
+Windows exit code `ERROR_CANCELLED` (1223).
 An execution or Stop/Kill cleanup failure returns a nonzero exit code. Execution
 failure details are retained when cleanup also fails.
 

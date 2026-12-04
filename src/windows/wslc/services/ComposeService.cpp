@@ -282,12 +282,11 @@ namespace {
         return VerifyResult(RunOperation(terminal, session, project, action, cancelEvent, stopOptions, forceCancelEvent, std::move(forceAction)));
     }
 
-    int AttachContainers(models::Session& session, const ComposeOperationResult& result, HANDLE cancelEvent)
+    int AttachContainers(const ComposeOperationResult& result, HANDLE cancelEvent)
     {
-        [[maybe_unused]] auto operation = session.BeginContainerOperation();
         THROW_HR_IF(E_UNEXPECTED, result.callback == nullptr);
         result.callback->RelayStreams(cancelEvent);
-        return 0;
+        return IsCancellationRequested(cancelEvent) ? ERROR_CANCELLED : 0;
     }
 
 } // namespace
@@ -353,6 +352,7 @@ void ComposeService::Create(Terminal& terminal, models::Session& session, const 
 
 int ComposeService::Up(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent, HANDLE forceCancelEvent)
 {
+    [[maybe_unused]] auto operation = session.BeginContainerOperation();
     std::optional<std::string> projectKey;
     const HRESULT operationResult = wil::ResultFromException([&]() {
         auto completed = RunOperation(terminal, session, project, WSLCComposeActionUp, cancelEvent);
@@ -369,7 +369,7 @@ int ComposeService::Up(Terminal& terminal, models::Session& session, const model
         }
 
         const auto result = VerifyResult(std::move(completed));
-        AttachContainers(session, result, cancelEvent);
+        AttachContainers(result, cancelEvent);
     });
     const auto operationError = FAILED(operationResult) ? ComposeErrorText(operationResult) : std::wstring{};
 
@@ -404,7 +404,12 @@ int ComposeService::Up(Terminal& terminal, models::Session& session, const model
                 wsl::shared::Localization::WSLCCLI_ComposeStopAfterCancellationFailed(), common::wslutil::ErrorCodeToString(stopResult)));
     }
 
-    return FAILED(operationResult) || FAILED(stopResult) ? 1 : 0;
+    if (FAILED(operationResult) || FAILED(stopResult))
+    {
+        return 1;
+    }
+
+    return IsCancellationRequested(cancelEvent) ? ERROR_CANCELLED : 0;
 }
 
 void ComposeService::Start(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
@@ -414,8 +419,17 @@ void ComposeService::Start(Terminal& terminal, models::Session& session, const m
 
 int ComposeService::Attach(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
 {
-    auto result = Execute(terminal, session, project, WSLCComposeActionAttach, cancelEvent);
-    return AttachContainers(session, result, cancelEvent);
+    [[maybe_unused]] auto operation = session.BeginContainerOperation();
+    auto completed = RunOperation(terminal, session, project, WSLCComposeActionAttach, cancelEvent);
+    const auto& value = completed.Result.value;
+    if (value.Result == HRESULT_FROM_WIN32(ERROR_CANCELLED) && value.Status == WSLCComposeOperationStatusCancelled &&
+        IsCancellationRequested(cancelEvent))
+    {
+        return ERROR_CANCELLED;
+    }
+
+    const auto result = VerifyResult(std::move(completed));
+    return AttachContainers(result, cancelEvent);
 }
 
 void ComposeService::Stop(Terminal& terminal, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent)

@@ -190,33 +190,36 @@ void ComposeReconciler::Stop(
 
     // Attempt the remaining stops while retaining the first container failure.
     HRESULT firstFailure = S_OK;
-    for (size_t index = 0; index < containers.size(); ++index)
-    {
-        cancellation.Check();
-        const auto& container = containers[index];
-        if (progressReporter)
+    const HRESULT operationResult = wil::ResultFromException([&]() {
+        for (size_t index = 0; index < containers.size(); ++index)
         {
-            wil::unique_cotaskmem_ansistring name;
-            THROW_IF_FAILED(container->GetNameImpl(&name));
-            progressReporter("stop", name.get(), index + 1, containers.size(), "container");
             cancellation.Check();
-        }
-
-        const HRESULT result = container->StopImpl(WSLCSignalNone, static_cast<LONG>(timeout));
-        // Docker Compose stop accepts containers that are already stopped.
-        if (FAILED(result) && result != WSLC_E_CONTAINER_NOT_RUNNING && SUCCEEDED(firstFailure))
-        {
-            firstFailure = result;
-            const auto* context = wsl::windows::common::ExecutionContext::Current();
-            if (context != nullptr && context->ReportedError().has_value() && context->ReportedError()->Code == result)
+            const auto& container = containers[index];
+            if (progressReporter)
             {
-                // Later stops can update the thread's error context; retain the first failure's details.
-                LOG_IF_FAILED(wil::ResultFromException([&]() { primaryError = context->ReportedError(); }));
+                wil::unique_cotaskmem_ansistring name;
+                THROW_IF_FAILED(container->GetNameImpl(&name));
+                progressReporter("stop", name.get(), index + 1, containers.size(), "container");
+                cancellation.Check();
+            }
+
+            const HRESULT result = container->StopImpl(WSLCSignalNone, static_cast<LONG>(timeout));
+            // Docker Compose stop accepts containers that are already stopped.
+            if (FAILED(result) && result != WSLC_E_CONTAINER_NOT_RUNNING && SUCCEEDED(firstFailure))
+            {
+                firstFailure = result;
+                const auto* context = wsl::windows::common::ExecutionContext::Current();
+                if (context != nullptr && context->ReportedError().has_value() && context->ReportedError()->Code == result)
+                {
+                    // Later stops can update the thread's error context; retain the first failure's details.
+                    LOG_IF_FAILED(wil::ResultFromException([&]() { primaryError = context->ReportedError(); }));
+                }
             }
         }
-    }
+    });
 
     THROW_IF_FAILED(firstFailure);
+    THROW_IF_FAILED(operationResult);
 }
 
 std::vector<WSLCContainerEntry> ComposeReconciler::Remove(

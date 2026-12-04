@@ -181,7 +181,7 @@ services:
             L"\r\n{}\r\nStopping Container {} (1/1)\r\n", wsl::shared::Localization::WSLCCLI_ComposeGracefullyStopping(), ContainerName)));
         up.SendCtrlBreak();
         up.ExpectStderr(WideToMultiByte(std::format(L"Killing Container {} (1/1)\r\n", ContainerName)));
-        VERIFY_ARE_EQUAL(0, up.Wait(120'000));
+        VERIFY_ARE_EQUAL(ERROR_CANCELLED, up.Wait(120'000));
         VERIFY_ARE_EQUAL(128 + WSLCSignalSIGKILL, InspectContainer(ContainerName).State.ExitCode);
         VerifyComposeProjectStatus(ProjectName, L"exited(1)");
     }
@@ -249,7 +249,7 @@ services:
             up.SendCtrlBreak();
             up.ExpectStderr(WideToMultiByte(std::format(
                 L"\r\n{}\r\nStopping Container {} (1/1)\r\n", wsl::shared::Localization::WSLCCLI_ComposeGracefullyStopping(), ContainerName)));
-            VERIFY_ARE_EQUAL(0, up.Wait(120'000));
+            VERIFY_ARE_EQUAL(ERROR_CANCELLED, up.Wait(120'000));
             VERIFY_IS_FALSE(InspectContainer(ContainerName).State.Running);
             VERIFY_IS_TRUE(InspectContainer(InactiveContainerName).State.Running);
             VerifyComposeProjectStatus(ProjectName, L"exited(1)");
@@ -379,14 +379,21 @@ services:
                  .ExitCode = 0});
         RunWslc(std::format(L"container stop {} -t 0", InactiveContainerName)).Verify({.Stderr = L"", .ExitCode = 0});
 
-        auto attach = RunWslcInteractive(std::format(L"compose -p {} attach", ProjectName));
+        auto attach = RunWslcInteractive(
+            std::format(L"compose -p {} attach", ProjectName), ElevationType::Elevated, std::nullopt, ProcessGroup::Create);
         attach.ExpectStdout("compose-active\n");
+        attach.SendCtrlBreak();
+        VERIFY_ARE_EQUAL(ERROR_CANCELLED, attach.Wait());
+        VERIFY_IS_TRUE(InspectContainer(ContainerName).State.Running);
+
+        auto reattach = RunWslcInteractive(std::format(L"compose -p {} attach", ProjectName));
+        reattach.ExpectStdout("compose-active\n");
 
         RunWslc(std::format(L"compose -p {} stop", ProjectName))
             .Verify(
                 {.Stderr = std::format(L"Stopping Container {} (1/2)\r\nStopping Container {} (2/2)\r\n", ContainerName, InactiveContainerName),
                  .ExitCode = 0});
-        VERIFY_ARE_EQUAL(0, attach.Wait());
+        VERIFY_ARE_EQUAL(0, reattach.Wait());
         RunWslc(std::format(L"compose -p {} attach", ProjectName)).Verify({.Stderr = L"", .ExitCode = 0});
     }
 
