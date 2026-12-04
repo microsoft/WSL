@@ -29,6 +29,27 @@ namespace {
         return result;
     }
 
+    std::string ResolveProjectName(const ComposeDocuments& documents, const ComposeSpec& spec)
+    {
+        if (documents.ExplicitProjectName.has_value())
+        {
+            return NormalizeProjectName(*documents.ExplicitProjectName);
+        }
+
+        if (!spec.DeclaredProjectName.empty())
+        {
+            return NormalizeProjectName(spec.DeclaredProjectName);
+        }
+
+        auto projectDirectory = documents.ProjectDirectory.lexically_normal();
+        if (projectDirectory.filename().empty())
+        {
+            projectDirectory = projectDirectory.parent_path();
+        }
+
+        return NormalizeProjectName(wsl::shared::string::WideToMultiByte(projectDirectory.filename().wstring()));
+    }
+
 } // namespace
 
 ComposeSpec ComposeNormalizer::Normalize(const ComposeDocuments& documents, const ComposeProjectSelection& selection)
@@ -47,23 +68,7 @@ ComposeSpec ComposeNormalizer::Normalize(const ComposeDocuments& documents, cons
     const std::string content(reinterpret_cast<const char*>(document.Content.data()), document.Content.size());
     auto spec = ComposeSpec::Parse(document.SourcePath, document.BaseDirectory, content);
 
-    std::string projectName;
-    if (documents.ExplicitProjectName.has_value())
-    {
-        projectName = NormalizeProjectName(*documents.ExplicitProjectName);
-    }
-    else
-    {
-        auto projectDirectory = documents.ProjectDirectory.lexically_normal();
-        if (projectDirectory.filename().empty())
-        {
-            projectDirectory = projectDirectory.parent_path();
-        }
-
-        projectName = NormalizeProjectName(wsl::shared::string::WideToMultiByte(projectDirectory.filename().wstring()));
-    }
-
-    spec.ProjectName = std::move(projectName);
+    spec.ProjectName = ResolveProjectName(documents, spec);
     ValidateName(DefaultNetworkName(spec.ProjectName).c_str(), WSLC_MAX_NETWORK_NAME_LENGTH);
     std::set<std::string> containerNames;
     for (auto& container : spec.Containers)
