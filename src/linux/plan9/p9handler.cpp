@@ -1047,8 +1047,9 @@ private:
         //         - Read/write access is requested to the file; or
         //         - The open will have side effects (it will truncate the file).
         const auto access = (flags & OpenFlags::AccessMask);
-        const bool directoryWrite = WI_IsFlagSet(entryQid.Type, QidType::Directory) &&
-                                    (access == OpenFlags::WriteOnly || access == OpenFlags::ReadWrite);
+        const bool directoryWrite =
+            WI_IsFlagSet(entryQid.Type, QidType::Directory) && (access == OpenFlags::WriteOnly || access == OpenFlags::ReadWrite);
+        bool allowUnreadableDirectory = false;
         if (needOpen && directoryWrite && (exists || nameCount == 0) && !WI_IsFlagSet(flags, OpenFlags::Truncate))
         {
             const auto result = newFile->Access(AccessFlags::Write | AccessFlags::Execute);
@@ -1057,7 +1058,7 @@ private:
                 return result;
             }
 
-            needOpen = access == OpenFlags::ReadWrite;
+            allowUnreadableDirectory = access == OpenFlags::WriteOnly;
         }
 
         if (needOpen && (access != OpenFlags::NoAccess || WI_IsFlagSet(flags, OpenFlags::Truncate)))
@@ -1073,7 +1074,10 @@ private:
             // Create would've been handled above; don't do it here.
             WI_ClearAllFlags(flags, OpenFlags::Create | OpenFlags::Exclusive);
             auto result = newFile->Open(flags);
-            RETURN_ERROR_IF_UNEXPECTED(result);
+            if (!result && (!allowUnreadableDirectory || result.Error() != LX_EACCES))
+            {
+                return result.Error();
+            }
         }
 
         // Step 8: Get the attributes and reply
