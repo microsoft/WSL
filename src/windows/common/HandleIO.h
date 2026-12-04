@@ -115,6 +115,56 @@ private:
     std::function<void()> OnSignalled;
 };
 
+// The result of starting or finishing an overlapped read.
+struct OverlappedReadResult
+{
+    // False if the read is pending (Start), or if it must be started again because no data was available (Finish).
+    bool Completed = false;
+    DWORD BytesRead = 0;
+    // The error that the read API reported, or ERROR_SUCCESS.
+    DWORD Error = ERROR_SUCCESS;
+};
+
+// Reads a handle with overlapped I/O, one read at a time. While a read is pending, wait for GetEvent() and then call
+// Finish().
+//
+// N.B. afunix.sys can leave a pending receive incomplete forever when it races with the peer's shutdown, so an AF_UNIX
+//      socket is instead read without blocking once FD_READ or FD_CLOSE is signaled. The socket is non-blocking until
+//      this is destroyed, so synchronous sends on it can fail with WSAEWOULDBLOCK in the meantime.
+class OverlappedRead
+{
+public:
+    NON_COPYABLE(OverlappedRead);
+    NON_MOVABLE(OverlappedRead);
+
+    // The API that reads are issued with, which determines the errors that are reported.
+    enum class Api
+    {
+        ReadFile,
+        WSARecv
+    };
+
+    explicit OverlappedRead(HANDLE Handle, Api ReadApi = Api::ReadFile);
+    ~OverlappedRead();
+
+    OverlappedReadResult Start(gsl::span<gsl::byte> Buffer, LARGE_INTEGER Offset = {});
+    OverlappedReadResult Finish();
+
+    // Cancels a pending read, and returns the number of bytes that it transferred.
+    DWORD Cancel() noexcept;
+
+    HANDLE GetEvent() const noexcept;
+
+private:
+    HANDLE m_handle{};
+    Api m_api{};
+    wil::unique_event m_event{wil::EventOptions::ManualReset};
+    OVERLAPPED m_overlapped{};
+    bool m_pending = false;
+    bool m_unixSocket = false;
+    bool m_peerClosed = false;
+};
+
 class ReadHandle : public OverlappedIOHandle
 {
 public:
@@ -130,18 +180,18 @@ public:
 
 protected:
     HandleWrapper Handle;
-    OVERLAPPED Overlapped{};
 
 private:
+    void OnReadResult(const OverlappedReadResult& Result);
+
+    OverlappedRead Read;
     std::function<void(const gsl::span<char>& Buffer)> OnRead;
-    wil::unique_event Event{wil::EventOptions::ManualReset};
     BufferWrapper Buffer{LX_RELAY_BUFFER_SIZE};
     LARGE_INTEGER Offset{};
 };
 
 // A ReadHandle for a server named pipe. It waits for a client to connect (ConnectNamedPipe) before
-// reading, so it can be scheduled directly with a freshly created server pipe. The connect reuses the
-// base read handle's overlapped and event, so the base destructor cancels a pending connect correctly.
+// reading, so it can be scheduled directly with a freshly created server pipe.
 class ReadNamedPipe : public ReadHandle
 {
 public:
@@ -149,11 +199,15 @@ public:
     NON_MOVABLE(ReadNamedPipe);
 
     ReadNamedPipe(HandleWrapper&& Pipe, std::function<void(const gsl::span<char>& Buffer)>&& OnRead);
+    ~ReadNamedPipe();
 
     void Schedule() override;
     void Collect() override;
+    HANDLE GetHandle() const override;
 
 private:
+    wil::unique_event m_connectEvent{wil::EventOptions::ManualReset};
+    OVERLAPPED m_connectOverlapped{};
     bool m_connected = false;
 };
 
@@ -240,6 +294,7 @@ public:
 
 private:
     void ScheduleRecv();
+    void OnRecvResult(const OverlappedReadResult& Result);
     void ProcessRecvResult(DWORD BytesRead);
     bool ProcessChunk();
 
@@ -247,8 +302,7 @@ private:
     std::vector<gsl::byte>& Buffer;
     std::vector<gsl::byte>& PendingBytes;
     std::function<void(const gsl::span<gsl::byte>& Message)> OnMessage;
-    wil::unique_event Event{wil::EventOptions::ManualReset};
-    OVERLAPPED Overlapped{};
+    OverlappedRead Read;
     bool ReadingHeader = true;
     size_t BytesRemaining = sizeof(MESSAGE_HEADER);
     size_t CurrentOffset = 0;

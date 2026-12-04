@@ -26,7 +26,6 @@ Abstract:
 #include "lxinitshared.h"
 #include "svccomm.hpp"
 #include "relay.hpp"
-#include "UnixSocketRelay.h"
 #include "ConsoleState.h"
 #include "lxfsshares.h"
 #include <userenv.h>
@@ -8841,12 +8840,12 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         }
     }
 
-    TEST_METHOD(UnixSocketReadHandle)
+    TEST_METHOD(OverlappedReadUnixSocket)
     {
         int socketIndex = 0;
         auto makeUnixSocketPair = [&socketIndex]() {
             const auto path = std::filesystem::temp_directory_path() /
-                              std::format(L"wsl-unix-relay-{}-{}.sock", GetCurrentProcessId(), socketIndex++);
+                              std::format(L"wsl-overlapped-read-{}-{}.sock", GetCurrentProcessId(), socketIndex++);
 
             std::filesystem::remove(path);
             auto cleanup = wil::scope_exit([&path]() {
@@ -8873,11 +8872,11 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             return std::make_pair(std::move(clientSocket), std::move(serverSocket));
         };
 
-        // Reads the socket until the handle completes, running peerAction after the handle has selected its events.
+        // Reads the socket with a ReadHandle until it completes, running peerAction after the handle is created.
         auto readUntilClosed = [](wil::unique_socket&& socket, auto&& peerAction) {
             std::string received;
             wsl::windows::common::io::MultiHandleWait io;
-            io.AddHandle(std::make_unique<wsl::windows::common::relay::UnixSocketReadHandle>(
+            io.AddHandle(std::make_unique<wsl::windows::common::io::ReadHandle>(
                 wsl::windows::common::io::HandleWrapper{std::move(socket)},
                 [&received](const gsl::span<char>& buffer) { received.append(buffer.data(), buffer.size()); }));
 
@@ -8926,10 +8925,63 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
                 client.reset();
             };
 
-            VERIFY_ARE_EQUAL(wil::ResultFromException([&]() { readUntilClosed(std::move(server), std::move(peer)); }), HRESULT_FROM_WIN32(WSAECONNABORTED));
+            const auto result = wil::ResultFromException([&]() { readUntilClosed(std::move(server), std::move(peer)); });
+            VERIFY_IS_TRUE(result == HRESULT_FROM_WIN32(WSAECONNABORTED) || result == HRESULT_FROM_WIN32(WSAECONNRESET));
+        }
+
+        // Scenario 5: InterruptableRelay relays an AF_UNIX socket until a peer that sends and closes while it waits.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            auto [pipeRead, pipeWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, false, false);
+            std::thread peer([client = std::move(client)]() mutable {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                VERIFY_ARE_EQUAL(send(client.get(), "third", 5, 0), 5);
+                client.reset();
+            });
+
+            auto joinPeer = wil::scope_exit([&peer]() { peer.join(); });
+            wsl::windows::common::relay::InterruptableRelay(reinterpret_cast<HANDLE>(server.get()), pipeWrite.get());
+            pipeWrite.reset();
+
+            VERIFY_ARE_EQUAL(ReadToString(pipeRead.get()), std::string{"third"});
+        }
+
+        // Scenario 6: a SocketChannel receives a message, then reports the peer's close.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            std::thread peer([client = std::move(client)]() mutable {
+                wsl::shared::SocketChannel channel{std::move(client), "client"};
+                RESULT_MESSAGE<int32_t> message{};
+                message.Header.MessageType = RESULT_MESSAGE<int32_t>::Type;
+                message.Header.MessageSize = sizeof(message);
+                message.Result = 1234;
+                channel.SendMessage(message);
+            });
+
+            auto joinPeer = wil::scope_exit([&peer]() { peer.join(); });
+            wsl::shared::SocketChannel channel{std::move(server), "server"};
+            VERIFY_ARE_EQUAL(channel.ReceiveMessage<RESULT_MESSAGE<int32_t>>().Result, 1234);
+
+            auto [message, span] = channel.ReceiveMessageOrClosed<RESULT_MESSAGE<int32_t>>();
+            VERIFY_IS_NULL(message);
+        }
+
+        // Scenario 7: ScopedMultiRelay finishes once a peer that sends and closes has been read completely.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            std::string received;
+            wsl::windows::common::relay::ScopedMultiRelay relay(
+                std::vector<HANDLE>{reinterpret_cast<HANDLE>(server.get())}, [&received](size_t, const gsl::span<gsl::byte>& buffer) {
+                    received.append(reinterpret_cast<const char*>(buffer.data()), buffer.size());
+                });
+
+            VERIFY_ARE_EQUAL(send(client.get(), "fourth", 6, 0), 6);
+            client.reset();
+            relay.Sync();
+
+            VERIFY_ARE_EQUAL(received, std::string{"fourth"});
         }
     }
-
     TEST_METHOD(SocketChannel)
     {
         // Read exactly `size` bytes from a raw socket into the destination buffer.

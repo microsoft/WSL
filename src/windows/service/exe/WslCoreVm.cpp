@@ -20,7 +20,6 @@ Abstract:
 #include <lxfsshares.h>
 #include "disk.hpp"
 #include "WslCoreInstance.h"
-#include "UnixSocketRelay.h"
 #include "NatNetworking.h"
 #include "OpenVmmConsommeNetworking.h"
 #include "BridgedNetworking.h"
@@ -1177,7 +1176,7 @@ void WslCoreVm::CollectCrashDumps(VmGuestListener Listener) const
 
             transaction.SendResultMessage<std::int32_t>(0);
 
-            wsl::windows::common::relay::InterruptableSocketRelay(reinterpret_cast<HANDLE>(channel.Socket()), file.get(), nullptr);
+            wsl::windows::common::relay::InterruptableRelay(reinterpret_cast<HANDLE>(channel.Socket()), file.get(), nullptr);
         }
         CATCH_LOG();
     }

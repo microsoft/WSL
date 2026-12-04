@@ -16,7 +16,6 @@ Abstract:
 #include "svccomm.hpp"
 #include "registry.hpp"
 #include "relay.hpp"
-#include "UnixSocketRelay.h"
 
 #pragma hdrstop
 
@@ -488,9 +487,9 @@ wsl::windows::common::SvcComm::LaunchProcess(
         }
 
         auto StdOut = GetStdHandle(STD_OUTPUT_HANDLE);
-        StdOutWorker = relay::CreateSocketThread(std::move(StdOutSocket), IS_VALID_HANDLE(StdOut) ? StdOut : nullptr);
+        StdOutWorker = relay::CreateThread(std::move(StdOutSocket), IS_VALID_HANDLE(StdOut) ? StdOut : nullptr);
         auto StdErr = GetStdHandle(STD_ERROR_HANDLE);
-        StdErrWorker = relay::CreateSocketThread(std::move(StdErrSocket), IS_VALID_HANDLE(StdErr) ? StdErr : nullptr);
+        StdErrWorker = relay::CreateThread(std::move(StdErrSocket), IS_VALID_HANDLE(StdErr) ? StdErr : nullptr);
 
         //
         // Spawn wslhost to handle interop requests from processes that have

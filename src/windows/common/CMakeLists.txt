@@ -51,7 +51,6 @@ set(SOURCES
     SubProcess.cpp
     svccomm.cpp
     timestamp.cpp
-    UnixSocketRelay.cpp
     VTSupport.cpp
     vsock.cpp
     WindowsUpdateIntegration.cpp
@@ -163,7 +162,6 @@ set(HEADERS
     SubProcess.h
     svccomm.hpp
     timestamp.hpp
-    UnixSocketRelay.h
     VTSupport.h
     WindowsUpdateIntegration.h
     WSLCContainerLauncher.h
