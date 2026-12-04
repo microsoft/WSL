@@ -15,6 +15,7 @@ Abstract:
 
 #include "precomp.h"
 #include "Common.h"
+#include "WslCoreFilesystem.h"
 
 using wsl::windows::common::filesystem::ExtractArchiveInto;
 using wsl::windows::common::filesystem::ExtractSingleFileAs;
@@ -203,6 +204,102 @@ namespace FilesystemUnitTests {
 class FilesystemUnitTests
 {
     WSL_TEST_CLASS(FilesystemUnitTests)
+
+    TEST_METHOD(CopyVhdPreservesStreamsAndRejectsCollisions)
+    {
+        StagingDirectory directory(std::filesystem::temp_directory_path());
+        const auto source = directory.Path() / L"source";
+        const auto target = directory.Path() / L"target";
+        WriteFileContent(source, "disk");
+        WriteFileContent(source.wstring() + L":metadata", "stream");
+        WriteFileContent(target, "existing");
+        wil::unique_hfile input{CreateFileW(source.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)};
+        THROW_LAST_ERROR_IF(!input);
+        const auto user = wil::get_token_information<TOKEN_USER>();
+        auto copy = [&] { return wsl::core::filesystem::CopyVhd(input.get(), target.c_str(), user->User.Sid); };
+        VERIFY_THROWS_SPECIFIC(copy(), wil::ResultException, [](const wil::ResultException& e) {
+            return e.GetErrorCode() == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+        });
+        VERIFY_ARE_EQUAL(std::string("existing"), ReadFileContent(target));
+        VERIFY_IS_TRUE(std::filesystem::remove(target));
+        {
+            auto destination = copy();
+            VERIFY_IS_FALSE(MoveFileExW(target.c_str(), (directory.Path() / L"renamed").c_str(), 0));
+            VERIFY_ARE_EQUAL(ERROR_SHARING_VIOLATION, GetLastError());
+        }
+        VERIFY_ARE_EQUAL(std::string("disk"), ReadFileContent(target));
+        VERIFY_ARE_EQUAL(std::string("stream"), ReadFileContent(std::filesystem::path{target.wstring() + L":metadata"}));
+        VERIFY_ARE_EQUAL(size_t{2}, CountEntries(directory.Path()));
+    }
+
+    TEST_METHOD(CopyVhdCompressedSource)
+    {
+        StagingDirectory directory(std::filesystem::temp_directory_path());
+        const auto source = directory.Path() / L"source";
+        const std::string content(64 * 1024, 'x');
+        WriteFileContent(source, content);
+        WriteFileContent(source.wstring() + L":metadata", "stream");
+        wil::unique_hfile input{CreateFileW(source.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr)};
+        THROW_LAST_ERROR_IF(!input);
+        USHORT compression = COMPRESSION_FORMAT_DEFAULT;
+        DWORD returned{};
+        if (!DeviceIoControl(input.get(), FSCTL_SET_COMPRESSION, &compression, sizeof(compression), nullptr, 0, &returned, nullptr))
+        {
+            const auto error = GetLastError();
+            if (error == ERROR_INVALID_FUNCTION || error == ERROR_NOT_SUPPORTED)
+            {
+                LogSkipped("Compression is unavailable for the test source: %lu", error);
+                return;
+            }
+            VERIFY_ARE_EQUAL(ERROR_SUCCESS, error);
+        }
+        input.reset();
+        VERIFY_IS_TRUE(WI_IsFlagSet(GetFileAttributesW(source.c_str()), FILE_ATTRIBUTE_COMPRESSED));
+        input.reset(CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
+        THROW_LAST_ERROR_IF(!input);
+        const auto user = wil::get_token_information<TOKEN_USER>();
+        // The build directory may be on ReFS while the temporary directory is on NTFS.
+        for (const auto& parent : {directory.Path(), std::filesystem::current_path()})
+        {
+            StagingDirectory output(parent);
+            const auto target = output.Path() / L"target";
+            {
+                auto destination = wsl::core::filesystem::CopyVhd(input.get(), target.c_str(), user->User.Sid);
+            }
+            VERIFY_ARE_EQUAL(content, ReadFileContent(target));
+            VERIFY_ARE_EQUAL(std::string("stream"), ReadFileContent(std::filesystem::path{target.wstring() + L":metadata"}));
+            if (parent == directory.Path())
+            {
+                VERIFY_IS_TRUE(WI_IsFlagSet(GetFileAttributesW(target.c_str()), FILE_ATTRIBUTE_COMPRESSED));
+            }
+        }
+    }
+
+    TEST_METHOD(CopyVhdRejectsEncryptedSource)
+    {
+        StagingDirectory directory(std::filesystem::temp_directory_path());
+        const auto source = directory.Path() / L"source";
+        const auto target = directory.Path() / L"target";
+        WriteFileContent(source, "disk");
+        if (!EncryptFileW(source.c_str()))
+        {
+            const auto error = GetLastError();
+            if (error == ERROR_NOT_SUPPORTED || error == ERROR_EFS_DISABLED)
+            {
+                LogSkipped("EFS is unavailable for the test source: %lu", error);
+                return;
+            }
+            VERIFY_ARE_EQUAL(ERROR_SUCCESS, error);
+        }
+        wil::unique_hfile input{CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)};
+        THROW_LAST_ERROR_IF(!input);
+        const auto user = wil::get_token_information<TOKEN_USER>();
+        VERIFY_THROWS_SPECIFIC(
+            wsl::core::filesystem::CopyVhd(input.get(), target.c_str(), user->User.Sid),
+            wil::ResultException,
+            [](const wil::ResultException& e) { return e.GetErrorCode() == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED); });
+        VERIFY_IS_FALSE(std::filesystem::exists(target));
+    }
 
     // A relative path naming a file that does not exist must still resolve to an absolute path.
     // std::filesystem::weakly_canonical cannot do this on its own: it builds its result from the
