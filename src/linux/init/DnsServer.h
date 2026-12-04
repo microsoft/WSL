@@ -40,6 +40,8 @@ public:
     void Stop() noexcept;
 
 private:
+    using ExpirationQueue = std::list<std::pair<std::chrono::steady_clock::time_point, uint32_t>>;
+
     struct TcpConnectionContext
     {
         // Connection fd
@@ -55,8 +57,10 @@ private:
         // Unique connection id. The connection fd would be a candidate for this, but the fd might be reused, so we need a different id.
         uint32_t m_connectionId{};
 
-        TcpConnectionContext(uint32_t id, wil::unique_fd&& tcpConnection) :
-            m_tcpConnection(std::move(tcpConnection)), m_connectionId(id)
+        ExpirationQueue::iterator m_expiration;
+
+        TcpConnectionContext(uint32_t id, wil::unique_fd&& tcpConnection, ExpirationQueue::iterator expiration) :
+            m_tcpConnection(std::move(tcpConnection)), m_connectionId(id), m_expiration(expiration)
         {
             // Resize to fit the bytes that represent the request length
             m_currentDnsRequest.resize(c_byteCountTcpRequestLength);
@@ -70,12 +74,10 @@ private:
         TcpConnectionContext& operator=(TcpConnectionContext&&) = delete;
     };
 
-    using UdpRequestExpirationQueue = std::list<std::pair<std::chrono::steady_clock::time_point, uint32_t>>;
-
     struct UdpRequestContext
     {
         sockaddr_in m_remoteAddress;
-        UdpRequestExpirationQueue::iterator m_expiration;
+        ExpirationQueue::iterator m_expiration;
     };
 
     void StartUdpDnsServer(const std::string& ipAddress) noexcept;
@@ -89,12 +91,20 @@ private:
     void HandleNewTcpConnection() noexcept;
 
     // Handle new data received on an existing TCP connection.
-    void HandleNewTcpData(TcpConnectionContext* context) noexcept;
+    void HandleNewTcpData(uint32_t connectionId) noexcept;
 
     // Read the next DNS request from the UDP socket.
     void HandleUdpDnsRequest() noexcept;
 
+    int ExpireRequestsAndGetTimeout() noexcept;
+
     int ExpireUdpRequestsAndGetTimeout() noexcept;
+
+    int ExpireTcpConnectionsAndGetTimeout() noexcept;
+
+    void RefreshTcpConnectionExpirationLocked(TcpConnectionContext& context) noexcept;
+
+    void RemoveTcpConnectionLocked(std::map<uint32_t, std::unique_ptr<TcpConnectionContext>>::iterator it) noexcept;
 
     void HandleUdpDnsResponse(const gsl::span<gsl::byte> dnsBuffer, const LX_GNS_DNS_CLIENT_IDENTIFIER& dnsClientIdentifier) noexcept;
 
@@ -120,7 +130,7 @@ private:
     std::map<uint32_t, UdpRequestContext> m_udpRequests;
 
     // UDP requests ordered by expiration time. _Guarded_by_(m_udpLock)
-    UdpRequestExpirationQueue m_udpRequestExpirations;
+    ExpirationQueue m_udpRequestExpirations;
 
     wil::unique_fd m_tcpListenSocket;
 
@@ -128,12 +138,15 @@ private:
 
     // Unique id that is incremented for each TCP connection. In case the value reaches MAX_UINT and is reset to 0,
     // it's assumed previous connections with id's 0, 1, ... were closed in the meantime and the id can be reused.
-    // _Guarded_by_(m_udpLock)
+    // _Guarded_by_(m_tcpLock)
     uint32_t m_currentTcpConnectionId = 0;
 
     // Mapping TCP connection unique id to connection context
-    // _Guarded_by_(m_udpLock)
+    // _Guarded_by_(m_tcpLock)
     std::map<uint32_t, std::unique_ptr<TcpConnectionContext>> m_tcpConnectionContexts;
+
+    // TCP connections ordered by expiration time. _Guarded_by_(m_tcpLock)
+    ExpirationQueue m_tcpConnectionExpirations;
 
     // Pipe used to stop m_serverThread.
     wil::unique_pipe m_shutdownServerLoopPipe;

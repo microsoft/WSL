@@ -7,6 +7,90 @@
 using wsl::core::networking::DnsResolver;
 
 static constexpr auto c_dnsModuleName = L"dnsapi.dll";
+static constexpr size_t c_dnsHeaderSize = 12;
+static constexpr size_t c_tcpDnsLengthPrefixSize = 2;
+static constexpr size_t c_dnsQuestionTrailerSize = 4; // QTYPE (2) + QCLASS (2)
+static constexpr uint8_t c_dnsFlagQrResponse = 0x80;
+static constexpr uint8_t c_dnsFlagPreserveOpcodeAndRdMask = 0x79;
+static constexpr uint8_t c_dnsFlagRaServFail = 0x82; // RA=1, Z=0, RCODE=2 (SERVFAIL)
+static constexpr uint8_t c_dnsLabelCompressionMask = 0xC0;
+
+namespace {
+
+uint16_t ReadBigEndianUint16(gsl::span<const gsl::byte> buffer, size_t offset) noexcept
+{
+    return static_cast<uint16_t>((std::to_integer<uint16_t>(buffer[offset]) << 8) | std::to_integer<uint16_t>(buffer[offset + 1]));
+}
+
+void WriteBigEndianUint16(gsl::span<gsl::byte> buffer, size_t offset, uint16_t value) noexcept
+{
+    buffer[offset] = static_cast<gsl::byte>((value >> 8) & 0xFF);
+    buffer[offset + 1] = static_cast<gsl::byte>(value & 0xFF);
+}
+
+// Walks the RFC 1035 Question section and returns the byte offset immediately after it,
+// or std::nullopt if the Question section is truncated or malformed.
+std::optional<size_t> FindDnsQuestionSectionEnd(gsl::span<const gsl::byte> dnsMessage, uint16_t questionCount) noexcept
+{
+    size_t offset = c_dnsHeaderSize;
+
+    for (uint16_t index = 0; index < questionCount; ++index)
+    {
+        bool foundEndOfName = false;
+        while (offset < dnsMessage.size())
+        {
+            const uint8_t labelLen = std::to_integer<uint8_t>(dnsMessage[offset]);
+            if (labelLen == 0)
+            {
+                ++offset;
+                foundEndOfName = true;
+                break;
+            }
+
+            if ((labelLen & c_dnsLabelCompressionMask) == c_dnsLabelCompressionMask)
+            {
+                if (offset + 2 > dnsMessage.size())
+                {
+                    return std::nullopt;
+                }
+
+                const uint16_t pointerTarget = static_cast<uint16_t>(
+                    ((labelLen & ~c_dnsLabelCompressionMask) << 8) | std::to_integer<uint8_t>(dnsMessage[offset + 1]));
+                if (pointerTarget >= offset)
+                {
+                    return std::nullopt;
+                }
+
+                offset += 2;
+                foundEndOfName = true;
+                break;
+            }
+
+            if ((labelLen & c_dnsLabelCompressionMask) != 0)
+            {
+                return std::nullopt;
+            }
+
+            if (offset + 1 + labelLen > dnsMessage.size())
+            {
+                return std::nullopt;
+            }
+
+            offset += 1 + labelLen;
+        }
+
+        if (!foundEndOfName || offset + c_dnsQuestionTrailerSize > dnsMessage.size())
+        {
+            return std::nullopt;
+        }
+
+        offset += c_dnsQuestionTrailerSize;
+    }
+
+    return offset;
+}
+
+} // namespace
 
 std::optional<LxssDynamicFunction<decltype(DnsQueryRaw)>> DnsResolver::s_dnsQueryRaw;
 std::optional<LxssDynamicFunction<decltype(DnsCancelQueryRaw)>> DnsResolver::s_dnsCancelQueryRaw;
@@ -43,6 +127,63 @@ HRESULT DnsResolver::LoadDnsResolverMethods() noexcept
     }();
 
     return result;
+}
+
+std::vector<gsl::byte> DnsResolver::BuildServFailResponse(gsl::span<const gsl::byte> queryBuffer, uint16_t protocol)
+{
+    if (protocol != IPPROTO_UDP && protocol != IPPROTO_TCP)
+    {
+        return {};
+    }
+
+    const size_t prefixSize = (protocol == IPPROTO_TCP) ? c_tcpDnsLengthPrefixSize : 0;
+    if (queryBuffer.size() < prefixSize + c_dnsHeaderSize)
+    {
+        return {};
+    }
+
+    const auto dnsQuery = queryBuffer.subspan(prefixSize);
+    if (protocol == IPPROTO_TCP)
+    {
+        const uint16_t declaredLength = ReadBigEndianUint16(queryBuffer, 0);
+        if (declaredLength != dnsQuery.size())
+        {
+            return {};
+        }
+    }
+
+    const uint16_t questionCount = ReadBigEndianUint16(dnsQuery, 4);
+    const auto questionEnd = FindDnsQuestionSectionEnd(dnsQuery, questionCount);
+    const size_t responseMessageSize = questionEnd.value_or(c_dnsHeaderSize);
+    if (responseMessageSize > std::numeric_limits<uint16_t>::max())
+    {
+        return {};
+    }
+
+    std::vector<gsl::byte> response(prefixSize + responseMessageSize);
+    if (protocol == IPPROTO_TCP)
+    {
+        WriteBigEndianUint16(gsl::make_span(response), 0, static_cast<uint16_t>(responseMessageSize));
+    }
+
+    auto responseMessage = gsl::make_span(response).subspan(prefixSize);
+    std::copy_n(dnsQuery.begin(), responseMessageSize, responseMessage.begin());
+
+    // Set QR=1, preserve Opcode and RD, clear AA and TC; set RA=1, Z=0, RCODE=SERVFAIL (2).
+    const uint8_t queryFlagsHi = std::to_integer<uint8_t>(dnsQuery[2]);
+    responseMessage[2] = static_cast<gsl::byte>((queryFlagsHi & c_dnsFlagPreserveOpcodeAndRdMask) | c_dnsFlagQrResponse);
+    responseMessage[3] = static_cast<gsl::byte>(c_dnsFlagRaServFail);
+
+    // If the Question section could not be parsed, clear QDCOUNT so the header-only response stays well-formed.
+    if (!questionEnd.has_value())
+    {
+        WriteBigEndianUint16(responseMessage, 4, 0);
+    }
+
+    // Clear ANCOUNT, NSCOUNT, and ARCOUNT.
+    std::fill_n(responseMessage.begin() + 6, 6, gsl::byte{0});
+
+    return response;
 }
 
 DnsResolver::DnsResolver(wil::unique_socket&& dnsHvsocket, DnsResolverFlags flags) :
@@ -220,7 +361,7 @@ try
 
     // Create the DNS request context
     auto context = std::make_unique<DnsResolver::DnsQueryContext>(
-        requestId, dnsClientIdentifier, [this](_Inout_ DnsResolver::DnsQueryContext* context, _Inout_opt_ DNS_QUERY_RAW_RESULT* queryResults) {
+        requestId, dnsClientIdentifier, dnsBuffer, [this](_Inout_ DnsResolver::DnsQueryContext* context, _Inout_opt_ DNS_QUERY_RAW_RESULT* queryResults) {
             HandleDnsQueryCompletion(context, queryResults);
         });
 
@@ -268,12 +409,37 @@ try
             TraceLoggingValue(requestId, "requestId"),
             TraceLoggingValue(result, "result"),
             TraceLoggingValue("DnsQueryRaw", "executionStep"));
+
+        SendFailureResponse(dnsBuffer, dnsClientIdentifier);
         return;
     }
 
     removeContextOnError.release();
 
     m_allRequestsFinished.ResetEvent();
+}
+CATCH_LOG()
+
+void DnsResolver::SendFailureResponse(gsl::span<const gsl::byte> queryBuffer, const LX_GNS_DNS_CLIENT_IDENTIFIER& dnsClientIdentifier) noexcept
+try
+{
+    auto dnsResponse = BuildServFailResponse(queryBuffer, dnsClientIdentifier.Protocol);
+    // For malformed TCP queries that cannot produce a SERVFAIL payload, send an empty buffer so the Linux
+    // DNS server closes the TCP connection instead of leaving the client hanging indefinitely.
+    if (dnsResponse.empty() && dnsClientIdentifier.Protocol != IPPROTO_TCP)
+    {
+        return;
+    }
+
+    WSL_LOG_DEBUG(
+        "DnsResolver::SendFailureResponse - sending DNS failure response",
+        TraceLoggingValue(dnsResponse.size(), "DNS buffer size"),
+        TraceLoggingValue(dnsClientIdentifier.Protocol == IPPROTO_UDP ? "UDP" : "TCP", "Protocol"),
+        TraceLoggingValue(dnsClientIdentifier.DnsClientId, "DNS client id"));
+
+    m_dnsResponseQueue.submit([this, dnsResponse = std::move(dnsResponse), dnsClientIdentifier]() mutable {
+        m_dnsChannel.SendDnsMessage(gsl::make_span(dnsResponse), dnsClientIdentifier);
+    });
 }
 CATCH_LOG()
 
@@ -334,22 +500,30 @@ try
         m_queriesWithNullResult++;
     }
 
-    if (!m_stopped && queryResults != nullptr && queryResults->queryRawResponse != nullptr)
+    if (!m_stopped)
     {
-        // Copy DNS response buffer
-        std::vector<gsl::byte> dnsResponse(queryResults->queryRawResponseSize);
-        CopyMemory(dnsResponse.data(), queryResults->queryRawResponse, queryResults->queryRawResponseSize);
+        if (queryResults != nullptr && queryResults->queryRawResponse != nullptr && queryResults->queryRawResponseSize > 0)
+        {
+            // Copy DNS response buffer
+            std::vector<gsl::byte> dnsResponse(queryResults->queryRawResponseSize);
+            CopyMemory(dnsResponse.data(), queryResults->queryRawResponse, queryResults->queryRawResponseSize);
 
-        WSL_LOG_DEBUG(
-            "DnsResolver::HandleDnsQueryCompletion - received new DNS response",
-            TraceLoggingValue(dnsResponse.size(), "DNS buffer size"),
-            TraceLoggingValue(queryContext->m_dnsClientIdentifier.Protocol == IPPROTO_UDP ? "UDP" : "TCP", "Protocol"),
-            TraceLoggingValue(queryContext->m_dnsClientIdentifier.DnsClientId, "DNS client id"));
+            WSL_LOG_DEBUG(
+                "DnsResolver::HandleDnsQueryCompletion - received new DNS response",
+                TraceLoggingValue(dnsResponse.size(), "DNS buffer size"),
+                TraceLoggingValue(queryContext->m_dnsClientIdentifier.Protocol == IPPROTO_UDP ? "UDP" : "TCP", "Protocol"),
+                TraceLoggingValue(queryContext->m_dnsClientIdentifier.DnsClientId, "DNS client id"));
 
-        // Schedule the DNS response to be sent to Linux
-        m_dnsResponseQueue.submit([this, dnsResponse = std::move(dnsResponse), dnsClientIdentifier = queryContext->m_dnsClientIdentifier]() mutable {
-            m_dnsChannel.SendDnsMessage(gsl::make_span(dnsResponse), dnsClientIdentifier);
-        });
+            // Schedule the DNS response to be sent to Linux
+            m_dnsResponseQueue.submit(
+                [this, dnsResponse = std::move(dnsResponse), dnsClientIdentifier = queryContext->m_dnsClientIdentifier]() mutable {
+                    m_dnsChannel.SendDnsMessage(gsl::make_span(dnsResponse), dnsClientIdentifier);
+                });
+        }
+        else if (queryResults == nullptr || queryResults->queryStatus != ERROR_CANCELLED)
+        {
+            SendFailureResponse(queryContext->m_queryBuffer, queryContext->m_dnsClientIdentifier);
+        }
     }
 }
 CATCH_LOG()
