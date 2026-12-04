@@ -21,6 +21,10 @@ file(GLOB_RECURSE COMPOSE_SAMPLE_FILES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/samples/compose/*"
 )
 
+add_custom_target(compose-samples SOURCES ${COMPOSE_SAMPLE_FILES})
+set_target_properties(compose-samples PROPERTIES FOLDER samples)
+source_group(TREE "${CMAKE_SOURCE_DIR}/samples/compose" FILES ${COMPOSE_SAMPLE_FILES})
+
 foreach(sample_file IN LISTS COMPOSE_SAMPLE_FILES)
     file(RELATIVE_PATH sample_path "${CMAKE_SOURCE_DIR}/samples/compose" "${sample_file}")
     configure_file("${sample_file}"
