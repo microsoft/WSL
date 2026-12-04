@@ -14,12 +14,15 @@ using wsl::windows::common::io::InitializeFileOffset;
 using wsl::windows::common::io::IOHandleStatus;
 using wsl::windows::common::io::LineBasedReadHandle;
 using wsl::windows::common::io::MultiHandleWait;
+using wsl::windows::common::io::OverlappedHandleRead;
 using wsl::windows::common::io::OverlappedIOHandle;
 using wsl::windows::common::io::OverlappedRead;
 using wsl::windows::common::io::OverlappedReadResult;
+using wsl::windows::common::io::ReadApi;
 using wsl::windows::common::io::ReadHandle;
 using wsl::windows::common::io::ReadNamedPipe;
 using wsl::windows::common::io::ReadSocketMessageHandle;
+using wsl::windows::common::io::UnixSocketRead;
 using wsl::windows::common::io::WriteHandle;
 using wsl::windows::common::io::WriteNamedPipe;
 
@@ -299,117 +302,54 @@ HANDLE EventHandle::GetHandle() const
     return Handle.Get();
 }
 
-// OverlappedRead
+// OverlappedHandleRead
 
-namespace {
-
-bool IsUnixSocket(HANDLE Handle)
-{
-    // N.B. Sockets report FILE_TYPE_PIPE. Any other handle, including a pipe or a socket in a process that hasn't
-    //      initialized Winsock, fails the query.
-    if (GetFileType(Handle) != FILE_TYPE_PIPE)
-    {
-        return false;
-    }
-
-    WSAPROTOCOL_INFOW info{};
-    int length = sizeof(info);
-    return getsockopt(reinterpret_cast<SOCKET>(Handle), SOL_SOCKET, SO_PROTOCOL_INFOW, reinterpret_cast<char*>(&info), &length) != SOCKET_ERROR &&
-           info.iAddressFamily == AF_UNIX;
-}
-
-} // namespace
-
-OverlappedRead::OverlappedRead(HANDLE Handle, Api ReadApi) : m_handle(Handle), m_api(ReadApi), m_unixSocket(IsUnixSocket(Handle))
+OverlappedHandleRead::OverlappedHandleRead(HANDLE Handle, ReadApi Api) : m_handle(Handle), m_api(Api)
 {
     m_overlapped.hEvent = m_event.get();
-    if (m_unixSocket)
-    {
-        THROW_HR_IF(
-            HRESULT_FROM_WIN32(WSAGetLastError()),
-            WSAEventSelect(reinterpret_cast<SOCKET>(m_handle), m_event.get(), FD_READ | FD_CLOSE) == SOCKET_ERROR);
-    }
 }
 
-OverlappedRead::~OverlappedRead()
+OverlappedHandleRead::~OverlappedHandleRead()
 {
     Cancel();
-    if (m_unixSocket)
-    {
-        // Restore blocking mode, which WSAEventSelect cleared, in case the caller continues to use the socket.
-        const auto socket = reinterpret_cast<SOCKET>(m_handle);
-        u_long nonBlocking = 0;
-        LOG_HR_IF(
-            HRESULT_FROM_WIN32(WSAGetLastError()),
-            WSAEventSelect(socket, nullptr, 0) == SOCKET_ERROR || ioctlsocket(socket, FIONBIO, &nonBlocking) == SOCKET_ERROR);
-    }
 }
 
-OverlappedReadResult OverlappedRead::Start(gsl::span<gsl::byte> Buffer, LARGE_INTEGER Offset)
+OverlappedReadResult OverlappedHandleRead::Start(gsl::span<gsl::byte> Buffer, LARGE_INTEGER Offset)
 {
     WI_ASSERT(!m_pending);
 
+    m_event.ResetEvent();
+    m_overlapped.Offset = Offset.LowPart;
+    m_overlapped.OffsetHigh = Offset.HighPart;
+
     DWORD bytesRead{};
     DWORD error{};
-    if (m_unixSocket)
+    if (m_api == ReadApi::WSARecv)
     {
-        const auto socket = reinterpret_cast<SOCKET>(m_handle);
-        const int result = recv(socket, reinterpret_cast<char*>(Buffer.data()), gsl::narrow_cast<int>(Buffer.size()), 0);
-        if (result != SOCKET_ERROR)
+        WSABUF buffer{gsl::narrow_cast<ULONG>(Buffer.size()), reinterpret_cast<CHAR*>(Buffer.data())};
+        DWORD flags = 0;
+        if (WSARecv(reinterpret_cast<SOCKET>(m_handle), &buffer, 1, &bytesRead, &flags, &m_overlapped, nullptr) == 0)
         {
-            return {true, static_cast<DWORD>(result)};
+            return {true, bytesRead};
         }
 
         error = WSAGetLastError();
-        if (error != WSAEWOULDBLOCK)
+        if (error != WSA_IO_PENDING)
         {
             return {true, 0, error};
-        }
-
-        // Once the peer has closed and no data remains, report end of file even if the receive didn't.
-        u_long bytesAvailable = 0;
-        if (ioctlsocket(socket, FIONREAD, &bytesAvailable) == SOCKET_ERROR)
-        {
-            return {true, 0, static_cast<DWORD>(WSAGetLastError())};
-        }
-
-        if (m_peerClosed && bytesAvailable == 0)
-        {
-            return {true, 0};
         }
     }
     else
     {
-        m_event.ResetEvent();
-        m_overlapped.Offset = Offset.LowPart;
-        m_overlapped.OffsetHigh = Offset.HighPart;
-        if (m_api == Api::WSARecv)
+        if (ReadFile(m_handle, Buffer.data(), gsl::narrow_cast<DWORD>(Buffer.size()), &bytesRead, &m_overlapped))
         {
-            WSABUF buffer{gsl::narrow_cast<ULONG>(Buffer.size()), reinterpret_cast<CHAR*>(Buffer.data())};
-            DWORD flags = 0;
-            if (WSARecv(reinterpret_cast<SOCKET>(m_handle), &buffer, 1, &bytesRead, &flags, &m_overlapped, nullptr) == 0)
-            {
-                return {true, bytesRead};
-            }
-
-            error = WSAGetLastError();
-            if (error != WSA_IO_PENDING)
-            {
-                return {true, 0, error};
-            }
+            return {true, bytesRead};
         }
-        else
-        {
-            if (ReadFile(m_handle, Buffer.data(), gsl::narrow_cast<DWORD>(Buffer.size()), &bytesRead, &m_overlapped))
-            {
-                return {true, bytesRead};
-            }
 
-            error = GetLastError();
-            if (error != ERROR_IO_PENDING)
-            {
-                return {true, 0, error};
-            }
+        error = GetLastError();
+        if (error != ERROR_IO_PENDING)
+        {
+            return {true, 0, error};
         }
     }
 
@@ -417,38 +357,13 @@ OverlappedReadResult OverlappedRead::Start(gsl::span<gsl::byte> Buffer, LARGE_IN
     return {};
 }
 
-OverlappedReadResult OverlappedRead::Finish()
+OverlappedReadResult OverlappedHandleRead::Finish()
 {
     WI_ASSERT(m_pending);
 
     m_pending = false;
-    if (m_unixSocket)
-    {
-        // N.B. This also resets the event. FD_READ is signaled again after a receive leaves data buffered.
-        WSANETWORKEVENTS networkEvents{};
-        if (WSAEnumNetworkEvents(reinterpret_cast<SOCKET>(m_handle), m_event.get(), &networkEvents) == SOCKET_ERROR)
-        {
-            return {true, 0, static_cast<DWORD>(WSAGetLastError())};
-        }
-
-        if (WI_IsFlagSet(networkEvents.lNetworkEvents, FD_CLOSE))
-        {
-            // An abortive close discards the peer's data, so it's reported as an error.
-            const auto error = static_cast<DWORD>(networkEvents.iErrorCode[FD_CLOSE_BIT]);
-            if (error != 0)
-            {
-                return {true, 0, error};
-            }
-
-            m_peerClosed = true;
-        }
-
-        // Data may now be available, so the caller starts another read.
-        return {};
-    }
-
     DWORD bytesRead{};
-    if (m_api == Api::WSARecv)
+    if (m_api == ReadApi::WSARecv)
     {
         DWORD flags{};
         if (!WSAGetOverlappedResult(reinterpret_cast<SOCKET>(m_handle), &m_overlapped, &bytesRead, FALSE, &flags))
@@ -464,7 +379,7 @@ OverlappedReadResult OverlappedRead::Finish()
     return {true, bytesRead};
 }
 
-DWORD OverlappedRead::Cancel() noexcept
+DWORD OverlappedHandleRead::Cancel() noexcept
 {
     if (!m_pending)
     {
@@ -472,12 +387,7 @@ DWORD OverlappedRead::Cancel() noexcept
     }
 
     m_pending = false;
-    if (m_unixSocket)
-    {
-        return 0;
-    }
-
-    if (m_api == Api::WSARecv)
+    if (m_api == ReadApi::WSARecv)
     {
         return CancelPendingIo(reinterpret_cast<SOCKET>(m_handle), m_overlapped);
     }
@@ -485,11 +395,136 @@ DWORD OverlappedRead::Cancel() noexcept
     return CancelPendingIo(m_handle, m_overlapped);
 }
 
-HANDLE OverlappedRead::GetEvent() const noexcept
+HANDLE OverlappedHandleRead::GetEvent() const noexcept
 {
     return m_event.get();
 }
 
+// UnixSocketRead
+
+UnixSocketRead::UnixSocketRead(SOCKET Socket) : m_socket(Socket)
+{
+    THROW_HR_IF(HRESULT_FROM_WIN32(WSAGetLastError()), WSAEventSelect(m_socket, m_event.get(), FD_READ | FD_CLOSE) == SOCKET_ERROR);
+}
+
+UnixSocketRead::~UnixSocketRead()
+{
+    // Restore blocking mode, which WSAEventSelect cleared, in case the caller continues to use the socket.
+    u_long nonBlocking = 0;
+    LOG_HR_IF(
+        HRESULT_FROM_WIN32(WSAGetLastError()),
+        WSAEventSelect(m_socket, nullptr, 0) == SOCKET_ERROR || ioctlsocket(m_socket, FIONBIO, &nonBlocking) == SOCKET_ERROR);
+}
+
+OverlappedReadResult UnixSocketRead::Start(gsl::span<gsl::byte> Buffer, LARGE_INTEGER)
+{
+    const int result = recv(m_socket, reinterpret_cast<char*>(Buffer.data()), gsl::narrow_cast<int>(Buffer.size()), 0);
+    if (result != SOCKET_ERROR)
+    {
+        return {true, static_cast<DWORD>(result)};
+    }
+
+    const auto error = static_cast<DWORD>(WSAGetLastError());
+    if (error != WSAEWOULDBLOCK)
+    {
+        return {true, 0, error};
+    }
+
+    // Once the peer has closed and no data remains, report end of file even if the receive didn't.
+    u_long bytesAvailable = 0;
+    if (ioctlsocket(m_socket, FIONREAD, &bytesAvailable) == SOCKET_ERROR)
+    {
+        return {true, 0, static_cast<DWORD>(WSAGetLastError())};
+    }
+
+    if (m_peerClosed && bytesAvailable == 0)
+    {
+        return {true, 0};
+    }
+
+    return {};
+}
+
+OverlappedReadResult UnixSocketRead::Finish()
+{
+    // N.B. This also resets the event. FD_READ is signaled again after a receive leaves data buffered.
+    WSANETWORKEVENTS networkEvents{};
+    if (WSAEnumNetworkEvents(m_socket, m_event.get(), &networkEvents) == SOCKET_ERROR)
+    {
+        return {true, 0, static_cast<DWORD>(WSAGetLastError())};
+    }
+
+    if (WI_IsFlagSet(networkEvents.lNetworkEvents, FD_CLOSE))
+    {
+        // An abortive close discards the peer's data, so it's reported as an error.
+        const auto error = static_cast<DWORD>(networkEvents.iErrorCode[FD_CLOSE_BIT]);
+        if (error != 0)
+        {
+            return {true, 0, error};
+        }
+
+        m_peerClosed = true;
+    }
+
+    // Data may now be available, so the caller starts another read.
+    return {};
+}
+
+DWORD UnixSocketRead::Cancel() noexcept
+{
+    // No receive is ever left pending, so there's nothing to cancel.
+    return 0;
+}
+
+HANDLE UnixSocketRead::GetEvent() const noexcept
+{
+    return m_event.get();
+}
+
+// OverlappedRead
+
+OverlappedRead::OverlappedRead(HANDLE Handle, ReadApi Api) : m_reader(CreateReader(Handle, Api))
+{
+}
+
+OverlappedRead::Reader OverlappedRead::CreateReader(HANDLE Handle, ReadApi Api)
+{
+    // N.B. Sockets report FILE_TYPE_PIPE. Any other handle, including a pipe or a socket in a process that hasn't
+    //      initialized Winsock, fails the query.
+    if (GetFileType(Handle) == FILE_TYPE_PIPE)
+    {
+        WSAPROTOCOL_INFOW info{};
+        int length = sizeof(info);
+        const auto socket = reinterpret_cast<SOCKET>(Handle);
+        if (getsockopt(socket, SOL_SOCKET, SO_PROTOCOL_INFOW, reinterpret_cast<char*>(&info), &length) != SOCKET_ERROR &&
+            info.iAddressFamily == AF_UNIX)
+        {
+            return Reader{std::in_place_type<UnixSocketRead>, socket};
+        }
+    }
+
+    return Reader{std::in_place_type<OverlappedHandleRead>, Handle, Api};
+}
+
+OverlappedReadResult OverlappedRead::Start(gsl::span<gsl::byte> Buffer, LARGE_INTEGER Offset)
+{
+    return std::visit([&](auto& reader) { return reader.Start(Buffer, Offset); }, m_reader);
+}
+
+OverlappedReadResult OverlappedRead::Finish()
+{
+    return std::visit([](auto& reader) { return reader.Finish(); }, m_reader);
+}
+
+DWORD OverlappedRead::Cancel() noexcept
+{
+    return std::visit([](auto& reader) noexcept { return reader.Cancel(); }, m_reader);
+}
+
+HANDLE OverlappedRead::GetEvent() const noexcept
+{
+    return std::visit([](const auto& reader) noexcept { return reader.GetEvent(); }, m_reader);
+}
 // ReadHandle
 
 ReadHandle::ReadHandle(HandleWrapper&& MovedHandle, std::function<void(const gsl::span<char>& Buffer)>&& OnRead) :
@@ -896,11 +931,7 @@ ReadSocketMessageHandle::ReadSocketMessageHandle(
     std::vector<gsl::byte>& Buffer,
     std::vector<gsl::byte>& PendingBytes,
     std::function<void(const gsl::span<gsl::byte>& Message)>&& OnMessage) :
-    Socket(std::move(MovedSocket)),
-    Buffer(Buffer),
-    PendingBytes(PendingBytes),
-    OnMessage(std::move(OnMessage)),
-    Read(Socket.Get(), OverlappedRead::Api::WSARecv)
+    Socket(std::move(MovedSocket)), Buffer(Buffer), PendingBytes(PendingBytes), OnMessage(std::move(OnMessage)), Read(Socket.Get(), ReadApi::WSARecv)
 {
     if (Buffer.size() < sizeof(MESSAGE_HEADER))
     {

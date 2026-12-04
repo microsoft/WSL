@@ -125,27 +125,70 @@ struct OverlappedReadResult
     DWORD Error = ERROR_SUCCESS;
 };
 
-// Reads a handle with overlapped I/O, one read at a time. While a read is pending, wait for GetEvent() and then call
-// Finish().
+// The API that a read is issued with, which determines the errors that are reported.
+enum class ReadApi
+{
+    ReadFile,
+    WSARecv
+};
+
+// Reads a handle with an overlapped ReadFile or WSARecv, one read at a time.
+class OverlappedHandleRead
+{
+public:
+    NON_COPYABLE(OverlappedHandleRead);
+    NON_MOVABLE(OverlappedHandleRead);
+
+    OverlappedHandleRead(HANDLE Handle, ReadApi Api);
+    ~OverlappedHandleRead();
+
+    OverlappedReadResult Start(gsl::span<gsl::byte> Buffer, LARGE_INTEGER Offset);
+    OverlappedReadResult Finish();
+    DWORD Cancel() noexcept;
+    HANDLE GetEvent() const noexcept;
+
+private:
+    HANDLE m_handle{};
+    ReadApi m_api{};
+    wil::unique_event m_event{wil::EventOptions::ManualReset};
+    OVERLAPPED m_overlapped{};
+    bool m_pending = false;
+};
+
+// Reads an AF_UNIX socket without leaving a receive pending: it waits for FD_READ or FD_CLOSE, then reads without
+// blocking.
 //
-// N.B. afunix.sys can leave a pending receive incomplete forever when it races with the peer's shutdown, so an AF_UNIX
-//      socket is instead read without blocking once FD_READ or FD_CLOSE is signaled. The socket is non-blocking until
-//      this is destroyed, so synchronous sends on it can fail with WSAEWOULDBLOCK in the meantime.
+// N.B. afunix.sys can leave a pending receive incomplete forever when it races with the peer's shutdown. The socket is
+//      non-blocking until this is destroyed, so synchronous sends on it can fail with WSAEWOULDBLOCK in the meantime.
+class UnixSocketRead
+{
+public:
+    NON_COPYABLE(UnixSocketRead);
+    NON_MOVABLE(UnixSocketRead);
+
+    explicit UnixSocketRead(SOCKET Socket);
+    ~UnixSocketRead();
+
+    OverlappedReadResult Start(gsl::span<gsl::byte> Buffer, LARGE_INTEGER Offset);
+    OverlappedReadResult Finish();
+    DWORD Cancel() noexcept;
+    HANDLE GetEvent() const noexcept;
+
+private:
+    SOCKET m_socket{};
+    wil::unique_event m_event{wil::EventOptions::ManualReset};
+    bool m_peerClosed = false;
+};
+
+// Reads a handle one read at a time. While a read is pending, wait for GetEvent() and then call Finish(). AF_UNIX
+// sockets are read with UnixSocketRead, and other handles with OverlappedHandleRead.
 class OverlappedRead
 {
 public:
     NON_COPYABLE(OverlappedRead);
     NON_MOVABLE(OverlappedRead);
 
-    // The API that reads are issued with, which determines the errors that are reported.
-    enum class Api
-    {
-        ReadFile,
-        WSARecv
-    };
-
-    explicit OverlappedRead(HANDLE Handle, Api ReadApi = Api::ReadFile);
-    ~OverlappedRead();
+    explicit OverlappedRead(HANDLE Handle, ReadApi Api = ReadApi::ReadFile);
 
     OverlappedReadResult Start(gsl::span<gsl::byte> Buffer, LARGE_INTEGER Offset = {});
     OverlappedReadResult Finish();
@@ -156,15 +199,12 @@ public:
     HANDLE GetEvent() const noexcept;
 
 private:
-    HANDLE m_handle{};
-    Api m_api{};
-    wil::unique_event m_event{wil::EventOptions::ManualReset};
-    OVERLAPPED m_overlapped{};
-    bool m_pending = false;
-    bool m_unixSocket = false;
-    bool m_peerClosed = false;
-};
+    using Reader = std::variant<OverlappedHandleRead, UnixSocketRead>;
 
+    static Reader CreateReader(HANDLE Handle, ReadApi Api);
+
+    Reader m_reader;
+};
 class ReadHandle : public OverlappedIOHandle
 {
 public:
