@@ -392,3 +392,19 @@ void RoutingTable::RemoveAll(int addressFamily)
         ModifyRoute(route, Remove);
     }
 }
+
+void RoutingTable::AddLocalIpv4HostRoute(const std::string& address, int interfaceIndex)
+{
+    const Address destination{AF_INET, 32, address};
+    const Route route{AF_INET, {}, interfaceIndex, false, destination, 0};
+    struct Message : RouteMessage
+    {
+        utils::AddressAttribute<in_addr> destination;
+    } __attribute__((packed));
+
+    SendMessage<Message>(route, RTM_NEWROUTE, NLM_F_CREATE | NLM_F_EXCL, [&](Message& message) {
+        message.route.rtm_type = RTN_LOCAL;
+        message.route.rtm_scope = RT_SCOPE_HOST;
+        utils::InitializeAddressAttribute<in_addr>(message.destination, destination, RTA_DST);
+    });
+}

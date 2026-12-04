@@ -63,6 +63,7 @@ Abstract:
 #include "message.h"
 #include "binfmt.h"
 #include "address.h"
+#include "RoutingTable.h"
 #include "SocketChannel.h"
 #include "WslDistributionConfig.h"
 
@@ -3394,6 +3395,17 @@ try
         if (SetEphemeralPortRange(NetworkingConfiguration->EphemeralPortRangeStart, NetworkingConfiguration->EphemeralPortRangeEnd) < 0)
         {
             return -1;
+        }
+
+        if (Config.NetworkingMode == LxMiniInitNetworkingModeConsomme && if_nametoindex(LX_INIT_LOOPBACK_DEVICE_NAME) != 0)
+        {
+            try
+            {
+                const auto LoopbackIndex = if_nametoindex("lo");
+                THROW_LAST_ERROR_IF(LoopbackIndex == 0);
+                RoutingTable{RT_TABLE_LOCAL}.AddLocalIpv4HostRoute("127.0.0.2", LoopbackIndex);
+            }
+            CATCH_LOG()
         }
 
         if (ConfigMessage->EntropySize > 0)
