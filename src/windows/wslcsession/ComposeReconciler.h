@@ -3,6 +3,7 @@
 #pragma once
 
 #include "ComposeCancellation.h"
+#include "ComposeDiscovery.h"
 #include "ComposeSpec.h"
 #include "ExecutionContext.h"
 #include "wslc.h"

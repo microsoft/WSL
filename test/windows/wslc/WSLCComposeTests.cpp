@@ -727,6 +727,56 @@ class WSLCComposeTests
         }
     }
 
+    TEST_METHOD(ComposeContainerLifecycleIgnoresUnrelatedNetworkMetadata)
+    {
+        const std::string projectKey{"compose-container-only"};
+        const auto networkName = projectKey + "_default";
+        const std::array labels{WSLCLabel{.Key = "com.microsoft.wslc.compose.project", .Value = projectKey.c_str()}};
+        WSLCNetworkOptions options{};
+        options.Name = networkName.c_str();
+        options.Labels = labels.data();
+        options.LabelsCount = gsl::narrow<ULONG>(labels.size());
+        VERIFY_SUCCEEDED(m_defaultSession->CreateNetwork(&options, nullptr));
+        auto cleanup = wil::scope_exit([&] { LOG_IF_FAILED(m_defaultSession->DeleteNetwork(networkName.c_str())); });
+
+        WSLCContainerLauncher launcher("alpine:latest", projectKey + "-service", {"/bin/sleep", "99999"}, {}, "host");
+        launcher.AddLabel("com.microsoft.wslc.compose.project", projectKey);
+        launcher.AddLabel("com.microsoft.wslc.compose.service", "service");
+        launcher.AddLabel("com.microsoft.wslc.compose.container-number", "1");
+        launcher.AddLabel("com.microsoft.wslc.compose.metadata-version", "1");
+        auto container = launcher.Create(*m_defaultSession);
+
+        ComposeRequestStorage startRequest{projectKey, WSLCComposeActionStart};
+        const auto started = ExecuteCompose(*m_defaultSession, startRequest);
+        VERIFY_ARE_EQUAL(1u, started.value.AffectedContainersCount);
+        VERIFY_ARE_EQUAL(WslcContainerStateRunning, started.value.AffectedContainers[0].State);
+        VERIFY_ARE_EQUAL(container.Id(), std::string{started.value.AffectedContainers[0].Id});
+
+        ComposeRequestStorage attachRequest{projectKey, WSLCComposeActionAttach};
+        auto progress = Microsoft::WRL::Make<TestComposeProgressCallback>();
+        THROW_IF_NULL_ALLOC(progress.Get());
+        const auto attached = ExecuteCompose(*m_defaultSession, attachRequest, progress.Get());
+        VERIFY_ARE_EQUAL(1u, attached.value.AffectedContainersCount);
+        VERIFY_ARE_EQUAL(size_t{1}, progress->StreamCount());
+
+        ComposeRequestStorage stopRequest{projectKey, WSLCComposeActionStop};
+        stopRequest.SetStopTimeout(0);
+        const auto stopped = ExecuteCompose(*m_defaultSession, stopRequest);
+        VERIFY_ARE_EQUAL(1u, stopped.value.AffectedContainersCount);
+        VERIFY_ARE_EQUAL(WslcContainerStateExited, stopped.value.AffectedContainers[0].State);
+
+        ComposeRequestStorage removeRequest{projectKey, WSLCComposeActionRemove};
+        const auto removed = ExecuteCompose(*m_defaultSession, removeRequest);
+        VERIFY_ARE_EQUAL(1u, removed.value.AffectedContainersCount);
+        VERIFY_ARE_EQUAL(WslcContainerStateDeleted, removed.value.AffectedContainers[0].State);
+
+        wil::unique_cotaskmem_ansistring output;
+        VERIFY_SUCCEEDED(m_defaultSession->InspectNetwork(networkName.c_str(), &output));
+        const auto network = wsl::shared::FromJson<wsl::windows::common::wslc_schema::Network>(output.get());
+        VERIFY_ARE_EQUAL(projectKey, network.Labels.at("com.microsoft.wslc.compose.project"));
+        VERIFY_IS_FALSE(network.Labels.contains("com.microsoft.wslc.compose.metadata-version"));
+    }
+
     TEST_METHOD(ComposeNetworkCollisionRejectedBeforeMutation)
     {
         const std::string projectName{"compose-network-collision"};
@@ -795,6 +845,107 @@ class WSLCComposeTests
             wil::com_ptr<IWSLCContainer> container;
             VERIFY_ARE_EQUAL(WSLC_E_CONTAINER_NOT_FOUND, m_defaultSession->OpenContainer(containerName.c_str(), &container));
         }
+    }
+
+    TEST_METHOD(ComposeCreateRediscoversAnUncachedNetworkOnlyProject)
+    {
+        WSADATA wsaData{};
+        THROW_IF_WIN32_ERROR(WSAStartup(MAKEWORD(2, 2), &wsaData));
+        auto winsockCleanup = wil::scope_exit([] { WSACleanup(); });
+        const std::string projectKey{"compose-network-only-discovery"};
+        const auto projectPath = std::filesystem::current_path() / projectKey;
+        const auto composePath = projectPath / "compose.yaml";
+        const auto networkName = projectKey + "_default";
+        const auto containerName = projectKey + "-service-1";
+        VERIFY_IS_TRUE(std::filesystem::create_directory(projectPath));
+        auto cleanup = wil::scope_exit([&] {
+            wil::com_ptr<IWSLCContainer> container;
+            if (SUCCEEDED(m_defaultSession->OpenContainer(containerName.c_str(), &container)))
+            {
+                LOG_IF_FAILED(container->Delete(WSLCDeleteFlagsForce));
+            }
+            LOG_IF_FAILED(wil::ResultFromException([&] {
+                wsl::windows::common::WSLCProcessLauncher launcher("/usr/bin/docker", {"/usr/bin/docker", "network", "rm", networkName});
+                launcher.Launch(*m_defaultSession).WaitAndCaptureOutput(c_waitTimeoutMs);
+            }));
+            std::error_code error;
+            std::filesystem::remove_all(projectPath, error);
+        });
+        const auto runDocker = [&](const std::vector<std::string>& arguments) {
+            wsl::windows::common::WSLCProcessLauncher launcher("/usr/bin/docker", arguments);
+            const auto result = launcher.Launch(*m_defaultSession).WaitAndCaptureOutput(c_waitTimeoutMs);
+            VERIFY_ARE_EQUAL(0, result.Code);
+            return result.Output.at(1);
+        };
+        runDocker(
+            {"/usr/bin/docker",
+             "network",
+             "create",
+             "--label",
+             "com.microsoft.wslc.compose.project=" + projectKey,
+             "--label",
+             "com.microsoft.wslc.compose.network=default",
+             "--label",
+             "com.microsoft.wslc.compose.metadata-version=1",
+             networkName});
+        const auto before = nlohmann::json::parse(runDocker({"/usr/bin/docker", "network", "inspect", networkName}));
+        WriteFileContent(composePath, "services:\n  service:\n    image: alpine:latest\n");
+        ComposeRequestStorage create{composePath, WSLCComposeActionCreate};
+        const auto result = ExecuteCompose(*m_defaultSession, create);
+        VERIFY_ARE_EQUAL(1u, result.value.AffectedContainersCount);
+        VERIFY_ARE_EQUAL(WslcContainerStateCreated, result.value.AffectedContainers[0].State);
+        const auto after = nlohmann::json::parse(runDocker({"/usr/bin/docker", "network", "inspect", networkName}));
+        VERIFY_ARE_NOT_EQUAL(before.at(0).at("Id").get<std::string>(), after.at(0).at("Id").get<std::string>());
+        VERIFY_ARE_EQUAL(projectKey, after.at(0).at("Labels").at("com.microsoft.wslc.compose.project").get<std::string>());
+    }
+
+    TEST_METHOD(ComposeContainerNameCollisionPreservesExistingProject)
+    {
+        const std::string projectKey{"compose-container-collision"};
+        const auto projectPath = std::filesystem::current_path() / projectKey;
+        const auto composePath = projectPath / "compose.yaml";
+        const auto originalName = projectKey + "-original-1";
+        const auto incomingName = projectKey + "-incoming-1";
+        const auto networkName = projectKey + "_default";
+        VERIFY_IS_TRUE(std::filesystem::create_directory(projectPath));
+        auto cleanup = wil::scope_exit([&] {
+            wil::com_ptr<IWSLCContainer> container;
+            if (SUCCEEDED(m_defaultSession->OpenContainer(originalName.c_str(), &container)))
+            {
+                LOG_IF_FAILED(container->Delete(WSLCDeleteFlagsForce));
+            }
+            LOG_IF_FAILED(m_defaultSession->DeleteNetwork(networkName.c_str()));
+            std::error_code error;
+            std::filesystem::remove_all(projectPath, error);
+        });
+        WriteFileContent(composePath, "services:\n  original:\n    image: alpine:latest\n    command: [sleep, '99999']\n");
+        ComposeRequestStorage initial{composePath, WSLCComposeActionUp};
+        const auto original = ExecuteCompose(*m_defaultSession, initial);
+        VERIFY_ARE_EQUAL(1u, original.value.AffectedContainersCount);
+
+        WSLCContainerLauncher launcher("alpine:latest", incomingName, {"/bin/sleep", "99999"});
+        auto foreign = launcher.Create(*m_defaultSession);
+        const auto foreignId = foreign.Id();
+        wil::unique_cotaskmem_ansistring originalNetwork;
+        VERIFY_SUCCEEDED(m_defaultSession->InspectNetwork(networkName.c_str(), &originalNetwork));
+        const auto network = wsl::shared::FromJson<wsl::windows::common::wslc_schema::Network>(originalNetwork.get());
+
+        WriteFileContent(composePath, "services:\n  incoming:\n    image: alpine:latest\n");
+        ComposeRequestStorage replacement{composePath, WSLCComposeActionUp};
+        const auto rejected = WaitForCompose(*m_defaultSession, replacement);
+        VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), rejected.value.Result);
+        VERIFY_ARE_EQUAL(0u, rejected.value.AffectedContainersCount);
+
+        wil::com_ptr<IWSLCContainer> retained;
+        VERIFY_SUCCEEDED(m_defaultSession->OpenContainer(original.value.AffectedContainers[0].Id, &retained));
+        WSLCContainerState state{};
+        VERIFY_SUCCEEDED(retained->GetState(&state));
+        VERIFY_ARE_EQUAL(WslcContainerStateRunning, state);
+        VERIFY_ARE_EQUAL(foreignId, foreign.Id());
+        VERIFY_ARE_EQUAL(WslcContainerStateCreated, foreign.State());
+        wil::unique_cotaskmem_ansistring retainedNetwork;
+        VERIFY_SUCCEEDED(m_defaultSession->InspectNetwork(networkName.c_str(), &retainedNetwork));
+        VERIFY_ARE_EQUAL(network.Id, wsl::shared::FromJson<wsl::windows::common::wslc_schema::Network>(retainedNetwork.get()).Id);
     }
 
     TEST_METHOD(ComposeEmptyServiceNameValidatedBeforeMutation)
