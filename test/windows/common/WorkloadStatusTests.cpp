@@ -346,6 +346,7 @@ class MachineWideWorkloadStatusTests
         WSLCSessionSettings settings{};
         settings.DisplayName = L"wsl-workload-status-persistent-idle-test";
         settings.StoragePath = storagePath.c_str();
+        settings.MaximumStorageSizeMb = 1024 * 20;
         settings.CpuCount = 1;
         settings.MemoryMb = 2048;
         settings.BootTimeoutMs = 30 * 1000;
