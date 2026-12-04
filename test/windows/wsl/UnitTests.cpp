@@ -26,9 +26,11 @@ Abstract:
 #include "lxinitshared.h"
 #include "svccomm.hpp"
 #include "relay.hpp"
+#include "UnixSocketRelay.h"
 #include "ConsoleState.h"
 #include "lxfsshares.h"
 #include <userenv.h>
+#include <afunix.h>
 #include <nlohmann/json.hpp>
 #include "Distribution.h"
 #include "WslCoreConfigInterface.h"
@@ -8836,6 +8838,95 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             {
                 VERIFY_IS_TRUE(fired[i]);
             }
+        }
+    }
+
+    TEST_METHOD(UnixSocketReadHandle)
+    {
+        int socketIndex = 0;
+        auto makeUnixSocketPair = [&socketIndex]() {
+            const auto path = std::filesystem::temp_directory_path() /
+                              std::format(L"wsl-unix-relay-{}-{}.sock", GetCurrentProcessId(), socketIndex++);
+
+            std::filesystem::remove(path);
+            auto cleanup = wil::scope_exit([&path]() {
+                std::error_code error;
+                std::filesystem::remove(path, error);
+            });
+
+            SOCKADDR_UN address{};
+            address.sun_family = AF_UNIX;
+            VERIFY_ARE_EQUAL(strcpy_s(address.sun_path, path.string().c_str()), 0);
+
+            wil::unique_socket listenSocket{WSASocket(AF_UNIX, SOCK_STREAM, 0, nullptr, 0, WSA_FLAG_OVERLAPPED)};
+            THROW_LAST_ERROR_IF(!listenSocket);
+            THROW_LAST_ERROR_IF(bind(listenSocket.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR);
+            THROW_LAST_ERROR_IF(listen(listenSocket.get(), 1) == SOCKET_ERROR);
+
+            wil::unique_socket clientSocket{WSASocket(AF_UNIX, SOCK_STREAM, 0, nullptr, 0, WSA_FLAG_OVERLAPPED)};
+            THROW_LAST_ERROR_IF(!clientSocket);
+            THROW_LAST_ERROR_IF(connect(clientSocket.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR);
+
+            wil::unique_socket serverSocket{accept(listenSocket.get(), nullptr, nullptr)};
+            THROW_LAST_ERROR_IF(!serverSocket);
+
+            return std::make_pair(std::move(clientSocket), std::move(serverSocket));
+        };
+
+        // Reads the socket until the handle completes, running peerAction after the handle has selected its events.
+        auto readUntilClosed = [](wil::unique_socket&& socket, auto&& peerAction) {
+            std::string received;
+            wsl::windows::common::io::MultiHandleWait io;
+            io.AddHandle(std::make_unique<wsl::windows::common::relay::UnixSocketReadHandle>(
+                wsl::windows::common::io::HandleWrapper{std::move(socket)},
+                [&received](const gsl::span<char>& buffer) { received.append(buffer.data(), buffer.size()); }));
+
+            std::thread peer(std::forward<decltype(peerAction)>(peerAction));
+            auto joinPeer = wil::scope_exit([&peer]() { peer.join(); });
+
+            VERIFY_IS_TRUE(io.Run(std::chrono::seconds(60)));
+            return received;
+        };
+
+        // Scenario 1: data the peer sent before shutting down is delivered before end of file.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            VERIFY_ARE_EQUAL(send(client.get(), "first", 5, 0), 5);
+            VERIFY_ARE_EQUAL(shutdown(client.get(), SD_SEND), 0);
+
+            VERIFY_ARE_EQUAL(readUntilClosed(std::move(server), []() {}), std::string{"first"});
+        }
+
+        // Scenario 2: a peer that closed without sending data completes the handle.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            client.reset();
+
+            VERIFY_ARE_EQUAL(readUntilClosed(std::move(server), []() {}), std::string{});
+        }
+
+        // Scenario 3: a peer that sends and closes while the handle waits completes it.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            auto peer = [client = std::move(client)]() mutable {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                VERIFY_ARE_EQUAL(send(client.get(), "second", 6, 0), 6);
+                client.reset();
+            };
+
+            VERIFY_ARE_EQUAL(readUntilClosed(std::move(server), std::move(peer)), std::string{"second"});
+        }
+
+        // Scenario 4: an abortive close is reported as an error.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            auto peer = [client = std::move(client)]() mutable {
+                LINGER linger{1, 0};
+                VERIFY_ARE_EQUAL(setsockopt(client.get(), SOL_SOCKET, SO_LINGER, reinterpret_cast<char*>(&linger), sizeof(linger)), 0);
+                client.reset();
+            };
+
+            VERIFY_ARE_EQUAL(wil::ResultFromException([&]() { readUntilClosed(std::move(server), std::move(peer)); }), HRESULT_FROM_WIN32(WSAECONNABORTED));
         }
     }
 

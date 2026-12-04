@@ -286,37 +286,64 @@ void CreateProcessVmMode(_In_ const wsl::windows::common::GuestConnector& Connec
                 Sockets[Index] = Arguments->Connector.Connect(Params->Port);
             }
 
-            // Clean up relay threads.
+            // Clean up the relay thread.
             //
             // N.B. This must be declared before the stdin / stdout / stderr handles so they go out of scope first.
-            std::vector<std::thread> Relays;
-            auto CancelIo = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&Relays] {
-                for (auto& Relay : Relays)
+            std::thread Relay;
+            auto CancelIo = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&Relay] {
+                if (Relay.joinable())
                 {
-                    if (Relay.joinable())
-                    {
-                        Relay.join();
-                    }
+                    Relay.join();
                 }
             });
 
-            // If a pseudoconsole is not being used, create hvsocket / pipe relays.
+            // If a pseudoconsole is not being used, relay the sockets to pipes on a single thread.
             wil::unique_handle StdIn{reinterpret_cast<HANDLE>(Sockets[0].release())};
             wil::unique_handle StdOut{reinterpret_cast<HANDLE>(Sockets[1].release())};
             wil::unique_handle StdErr{reinterpret_cast<HANDLE>(Sockets[2].release())};
             if (Parsed.CreatePseudoconsole == FALSE)
             {
+                using wsl::windows::common::io::HandleWrapper;
+                using wsl::windows::common::io::MultiHandleWait;
+
+                // N.B. Log a failed relay without ending the others, as when each relay had its own thread.
+                auto LogError = []() { LOG_CAUGHT_EXCEPTION(); };
+
+                MultiHandleWait Io;
                 auto Pipe = wsl::windows::common::wslutil::OpenAnonymousPipe(0, false, true);
-                Relays.push_back(wsl::windows::common::relay::CreateSocketThread(std::move(StdIn), wil::unique_handle{Pipe.second.release()}));
+                Io.AddHandle(
+                    wsl::windows::common::relay::CreateSocketRelayHandle(HandleWrapper{std::move(StdIn)}, HandleWrapper{std::move(Pipe.second)}),
+                    MultiHandleWait::None,
+                    LogError);
+
                 StdIn.reset(Pipe.first.release());
 
                 Pipe = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
-                Relays.push_back(wsl::windows::common::relay::CreateThread(wil::unique_handle{Pipe.first.release()}, std::move(StdOut)));
+                Io.AddHandle(
+                    std::make_unique<wsl::windows::common::io::RelayHandle<>>(
+                        HandleWrapper{std::move(Pipe.first)}, HandleWrapper{std::move(StdOut)}),
+                    MultiHandleWait::None,
+                    LogError);
+
                 StdOut.reset(Pipe.second.release());
 
                 Pipe = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
-                Relays.push_back(wsl::windows::common::relay::CreateThread(wil::unique_handle{Pipe.first.release()}, std::move(StdErr)));
+                Io.AddHandle(
+                    std::make_unique<wsl::windows::common::io::RelayHandle<>>(
+                        HandleWrapper{std::move(Pipe.first)}, HandleWrapper{std::move(StdErr)}),
+                    MultiHandleWait::None,
+                    LogError);
+
                 StdErr.reset(Pipe.second.release());
+
+                Relay = std::thread([Io = std::move(Io)]() mutable {
+                    try
+                    {
+                        wsl::windows::common::wslutil::SetThreadDescription(L"Interop IO Relay");
+                        Io.Run({});
+                    }
+                    CATCH_LOG()
+                });
             }
 
             // Launch the process and write the status via the control channel.
