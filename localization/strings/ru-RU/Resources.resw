@@ -1186,6 +1186,10 @@
   <data name="MessageConfigVirtio9pDisabled" xml:space="preserve">
     <value>wsl2.virtio9p отключен, выполняется возврат к 9p с использованием транспорта vsock.</value>
   </data>
+  <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
+    <value>experimental.memoryPageSize=small не поддерживается в этой версии Windows. Используется medium.</value>
+    <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
+  </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
     <value>Сетевой режим Consomme не поддерживается, если параметр wsl2.virtio отключен; выполняется переход к networkingMode {}.</value>
     <comment>{Locked="wsl2.virtio"}{Locked="Consomme"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1282,6 +1286,10 @@
   </data>
   <data name="Settings_AutoMemoryReclaim.Header" xml:space="preserve">
     <value>Автоматическое освобождение памяти</value>
+  </data>
+  <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
+    <value>Выберите размер резервной страницы узла виртуальной машины. Значение small по умолчанию сохраняет существующее поведение памяти. Установка experimental.memoryPageSize в значение medium использует резервные страницы размером 2 МиБ и может повысить производительность за счет роста потребления памяти узла и задержки выделения. Значение large зарезервировано для будущей поддержки и сейчас не принимается.</value>
+    <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
     <value>Автоматически освобождает кэшированную память после обнаружения использования процессора в режиме ожидания. Задайте постепенный режим для медленного выпуска и отбрасывание кэша для мгновенного освобождения кэшированной памяти.</value>

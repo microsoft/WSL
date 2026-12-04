@@ -1185,6 +1185,10 @@ Windows 版本： {}</value>
   <data name="MessageConfigVirtio9pDisabled" xml:space="preserve">
     <value>已停用 wsl2.virtio9p，退回到使用 vsock 傳輸的 9p。</value>
   </data>
+  <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
+    <value>experimental.memoryPageSize=small is not supported on this version of Windows; falling back to medium.</value>
+    <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
+  </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
     <value>停用 wsl2.virtio 時不支援 Consomme 網路;回到 networkingMode {}。</value>
     <comment>{Locked="wsl2.virtio"}{Locked="Consomme"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1281,6 +1285,10 @@ Windows 版本： {}</value>
   </data>
   <data name="Settings_AutoMemoryReclaim.Header" xml:space="preserve">
     <value>自動記憶體回收</value>
+  </data>
+  <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
+    <value>選擇虛擬機器主機備份頁面大小。預設 small 值會保留現有的記憶體行為。將 experimental.memoryPageSize 設定為 medium 會使用 2 MiB 備份頁面，而且可能會改善效能，但會增加主機記憶體使用量和配置延遲。large 值已保留供未來支援使用，目前不接受。</value>
+    <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
     <value>偵測到閑置 CPU 使用量後，自動釋放快取的記憶體。設定為緩時釋放的漸進式，以及快取記憶體的即時釋放投遞。</value>
