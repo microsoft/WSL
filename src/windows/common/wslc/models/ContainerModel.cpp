@@ -229,32 +229,35 @@ std::optional<std::wstring> EnvironmentVariable::Parse(const std::wstring& entry
 
 std::vector<std::wstring> EnvironmentVariable::ParseFile(const std::wstring& filePath)
 {
-    std::ifstream file(filePath);
-    if (!file.is_open() || !file.good())
+    wil::unique_file source(_wfopen(filePath.c_str(), L"rt,ccs=UTF-8"));
+    if (!source)
     {
         THROW_HR_WITH_USER_ERROR(E_INVALIDARG, std::format(L"Environment file '{}' cannot be opened for reading", filePath));
     }
 
     // Read the file line by line
     std::vector<std::wstring> envVars;
-    std::string line;
+    std::wifstream file(source.get());
+    std::wstring line;
     while (std::getline(file, line))
     {
         // Remove leading whitespace
-        line.erase(line.begin(), std::find_if(line.begin(), line.end(), [](unsigned char ch) { return !std::isspace(ch); }));
+        line.erase(line.begin(), std::find_if(line.begin(), line.end(), [](wchar_t ch) { return !std::iswspace(ch); }));
 
         // Skip empty lines and comments
-        if (line.empty() || line[0] == '#')
+        if (line.empty() || line[0] == L'#')
         {
             continue;
         }
 
-        auto envVar = Parse(wsl::shared::string::MultiByteToWide(line));
+        auto envVar = Parse(line);
         if (envVar.has_value())
         {
             envVars.push_back(std::move(envVar.value()));
         }
     }
+
+    THROW_HR_IF(E_INVALIDARG, file.bad() || std::ferror(source.get()) != 0);
 
     return envVars;
 }
