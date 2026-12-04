@@ -1000,13 +1000,11 @@ HRESULT LxssUserSessionImpl::MoveDistribution(_In_ LPCGUID DistroGuid, _In_ LPCW
             THROW_WIN32(error.value());
         }
 
-        // Same-volume renames preserve the existing owner and DACL. Cross-volume copies
-        // must create the destination protected, before any disk data is written.
         if (!MoveFileExW(distro.VhdFilePath.c_str(), destPath.c_str(), MOVEFILE_WRITE_THROUGH))
         {
             THROW_LAST_ERROR_IF(GetLastError() != ERROR_NOT_SAME_DEVICE);
             source.reset(CreateFileW(
-                distro.VhdFilePath.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+                distro.VhdFilePath.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
             THROW_LAST_ERROR_IF(!source);
             destination = wsl::core::filesystem::CopyVhd(source.get(), destPath.c_str(), GetUserSid());
         }
@@ -1016,8 +1014,7 @@ HRESULT LxssUserSessionImpl::MoveDistribution(_In_ LPCGUID DistroGuid, _In_ LPCW
         auto impersonate = wil::impersonate_token(userToken.get());
         if (destination)
         {
-            FILE_DISPOSITION_INFO disposition{TRUE};
-            LOG_IF_WIN32_BOOL_FALSE(SetFileInformationByHandle(destination.get(), FileDispositionInfo, &disposition, sizeof(disposition)));
+            LOG_IF_FAILED(wil::ResultFromException([&] { wsl::core::filesystem::DeleteVhdFile(destination.get()); }));
         }
         else if (!MoveFileExW(destPath.c_str(), distro.VhdFilePath.c_str(), MOVEFILE_WRITE_THROUGH))
         {
@@ -1034,7 +1031,6 @@ HRESULT LxssUserSessionImpl::MoveDistribution(_In_ LPCGUID DistroGuid, _In_ LPCW
 
     if (source)
     {
-        auto impersonate = wil::impersonate_token(userToken.get());
         FILE_DISPOSITION_INFO disposition{TRUE};
         THROW_IF_WIN32_BOOL_FALSE(SetFileInformationByHandle(source.get(), FileDispositionInfo, &disposition, sizeof(disposition)));
     }

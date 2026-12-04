@@ -25,20 +25,17 @@ Abstract:
 namespace wsl::core::filesystem {
 
 /// <summary>
-/// Create a file owned by the specified user.
+/// Create an empty import target with the same protected permissions as CreateVhd.
 /// </summary>
-wil::unique_hfile CreateFile(
-    _In_ LPCWSTR fileName, _In_ DWORD desiredAccess, _In_ DWORD shareMode, _In_ DWORD creationDisposition, _In_ DWORD flagsAndAttributes, _In_ PSID userSid);
+wil::unique_hfile CreateVhdFile(_In_ LPCWSTR fileName, _In_ PSID userSid, _In_ DWORD desiredAccess = GENERIC_WRITE);
 
 /// <summary>
-/// Creates a new file with the same protected security policy as CreateVhd.
-/// </summary>
-wil::unique_hfile CreateVhdFile(_In_ LPCWSTR target, _In_ PSID userSid, _In_ DWORD desiredAccess = GENERIC_WRITE, _In_ DWORD shareMode = 0);
-
-/// <summary>
-/// The caller must prevent source writes/deletion and retain the destination handle until committing the copy.
+/// Copy through synchronous handles, preserving streams but not source permissions.
+/// The caller must prevent source writes/deletion and retain the result until committing the move.
 /// </summary>
 wil::unique_hfile CopyVhd(_In_ HANDLE source, _In_ LPCWSTR target, _In_ PSID userSid);
+
+void DeleteVhdFile(_In_ HANDLE file);
 
 /// <summary>
 /// Create a VHD of the specified size, granting full access only to the specified user and BUILTIN\Administrators.

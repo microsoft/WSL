@@ -17,139 +17,87 @@ Abstract:
 #include "WslSecurity.h"
 #include "helpers.hpp"
 
-namespace {
+static std::pair<SECURITY_DESCRIPTOR, wsl::windows::common::security::unique_acl> CreateVhdSecurityDescriptor(PSID userSid);
 
-std::pair<SECURITY_DESCRIPTOR, wsl::windows::common::security::unique_acl> CreateVhdSecurityDescriptor(PSID userSid)
-{
-    using namespace wsl::windows::common::security;
-    auto sd = CreateSecurityDescriptor(userSid);
-    auto [administratorsSid, administratorsSidBuffer] = CreateSid(SECURITY_NT_AUTHORITY, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS);
-
-    EXPLICIT_ACCESS access[2]{};
-    access[0].grfAccessMode = SET_ACCESS;
-    access[0].grfAccessPermissions = FILE_ALL_ACCESS;
-    access[0].grfInheritance = NO_INHERITANCE;
-    BuildTrusteeWithSid(&access[0].Trustee, userSid);
-
-    // Older WSL versions open VHDs as SYSTEM, whose token includes Administrators.
-    access[1].grfAccessMode = SET_ACCESS;
-    access[1].grfAccessPermissions = FILE_ALL_ACCESS;
-    access[1].grfInheritance = NO_INHERITANCE;
-    BuildTrusteeWithSid(&access[1].Trustee, administratorsSid);
-
-    unique_acl acl;
-    THROW_IF_WIN32_ERROR(SetEntriesInAcl(ARRAYSIZE(access), access, nullptr, &acl));
-    THROW_IF_WIN32_BOOL_FALSE(SetSecurityDescriptorDacl(&sd, true, acl.get(), false));
-    THROW_IF_WIN32_BOOL_FALSE(SetSecurityDescriptorControl(&sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED));
-    return {sd, std::move(acl)};
-}
-
-struct CopyVhdContext
-{
-    FILE_ID_INFO destinationId;
-    wil::unique_hfile verifiedDestination;
-    DWORD verificationError{ERROR_SUCCESS};
-    bool destinationVerified{};
-};
-
-COPYFILE2_MESSAGE_ACTION CALLBACK VerifyCopyVhdDestination(_In_ const COPYFILE2_MESSAGE* message, _In_opt_ PVOID callbackContext) noexcept
-{
-    auto& context = *static_cast<CopyVhdContext*>(callbackContext);
-    if (message->Type != COPYFILE2_CALLBACK_STREAM_STARTED || context.destinationVerified)
-    {
-        return COPYFILE2_PROGRESS_CONTINUE;
-    }
-
-    FILE_ID_INFO actualId{};
-    if (!GetFileInformationByHandleEx(message->Info.StreamStarted.hDestinationFile, FileIdInfo, &actualId, sizeof(actualId)))
-    {
-        context.verificationError = GetLastError();
-        return COPYFILE2_PROGRESS_CANCEL;
-    }
-
-    if (actualId.VolumeSerialNumber != context.destinationId.VolumeSerialNumber ||
-        std::memcmp(&actualId.FileId, &context.destinationId.FileId, sizeof(actualId.FileId)) != 0)
-    {
-        context.verificationError = ERROR_FILE_INVALID;
-        return COPYFILE2_PROGRESS_CANCEL;
-    }
-
-    HANDLE verifiedDestination{};
-    if (!DuplicateHandle(GetCurrentProcess(), message->Info.StreamStarted.hDestinationFile, GetCurrentProcess(), &verifiedDestination, 0, FALSE, DUPLICATE_SAME_ACCESS))
-    {
-        context.verificationError = GetLastError();
-        return COPYFILE2_PROGRESS_CANCEL;
-    }
-
-    context.verifiedDestination.reset(verifiedDestination);
-    context.destinationVerified = true;
-    return COPYFILE2_PROGRESS_CONTINUE;
-}
-
-} // namespace
-
-wil::unique_hfile wsl::core::filesystem::CreateFile(
-    _In_ LPCWSTR fileName, _In_ DWORD desiredAccess, _In_ DWORD shareMode, _In_ DWORD creationDisposition, _In_ DWORD flagsAndAttributes, _In_ PSID userSid)
-{
-    auto sd = windows::common::security::CreateSecurityDescriptor(userSid);
-    SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), &sd, false};
-    wil::unique_hfile file{CreateFileW(fileName, desiredAccess, shareMode, &sa, creationDisposition, flagsAndAttributes, nullptr)};
-    THROW_LAST_ERROR_IF(!file);
-
-    return file;
-}
-
-wil::unique_hfile wsl::core::filesystem::CreateVhdFile(_In_ LPCWSTR target, _In_ PSID userSid, _In_ DWORD desiredAccess, _In_ DWORD shareMode)
+wil::unique_hfile wsl::core::filesystem::CreateVhdFile(_In_ LPCWSTR fileName, _In_ PSID userSid, _In_ DWORD desiredAccess)
 {
     auto [sd, acl] = CreateVhdSecurityDescriptor(userSid);
-    SECURITY_ATTRIBUTES sa{sizeof(sa), &sd, false};
-    wil::unique_hfile file{CreateFileW(target, desiredAccess, shareMode, &sa, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), &sd, false};
+    wil::unique_hfile file{CreateFileW(fileName, desiredAccess, 0, &sa, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
     THROW_LAST_ERROR_IF(!file);
+
     return file;
 }
 
 wil::unique_hfile wsl::core::filesystem::CopyVhd(_In_ HANDLE source, _In_ LPCWSTR target, _In_ PSID userSid)
 {
-    std::wstring sourcePath;
-    THROW_IF_FAILED(wil::GetFinalPathNameByHandleW(source, sourcePath));
-    auto destination =
-        CreateVhdFile(target, userSid, READ_CONTROL | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
-    auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-        wil::unique_hfile file{ReOpenFile(destination.get(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0)};
-        if (!file)
-        {
-            THROW_LAST_ERROR_IF(GetLastError() != ERROR_DELETE_PENDING);
-            return;
-        }
+    FILE_BASIC_INFO basic{};
+    THROW_IF_WIN32_BOOL_FALSE(GetFileInformationByHandleEx(source, FileBasicInfo, &basic, sizeof(basic)));
+    // The backup APIs do not support EFS. Refuse before creating a destination.
+    THROW_WIN32_IF(ERROR_NOT_SUPPORTED, WI_IsAnyFlagSet(basic.FileAttributes, FILE_ATTRIBUTE_ENCRYPTED | FILE_ATTRIBUTE_REPARSE_POINT));
 
-        FILE_DISPOSITION_INFO disposition{TRUE};
-        THROW_IF_WIN32_BOOL_FALSE(SetFileInformationByHandle(file.get(), FileDispositionInfo, &disposition, sizeof(disposition)));
+    auto destination = CreateVhdFile(target, userSid, GENERIC_READ | GENERIC_WRITE | DELETE);
+    auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { DeleteVhdFile(destination.get()); });
+    FILE_BASIC_INFO destinationBasic{};
+    THROW_IF_WIN32_BOOL_FALSE(GetFileInformationByHandleEx(destination.get(), FileBasicInfo, &destinationBasic, sizeof(destinationBasic)));
+    THROW_WIN32_IF(ERROR_NOT_SUPPORTED, WI_IsFlagSet(destinationBasic.FileAttributes, FILE_ATTRIBUTE_ENCRYPTED));
+    void* readContext{};
+    void* writeContext{};
+    auto releaseContexts = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+        DWORD ignored{};
+        LOG_IF_WIN32_BOOL_FALSE(BackupRead(source, nullptr, 0, &ignored, TRUE, FALSE, &readContext));
+        LOG_IF_WIN32_BOOL_FALSE(BackupWrite(destination.get(), nullptr, 0, &ignored, TRUE, FALSE, &writeContext));
     });
 
-    // CopyFile2 preserves streams and metadata without replacing the existing DACL. Verify the
-    // destination identity before the first stream is written, then retain its non-delete-sharing
-    // handle for the entire copy so the path cannot be replaced between streams.
-    COPYFILE2_EXTENDED_PARAMETERS parameters{};
-    parameters.dwSize = sizeof(parameters);
-    CopyVhdContext context{};
-    THROW_IF_WIN32_BOOL_FALSE(GetFileInformationByHandleEx(destination.get(), FileIdInfo, &context.destinationId, sizeof(context.destinationId)));
-    parameters.pProgressRoutine = VerifyCopyVhdDestination;
-    parameters.pvCallbackContext = &context;
-    if (windows::common::helpers::GetWindowsVersion().BuildNumber >= windows::common::helpers::WindowsBuildNumbers::Nickel)
+    if (WI_IsFlagSet(basic.FileAttributes, FILE_ATTRIBUTE_COMPRESSED))
     {
-        parameters.dwCopyFlags = COPY_FILE_ENABLE_SPARSE_COPY;
+        USHORT compression = COMPRESSION_FORMAT_DEFAULT;
+        DWORD returned{};
+        // Like CopyFile, preserve compression when possible without requiring destination support.
+        LOG_IF_WIN32_BOOL_FALSE(DeviceIoControl(
+            destination.get(), FSCTL_SET_COMPRESSION, &compression, sizeof(compression), nullptr, 0, &returned, nullptr));
     }
 
-    const auto result = CopyFile2(sourcePath.c_str(), target, &parameters);
-    context.verifiedDestination.reset();
-    THROW_WIN32_IF(context.verificationError, context.verificationError != ERROR_SUCCESS);
-    THROW_IF_FAILED(result);
-    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_FILE_INVALID), !context.destinationVerified);
-    wil::unique_hfile file{ReOpenFile(destination.get(), GENERIC_READ | GENERIC_WRITE | DELETE, 0, 0)};
-    THROW_LAST_ERROR_IF(!file);
-    THROW_IF_WIN32_BOOL_FALSE(FlushFileBuffers(file.get()));
+    // Windows copies data, alternate streams, extended attributes and sparse ranges
+    // through the held handles. Never copy the source security descriptor.
+    std::vector<BYTE> buffer(_1MB);
+    for (;;)
+    {
+        DWORD read{};
+        THROW_IF_WIN32_BOOL_FALSE(BackupRead(source, buffer.data(), static_cast<DWORD>(buffer.size()), &read, FALSE, FALSE, &readContext));
+        if (read == 0)
+        {
+            break;
+        }
+
+        DWORD written{};
+        THROW_IF_WIN32_BOOL_FALSE(BackupWrite(destination.get(), buffer.data(), read, &written, FALSE, FALSE, &writeContext));
+        THROW_WIN32_IF(ERROR_WRITE_FAULT, written != read);
+    }
+
+    LARGE_INTEGER sourceSize{}, destinationSize{};
+    THROW_IF_WIN32_BOOL_FALSE(GetFileSizeEx(source, &sourceSize));
+    THROW_IF_WIN32_BOOL_FALSE(GetFileSizeEx(destination.get(), &destinationSize));
+    THROW_WIN32_IF(ERROR_WRITE_FAULT, sourceSize.QuadPart != destinationSize.QuadPart);
+    WI_ClearAllFlags(basic.FileAttributes, FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED);
+    THROW_IF_WIN32_BOOL_FALSE(SetFileInformationByHandle(destination.get(), FileBasicInfo, &basic, sizeof(basic)));
+    THROW_IF_WIN32_BOOL_FALSE(FlushFileBuffers(destination.get()));
+    // Finish backup state while the destination is still owned here, before moving the handle.
+    DWORD ignored{};
+    THROW_IF_WIN32_BOOL_FALSE(BackupRead(source, nullptr, 0, &ignored, TRUE, FALSE, &readContext));
+    THROW_IF_WIN32_BOOL_FALSE(BackupWrite(destination.get(), nullptr, 0, &ignored, TRUE, FALSE, &writeContext));
+    releaseContexts.release();
     cleanup.release();
-    return file;
+    return destination;
+}
+
+void wsl::core::filesystem::DeleteVhdFile(_In_ HANDLE file)
+{
+    FILE_BASIC_INFO basic{};
+    basic.FileAttributes = FILE_ATTRIBUTE_NORMAL;
+    THROW_IF_WIN32_BOOL_FALSE(SetFileInformationByHandle(file, FileBasicInfo, &basic, sizeof(basic)));
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    THROW_IF_WIN32_BOOL_FALSE(SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition)));
 }
 
 void wsl::core::filesystem::CreateVhd(_In_ LPCWSTR target, _In_ ULONGLONG maximumSize, _In_ PSID userSid, _In_ BOOL sparse, _In_ BOOL fixed)
@@ -184,12 +132,7 @@ void wsl::core::filesystem::CreateVhd(_In_ LPCWSTR target, _In_ ULONGLONG maximu
         WI_SetAllFlags(flags, CREATE_VIRTUAL_DISK_FLAG_SPARSE_FILE | CREATE_VIRTUAL_DISK_FLAG_SUPPORT_SPARSE_FILES_ANY_FS);
     }
 
-    // Explicitly set the owner of the file so the default is not used.
-    //
-    // N.B. This ensures that HcsGrantVmAccess is able to add the required ACL
-    //      to the VHD because the operation is done while impersonating the user.
     auto [sd, acl] = CreateVhdSecurityDescriptor(userSid);
-
     wil::unique_hfile vhd{};
     auto result = HRESULT_FROM_WIN32(
         ::CreateVirtualDisk(&storageType, target, VIRTUAL_DISK_ACCESS_NONE, &sd, flags, 0, &createVhdParameters, nullptr, &vhd));
@@ -198,6 +141,42 @@ void wsl::core::filesystem::CreateVhd(_In_ LPCWSTR target, _In_ ULONGLONG maximu
         THROW_HR_WITH_USER_ERROR(
             result, shared::Localization::MessageFailedToCreateDisk(target, windows::common::wslutil::GetErrorString(result)));
     }
+}
+
+static std::pair<SECURITY_DESCRIPTOR, wsl::windows::common::security::unique_acl> CreateVhdSecurityDescriptor(PSID userSid)
+{
+    using namespace wsl::windows::common;
+    // Explicitly set the owner of the file so the default is not used.
+    //
+    // N.B. This ensures that HcsGrantVmAccess is able to add the required ACL
+    //      to the VHD because the operation is done while impersonating the user.
+    auto sd = security::CreateSecurityDescriptor(userSid);
+
+    // Explicitly grant access to the user and BUILTIN\Administrators.
+    // Administrator access preserves compatibility with older WSL versions that open VHDs as SYSTEM,
+    // whose token includes the Administrators group.
+    auto [administratorsSid, administratorsSidBuffer] =
+        security::CreateSid(SECURITY_NT_AUTHORITY, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS);
+
+    EXPLICIT_ACCESS access[2]{};
+    access[0].grfAccessMode = SET_ACCESS;
+    access[0].grfAccessPermissions = FILE_ALL_ACCESS;
+    access[0].grfInheritance = NO_INHERITANCE;
+    BuildTrusteeWithSid(&access[0].Trustee, userSid);
+
+    access[1].grfAccessMode = SET_ACCESS;
+    access[1].grfAccessPermissions = FILE_ALL_ACCESS;
+    access[1].grfInheritance = NO_INHERITANCE;
+    BuildTrusteeWithSid(&access[1].Trustee, administratorsSid);
+
+    security::unique_acl acl;
+    THROW_IF_WIN32_ERROR(SetEntriesInAcl(ARRAYSIZE(access), access, nullptr, &acl));
+    THROW_IF_WIN32_BOOL_FALSE(SetSecurityDescriptorDacl(&sd, true, acl.get(), false));
+
+    // Do not inherit permissions that could grant other users access to the VHD.
+    THROW_IF_WIN32_BOOL_FALSE(SetSecurityDescriptorControl(&sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED));
+
+    return {sd, std::move(acl)};
 }
 
 wil::unique_handle wsl::core::filesystem::OpenVhd(_In_ LPCWSTR Path, _In_ VIRTUAL_DISK_ACCESS_MASK Mask)
