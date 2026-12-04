@@ -4,14 +4,18 @@
 #include "ArgumentConvertedTypes.h"
 #include "ComposeService.h"
 #include "ComposeTasks.h"
+#include "ContainerTasks.h"
 #include "TableData.h"
 #include <filesystem.hpp>
+#include <JsonUtils.h>
 
 using namespace wsl::windows::wslc::argument;
 using namespace wsl::windows::wslc::execution;
+using namespace wsl::windows::wslc::models;
 using namespace wsl::windows::wslc::services;
 using namespace wsl::windows::cli::table;
 using namespace wsl::shared;
+using namespace wsl::shared::string;
 
 namespace wsl::windows::wslc::task {
 
@@ -268,6 +272,124 @@ void StopCompose(CLIExecutionContext& context)
     auto& session = context.Data.Get<Data::Session>();
     ComposeService::Stop(
         context.Terminal, session, context.Data.Get<Data::ComposeProject>(), static_cast<ULONG>(timeout), context.CreateCancelEvent());
+}
+
+namespace {
+
+    TableData FormatComposeServices(const std::vector<ContainerInformation>& containers)
+    {
+        TableData table{Localization::WSLCCLI_TableHeaderService()};
+        table.ShowHeader = false;
+        for (const auto& service : ComposeService::ListServices(containers))
+        {
+            table.AddRow({MultiByteToWide(service)});
+        }
+
+        return table;
+    }
+
+    TableData FormatComposeContainerIds(const std::vector<ContainerInformation>& containers, bool trunc)
+    {
+        TableData table{Localization::WSLCCLI_TableHeaderContainerId()};
+        table.ShowHeader = false;
+        table.Reserve(containers.size());
+        for (const auto& container : containers)
+        {
+            table.AddRow({MultiByteToWide(ToContainerOutput(container, trunc, FormatType::Table).ID)});
+        }
+
+        return table;
+    }
+
+    std::vector<std::wstring> FormatComposeContainersJson(const std::vector<ContainerInformation>& containers, bool trunc)
+    {
+        std::vector<std::wstring> json;
+        json.reserve(containers.size());
+        for (const auto& container : containers)
+        {
+            nlohmann::json entry = ToContainerOutput(container, trunc, FormatType::Json);
+            entry["Service"] = ComposeService::GetServiceName(container);
+            json.push_back(MultiByteToWide(entry.dump(c_jsonCompactIndent)));
+        }
+
+        return json;
+    }
+
+    TableData FormatComposeContainersTable(const std::vector<ContainerInformation>& containers, bool trunc)
+    {
+        using enum ColumnOverflow;
+
+        TableData table;
+        table.Truncate(trunc)
+            .AddColumn(Localization::WSLCCLI_TableHeaderName(), {.MaxWidth = 20, .Overflow = Shrink})
+            .AddColumn(Localization::WSLCCLI_TableHeaderImage(), {.MaxWidth = 20, .Overflow = Shrink})
+            .AddColumn(Localization::WSLCCLI_TableHeaderCommand(), {.Overflow = Shrink})
+            .AddColumn(Localization::WSLCCLI_TableHeaderService(), {.Overflow = Shrink})
+            .AddColumn(Localization::WSLCCLI_TableHeaderCreated(), {.Overflow = Shrink})
+            .AddColumn(Localization::WSLCCLI_TableHeaderStatus(), {.Overflow = Shrink})
+            .AddColumn(Localization::WSLCCLI_TableHeaderPorts(), {.Overflow = Shrink});
+
+        table.Reserve(containers.size());
+        for (const auto& container : containers)
+        {
+            const auto entry = ToContainerOutput(container, trunc, FormatType::Table);
+
+            Row row;
+            row.AddCell(MultiByteToWide(entry.Names))
+                .AddCell(MultiByteToWide(entry.Image))
+                .AddCell(MultiByteToWide(entry.Command))
+                .AddCell(MultiByteToWide(ComposeService::GetServiceName(container)))
+                .AddCell(MultiByteToWide(entry.RunningFor))
+                .AddCell(MultiByteToWide(entry.Status))
+                .AddCell(MultiByteToWide(entry.Ports));
+
+            table.AddRow(std::move(row));
+        }
+
+        return table;
+    }
+
+} // namespace
+
+void GetComposeContainers::operator()(CLIExecutionContext& context) const
+{
+    auto& session = context.Data.Get<Data::Session>();
+    const auto projectKey =
+        ComposeService::ResolveProjectKey(session, context.Data.Get<Data::ComposeProject>(), context.CreateCancelEvent());
+
+    const bool all = context.Args.GetValue<ArgType::All>(m_allByDefault);
+    context.Data.Add<Data::Containers>(ComposeService::ListContainers(session, projectKey, all));
+}
+
+void FormatComposePsOutput(CLIExecutionContext& context)
+{
+    WI_ASSERT(context.Data.Contains(Data::Containers));
+    const auto& containers = context.Data.Get<Data::Containers>();
+    const bool trunc = !context.Args.GetValue<ArgType::NoTrunc>();
+
+    if (context.Args.GetValue<ArgType::Services>())
+    {
+        context.Data.Add<Data::Table>(FormatComposeServices(containers));
+        return;
+    }
+
+    if (context.Args.GetValue<ArgType::Quiet>())
+    {
+        context.Data.Add<Data::Table>(FormatComposeContainerIds(containers, trunc));
+        return;
+    }
+
+    switch (context.Args.GetValue<ArgType::Format>(FormatType::Table))
+    {
+    case FormatType::Json:
+        context.Data.Add<Data::Json>(FormatComposeContainersJson(containers, trunc));
+        break;
+    case FormatType::Table:
+        context.Data.Add<Data::Table>(FormatComposeContainersTable(containers, trunc));
+        break;
+    default:
+        THROW_HR(E_UNEXPECTED);
+    }
 }
 
 void UpCompose(CLIExecutionContext& context)
