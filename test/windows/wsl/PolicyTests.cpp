@@ -23,7 +23,7 @@ using namespace wsl::windows::common::registry;
 
 class PolicyTest
 {
-    BACKEND_AGNOSTIC_TEST_CLASS(PolicyTest)
+    WSL_TEST_CLASS(PolicyTest)
 
     bool m_initialized = false;
 

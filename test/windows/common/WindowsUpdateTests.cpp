@@ -828,7 +828,7 @@ static wil::com_ptr<MockUpdate> AddMockUpdate(MockUpdateCollection* col, VARIANT
 
 class WindowsUpdateTests
 {
-    BACKEND_AGNOSTIC_TEST_CLASS(WindowsUpdateTests)
+    WSL_TEST_CLASS(WindowsUpdateTests)
 
     // -----------------------------------------------------------------------
     // SearchForUpdates tests

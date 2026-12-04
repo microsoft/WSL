@@ -79,9 +79,7 @@ namespace HcsVirtualMachineBackendTests {
 class HcsVirtualMachineBackendTests
 {
     // Device-host COM proxies can remain loaded until process exit; isolate them from installer tests.
-    WSL_TEST_CLASS_WITH_PROPERTIES(
-        HcsVirtualMachineBackendTests,
-        TEST_CLASS_PROPERTY(L"IsolationLevel", L"Class") TEST_CLASS_PROPERTY(L"TestCategory", L"BackendAgnostic"))
+    WSL_TEST_CLASS_WITH_PROPERTIES(HcsVirtualMachineBackendTests, TEST_CLASS_PROPERTY(L"IsolationLevel", L"Class"))
 
     TEST_CLASS_SETUP(TestClassSetup)
     {
