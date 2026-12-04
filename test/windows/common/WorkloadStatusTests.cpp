@@ -3,9 +3,12 @@
 #include "precomp.h"
 #include "Common.h"
 #include "InstallGuard.h"
+#include "WSLCProcessLauncher.h"
 #include "WslInstall.h"
 #include "wslc.h"
 #include "wslpolicies.h"
+
+using wsl::windows::common::WSLCProcessLauncher;
 
 extern std::wstring g_testDistroPath;
 
@@ -308,6 +311,7 @@ class MachineWideWorkloadStatusTests
             VERIFY_SUCCEEDED(manager->CreateSession(&settings, WSLCSessionFlagsNone, nullptr, &firstSession));
             wsl::windows::common::security::ConfigureForCOMImpersonation(firstSession.get());
             auto firstCleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { VERIFY_SUCCEEDED(firstSession->Terminate()); });
+            VERIFY_ARE_EQUAL(0, WSLCProcessLauncher("/bin/true", {"/bin/true"}).Launch(*firstSession).Wait(10000));
 
             bogusEvent.reset();
 
@@ -317,9 +321,55 @@ class MachineWideWorkloadStatusTests
             VERIFY_SUCCEEDED(manager->CreateSession(&settings, WSLCSessionFlagsNone, nullptr, &secondSession));
             wsl::windows::common::security::ConfigureForCOMImpersonation(secondSession.get());
             auto secondCleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { VERIFY_SUCCEEDED(secondSession->Terminate()); });
+            VERIFY_ARE_EQUAL(0, WSLCProcessLauncher("/bin/true", {"/bin/true"}).Launch(*secondSession).Wait(10000));
 
             VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
+            VERIFY_SUCCEEDED(secondSession->Terminate());
+            VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
+            VERIFY_SUCCEEDED(firstSession->Terminate());
+            VerifyServiceBecomesIdle();
         }
+    }
+
+    TAEF_BEGIN_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE(IdlePersistentWslcSessionDoesNotKeepServiceBusy)
+    TEST_METHOD_PROPERTY(L"Ignore[not(@Version=2)]", L"true")
+    TEST_METHOD_PROPERTY(L"TestCategory", L"WSLC")
+    TAEF_END_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE()
+    TEST_METHOD(IdlePersistentWslcSessionDoesNotKeepServiceBusy)
+    {
+        wil::com_ptr<IWSLCSessionManager> manager;
+        VERIFY_SUCCEEDED(CoCreateInstance(__uuidof(WSLCSessionManager), nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&manager)));
+        wsl::windows::common::security::ConfigureForCOMImpersonation(manager.get());
+
+        const wsl::windows::common::filesystem::StagingDirectory storage(std::filesystem::temp_directory_path());
+        const auto storagePath = storage.Path().wstring();
+        WSLCSessionSettings settings{};
+        settings.DisplayName = L"wsl-workload-status-persistent-idle-test";
+        settings.StoragePath = storagePath.c_str();
+        settings.CpuCount = 1;
+        settings.MemoryMb = 2048;
+        settings.BootTimeoutMs = 30 * 1000;
+        settings.IdleTimeoutSec = 600;
+
+        wil::com_ptr<IWSLCSession> session;
+        VERIFY_SUCCEEDED(manager->CreateSession(&settings, WSLCSessionFlagsPersistent, nullptr, &session));
+        wsl::windows::common::security::ConfigureForCOMImpersonation(session.get());
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { VERIFY_SUCCEEDED(session->Terminate()); });
+        VERIFY_IS_FALSE(wsl::windows::common::install::IsServiceBusy());
+
+        wil::unique_handle terminatedEvent;
+        VERIFY_SUCCEEDED(session->GetTerminationEvent(terminatedEvent.put()));
+        {
+            auto process = WSLCProcessLauncher("/bin/true", {"/bin/true"}).Launch(*session);
+            VERIFY_ARE_EQUAL(0, process.Wait(10000));
+            VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
+        }
+
+        BOOL wasAlreadyIdle = TRUE;
+        VERIFY_SUCCEEDED(session->TriggerIdleTermination(&wasAlreadyIdle));
+        VERIFY_IS_FALSE(wasAlreadyIdle);
+        VerifyServiceBecomesIdle();
+        VERIFY_ARE_EQUAL(static_cast<DWORD>(WAIT_TIMEOUT), WaitForSingleObject(terminatedEvent.get(), 0));
     }
 
     TEST_METHOD(RetainedSignaledEventIsResetAfterRestart)
@@ -387,6 +437,7 @@ class MachineWideWorkloadStatusTests
         VERIFY_SUCCEEDED(manager->CreateSession(&settings, WSLCSessionFlagsNone, nullptr, &session));
         wsl::windows::common::security::ConfigureForCOMImpersonation(session.get());
         auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { VERIFY_SUCCEEDED(session->Terminate()); });
+        VERIFY_ARE_EQUAL(0, WSLCProcessLauncher("/bin/true", {"/bin/true"}).Launch(*session).Wait(10000));
         VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
 
         wil::unique_handle hostProcess;
@@ -417,6 +468,7 @@ class MachineWideWorkloadStatusTests
         VERIFY_SUCCEEDED(manager->CreateSession(&settings, WSLCSessionFlagsNone, nullptr, &session));
         wsl::windows::common::security::ConfigureForCOMImpersonation(session.get());
         auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { VERIFY_SUCCEEDED(session->Terminate()); });
+        VERIFY_ARE_EQUAL(0, WSLCProcessLauncher("/bin/true", {"/bin/true"}).Launch(*session).Wait(10000));
         VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
 
         wil::unique_handle hostProcess;
@@ -429,6 +481,7 @@ class MachineWideWorkloadStatusTests
         VERIFY_SUCCEEDED(manager->CreateSession(&settings, WSLCSessionFlagsNone, nullptr, &survivingSession));
         wsl::windows::common::security::ConfigureForCOMImpersonation(survivingSession.get());
         auto survivingCleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { VERIFY_SUCCEEDED(survivingSession->Terminate()); });
+        VERIFY_ARE_EQUAL(0, WSLCProcessLauncher("/bin/true", {"/bin/true"}).Launch(*survivingSession).Wait(10000));
         ULONG survivingId{};
         wil::unique_handle survivingHost;
         VERIFY_SUCCEEDED(survivingSession->GetId(&survivingId));

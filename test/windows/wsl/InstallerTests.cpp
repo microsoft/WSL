@@ -20,10 +20,12 @@ Abstract:
 #include "InstallGuard.h"
 #include "registry.hpp"
 #include "PluginTests.h"
+#include "WSLCProcessLauncher.h"
 #include "wslc.h"
 #include "wslcsdk.h"
 
 using namespace wsl::windows::common::registry;
+using wsl::windows::common::WSLCProcessLauncher;
 using unique_msi_handle = wil::unique_any<MSIHANDLE, decltype(MsiCloseHandle), &MsiCloseHandle>;
 
 extern std::wstring g_dumpFolder;
@@ -1061,6 +1063,7 @@ class InstallerTests
         wsl::windows::common::security::ConfigureForCOMImpersonation(session.get());
         auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { VERIFY_SUCCEEDED(session->Terminate()); });
 
+        auto process = WSLCProcessLauncher("/bin/sleep", {"/bin/sleep", "600"}).Launch(*session);
         VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
         const auto previousProductCode = GetMsiProductCode();
         VERIFY_ARE_EQUAL(ERROR_INSTALL_FAILURE, RunDirectMsiInstall());
@@ -1070,6 +1073,7 @@ class InstallerTests
         WSLCSessionState state{};
         VERIFY_SUCCEEDED(session->GetState(&state));
         VERIFY_ARE_EQUAL(WSLCSessionStateRunning, state);
+        VERIFY_ARE_EQUAL(WslcProcessStateRunning, process.State());
     }
 
     TEST_METHOD(MsiUpgradeFailureRestoresFiles)
