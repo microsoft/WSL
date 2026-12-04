@@ -38,6 +38,7 @@ public:
     void RemoveAll(int addressFamily);
 
     void AddLocalIpv4HostRoute(const std::string& address, int interfaceIndex);
+
 private:
     /*
         Implement netlink equivalent of
