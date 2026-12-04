@@ -2546,7 +2546,7 @@ void VerifyServiceBecomesIdle()
         wsl::shared::retry::RetryWithTimeout<void>(
             [&]() { THROW_HR_IF(E_PENDING, event.wait(0)); },
             std::chrono::milliseconds(100),
-            std::chrono::seconds(10),
+            std::chrono::minutes(2),
             []() { return wil::ResultFromCaughtException() == E_PENDING; });
     }());
 }

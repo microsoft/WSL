@@ -42,7 +42,8 @@ bool wsl::windows::common::install::IsExplicitInstallClient(std::wstring_view cl
     std::wstring path;
     THROW_IF_FAILED(wil::QueryFullProcessImageNameW(process.get(), 0, path));
     const auto name = std::filesystem::path(path).filename().wstring();
-    return _wcsicmp(name.c_str(), L"msiexec.exe") == 0 || _wcsicmp(name.c_str(), L"wsl.exe") == 0 || _wcsicmp(name.c_str(), L"wslinstaller.exe") == 0;
+    return _wcsicmp(name.c_str(), L"msiexec.exe") == 0 || _wcsicmp(name.c_str(), L"wsl.exe") == 0 ||
+           _wcsicmp(name.c_str(), L"wslinstaller.exe") == 0;
 }
 
 bool wsl::windows::common::install::IsServiceBusyEventTrusted(HANDLE handle)

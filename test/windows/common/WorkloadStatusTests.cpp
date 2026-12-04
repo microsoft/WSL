@@ -60,17 +60,38 @@ class ServiceBusyEventSecurityTests
 // Run these lifecycle tests without unrelated WSL or WSLC workloads.
 class MachineWideWorkloadStatusTests
 {
+    std::optional<wsl::windows::common::filesystem::StagingDirectory> m_wsl1DistroStorage;
+    std::wstring m_wsl1DistroName;
+
     WSL_TEST_CLASS(MachineWideWorkloadStatusTests)
 
     TEST_CLASS_SETUP(TestClassSetup)
     {
         RestartWslService();
         VERIFY_ARE_EQUAL(TRUE, LxsstuInitialize(FALSE));
+
+        if (LxsstuVmMode() && WslInstall::IsOptionalComponentInstalled(WslInstall::c_optionalFeatureNameWsl))
+        {
+            RegistryKeyChange<DWORD> wsl1Policy(HKEY_LOCAL_MACHINE, wsl::windows::policies::c_registryKey, wsl::windows::policies::c_allowWSL1, 1);
+            m_wsl1DistroStorage.emplace(std::filesystem::temp_directory_path());
+            m_wsl1DistroName = std::format(L"workload-status-1-{}", m_wsl1DistroStorage->Path().filename().wstring());
+            VERIFY_ARE_EQUAL(
+                0u,
+                LxsstuLaunchWsl(std::format(
+                    L"--import {} \"{}\" \"{}\" --version 1", m_wsl1DistroName, m_wsl1DistroStorage->Path().wstring(), g_testDistroPath)));
+        }
+
         return true;
     }
 
     TEST_CLASS_CLEANUP(TestClassCleanup)
     {
+        WslShutdown();
+        if (!m_wsl1DistroName.empty())
+        {
+            VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(std::format(L"--unregister {}", m_wsl1DistroName)));
+        }
+
         LxsstuUninitialize(FALSE);
         return true;
     }
@@ -109,24 +130,11 @@ class MachineWideWorkloadStatusTests
             configuration.emplace(LxssGenerateTestConfig({.vmIdleTimeout = -1}));
         }
 
-        const wsl::windows::common::filesystem::StagingDirectory storage(std::filesystem::temp_directory_path());
         std::vector<std::wstring> distroNames;
-        // Shut down before deleting the temporary distro storage, including on assertion failures.
         auto shutdownOnExit = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { WslShutdown(); });
-        auto unregister = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-            for (const auto& distro : distroNames)
-            {
-                VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(std::format(L"--unregister {}", distro)));
-            }
-        });
-
         std::vector<std::unique_ptr<WslKeepAlive>> instances;
         const auto startDistro = [&](int version) {
-            const auto& name =
-                distroNames.emplace_back(std::format(L"workload-status-{}-{}", version, storage.Path().filename().wstring()));
-            const auto path = storage.Path() / std::to_wstring(version);
-            VERIFY_ARE_EQUAL(
-                0u, LxsstuLaunchWsl(std::format(L"--import {} \"{}\" \"{}\" --version {}", name, path.wstring(), g_testDistroPath, version)));
+            const auto& name = distroNames.emplace_back(version == 1 && LxsstuVmMode() ? m_wsl1DistroName : LXSS_DISTRO_NAME_TEST_L);
             instances.emplace_back(std::make_unique<WslKeepAlive>(nullptr, name));
         };
 

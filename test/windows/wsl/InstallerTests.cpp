@@ -193,17 +193,7 @@ class InstallerTests
 
         // Call from the test host so CLIENTPROCESSID does not identify an explicit installer.
         const auto args = std::format(L"MSIRESTARTMANAGERCONTROL=Disable {} REBOOT=ReallySuppress", Args);
-        DWORD exitCode{};
-        wsl::shared::retry::RetryWithTimeout<void>(
-            [&]() {
-                exitCode = MsiInstallProductW(m_msiPath.c_str(), args.c_str());
-                THROW_HR_IF(E_ABORT, exitCode == ERROR_INSTALL_ALREADY_RUNNING);
-            },
-            std::chrono::seconds(1),
-            std::chrono::minutes(2),
-            []() { return wil::ResultFromCaughtException() == E_ABORT; });
-
-        return exitCode;
+        return MsiInstallProductW(m_msiPath.c_str(), args.c_str());
     }
 
     std::wstring GetMsiProductCode() const
@@ -670,6 +660,29 @@ class InstallerTests
         const auto versionValue = wsl::windows::common::registry::ReadString(key.get(), L"MSI", L"Version");
 
         VERIFY_ARE_EQUAL(versionValue, WIDEN(WSL_PACKAGE_VERSION));
+    }
+
+    TEST_METHOD(MsixInstallerInstallsWhileWslIsBusy)
+    {
+#ifdef WSL_OFFICIAL_BUILD
+        LogSkipped("This test case requires a non-official build");
+        return;
+#else
+        auto restore = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { InstallMsi(); });
+
+        UninstallMsix();
+        UninstallMsi();
+        VERIFY_IS_FALSE(IsMsiPackageInstalled());
+        VERIFY_IS_FALSE(IsMsixInstalled());
+
+        RegistryKeyChange<std::wstring> busy(HKEY_LOCAL_MACHINE, c_configKey, L"InstallBusy", L"1");
+        InstallMsix();
+        ValidatePackageInstalledProperly();
+        VERIFY_IS_TRUE(IsMsiPackageInstalled());
+        VERIFY_IS_TRUE(IsMsixInstalled());
+        VERIFY_IS_TRUE(IsMsixInstallerInstalled());
+        restore.release();
+#endif
     }
 
     TEST_METHOD(MsixInstallerUpgradesWithLogFile)
