@@ -6,7 +6,7 @@ variable and its working directory, then exits successfully.
 ## Prerequisites
 
 Complete the [shared setup](../README.md#setup), then open PowerShell in this
-directory (`samples\compose\hello` in the repository).
+directory (`doc\samples\compose\hello` in the repository).
 
 ## Run
 

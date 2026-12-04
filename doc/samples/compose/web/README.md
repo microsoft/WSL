@@ -6,7 +6,7 @@ container port published to the host.
 ## Prerequisites
 
 Complete the [shared setup](../README.md#setup), then open PowerShell in this
-directory (`samples\compose\web` in the repository).
+directory (`doc\samples\compose\web` in the repository).
 Windows port `18080` must be free.
 
 ## Run

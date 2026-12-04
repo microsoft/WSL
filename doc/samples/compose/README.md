@@ -92,9 +92,11 @@ Network. Port `18080` must be free during the web test.
    Compose file unchanged and checks that its workload succeeds. Keep the checks
    simple and focused on successful execution. Use a separate test project name
    and clean up containers and networks even when assertions fail.
-4. Link the sample in the table above and update shared setup for any new images
-   or dependencies. The build and test deployment copy all files under this
-   directory automatically.
+4. Add every new file to `COMPOSE_SAMPLE_FILES` in
+   `test\windows\wslc\CMakeLists.txt` so the build and test deployment include
+   the assets and Solution Explorer shows them.
+5. Link the sample in the table above and update shared setup for any new images
+   or dependencies.
 
 As features become available, extend an existing sample or add a new one together
 with its smoke-test coverage.

@@ -6,7 +6,7 @@ over the project's default network. It publishes no host port.
 ## Prerequisites
 
 Complete the [shared setup](../README.md#setup), then open PowerShell in this
-directory (`samples\compose\network` in the repository).
+directory (`doc\samples\compose\network` in the repository).
 
 ## Run
 
