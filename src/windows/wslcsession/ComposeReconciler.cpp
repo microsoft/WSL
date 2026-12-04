@@ -6,6 +6,46 @@
 
 namespace wsl::windows::service::wslc {
 
+namespace {
+
+    // Retains the first container failure and its reported error details while later containers are still attempted.
+    void RecordContainerFailure(HRESULT result, HRESULT& firstFailure, std::optional<wsl::windows::common::Error>& primaryError)
+    {
+        if (SUCCEEDED(result) || FAILED(firstFailure))
+        {
+            return;
+        }
+
+        firstFailure = result;
+        const auto* context = wsl::windows::common::ExecutionContext::Current();
+        if (context != nullptr && context->ReportedError().has_value() && context->ReportedError()->Code == result)
+        {
+            // Later operations can update the thread's error context; retain the first failure's details.
+            LOG_IF_FAILED(wil::ResultFromException([&]() { primaryError = context->ReportedError(); }));
+        }
+    }
+
+    void ReportContainerProgress(
+        const ComposeProgressReporter& progressReporter,
+        const ComposeCancellation& cancellation,
+        std::string_view operation,
+        WSLCContainer& container,
+        size_t index,
+        size_t total)
+    {
+        if (!progressReporter)
+        {
+            return;
+        }
+
+        wil::unique_cotaskmem_ansistring name;
+        THROW_IF_FAILED(container.GetNameImpl(&name));
+        progressReporter(operation, name.get(), index + 1, total, "container");
+        cancellation.Check();
+    }
+
+} // namespace
+
 ComposeReconciler::ComposeReconciler(WSLCSession& session) noexcept : m_session(session)
 {
 }
@@ -64,6 +104,11 @@ ComposeExecutionResult ComposeReconciler::Execute(
         return {
             .AffectedContainers = Remove(containers, cancellation, progressReporter),
         };
+
+    case WSLCComposeActionKill:
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), containers.empty());
+        containers = Kill(containers, actionOptions.Value.Kill.Signal, cancellation, progressReporter, primaryError);
+        break;
 
     case WSLCComposeActionValidate:
     default:
@@ -193,25 +238,13 @@ void ComposeReconciler::Stop(
     {
         cancellation.Check();
         const auto& container = containers[index];
-        if (progressReporter)
-        {
-            wil::unique_cotaskmem_ansistring name;
-            THROW_IF_FAILED(container->GetNameImpl(&name));
-            progressReporter("stop", name.get(), index + 1, containers.size(), "container");
-            cancellation.Check();
-        }
+        ReportContainerProgress(progressReporter, cancellation, "stop", *container.Get(), index, containers.size());
 
         const HRESULT result = container->StopImpl(WSLCSignalNone, static_cast<LONG>(timeout));
         // Docker Compose stop accepts containers that are already stopped.
-        if (FAILED(result) && result != WSLC_E_CONTAINER_NOT_RUNNING && SUCCEEDED(firstFailure))
+        if (result != WSLC_E_CONTAINER_NOT_RUNNING)
         {
-            firstFailure = result;
-            const auto* context = wsl::windows::common::ExecutionContext::Current();
-            if (context != nullptr && context->ReportedError().has_value() && context->ReportedError()->Code == result)
-            {
-                // Later stops can update the thread's error context; retain the first failure's details.
-                LOG_IF_FAILED(wil::ResultFromException([&]() { primaryError = context->ReportedError(); }));
-            }
+            RecordContainerFailure(result, firstFailure, primaryError);
         }
     }
 
@@ -265,6 +298,63 @@ std::vector<WSLCContainerEntry> ComposeReconciler::Remove(
     }
 
     return result;
+}
+
+std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ComposeReconciler::Kill(
+    const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
+    WSLCSignal signal,
+    const ComposeCancellation& cancellation,
+    const ComposeProgressReporter& progressReporter,
+    std::optional<wsl::windows::common::Error>& primaryError)
+{
+    // Only running containers are signaled.
+    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> running;
+    for (const auto& container : containers)
+    {
+        WSLCContainerState state{};
+        THROW_IF_FAILED(container->GetStateImpl(&state));
+        if (state == WslcContainerStateRunning)
+        {
+            running.push_back(container);
+        }
+    }
+
+    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> signaled;
+    HRESULT firstFailure = S_OK;
+    for (size_t index = 0; index < running.size(); ++index)
+    {
+        cancellation.Check();
+        const auto& container = running[index];
+        ReportContainerProgress(progressReporter, cancellation, "kill", *container.Get(), index, running.size());
+
+        const HRESULT result = container->KillImpl(signal);
+        if (SUCCEEDED(result))
+        {
+            signaled.push_back(container);
+            continue;
+        }
+
+        // A container can exit, or exit and be removed, between the state check and the signal.
+        if (result == WSLC_E_CONTAINER_NOT_RUNNING)
+        {
+            continue;
+        }
+
+        if (result == WSLC_E_CONTAINER_DELETED || result == RPC_E_DISCONNECTED)
+        {
+            // A disconnected wrapper retains its terminal state; disconnection alone does not establish deletion.
+            WSLCContainerState state{};
+            if (SUCCEEDED(container->GetStateImpl(&state)) && state == WslcContainerStateDeleted)
+            {
+                continue;
+            }
+        }
+
+        RecordContainerFailure(result, firstFailure, primaryError);
+    }
+
+    THROW_IF_FAILED(firstFailure);
+    return signaled;
 }
 
 } // namespace wsl::windows::service::wslc

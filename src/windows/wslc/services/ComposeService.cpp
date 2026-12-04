@@ -115,11 +115,16 @@ namespace {
     };
 
     ComposeOperationResult Execute(
-        models::Session& session, const models::ComposeProject& project, WSLCComposeAction action, HANDLE cancelEvent, std::optional<ULONG> timeout = std::nullopt)
+        models::Session& session,
+        const models::ComposeProject& project,
+        WSLCComposeAction action,
+        HANDLE cancelEvent,
+        WSLCComposeActionOptions actionOptions = {.Type = WSLCComposeActionOptionsTypeNone})
     {
         std::optional<CapturedComposeDocuments> captured;
         WSLCComposeOperationRequest request{};
         request.Action = action;
+        request.ActionOptions = actionOptions;
         if (const auto* files = std::get_if<models::ComposeProjectFiles>(&project.Value))
         {
             captured.emplace(*files);
@@ -130,16 +135,6 @@ namespace {
         {
             request.Project.Type = WSLCComposeProjectTypeProjectKey;
             request.Project.Value.ProjectKey = std::get<std::string>(project.Value).c_str();
-        }
-
-        if (timeout.has_value())
-        {
-            request.ActionOptions.Type = WSLCComposeActionOptionsTypeStop;
-            request.ActionOptions.Value.Stop.TimeoutSeconds = *timeout;
-        }
-        else
-        {
-            request.ActionOptions.Type = WSLCComposeActionOptionsTypeNone;
         }
 
         ComposeOperationResult result;
@@ -262,7 +257,16 @@ int ComposeService::Attach(Terminal&, models::Session& session, const models::Co
 
 void ComposeService::Stop(Terminal&, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent)
 {
-    Execute(session, project, WSLCComposeActionStop, cancelEvent, timeout);
+    WSLCComposeActionOptions options{.Type = WSLCComposeActionOptionsTypeStop};
+    options.Value.Stop.TimeoutSeconds = timeout;
+    Execute(session, project, WSLCComposeActionStop, cancelEvent, options);
+}
+
+size_t ComposeService::Kill(Terminal&, models::Session& session, const models::ComposeProject& project, WSLCSignal signal, HANDLE cancelEvent)
+{
+    WSLCComposeActionOptions options{.Type = WSLCComposeActionOptionsTypeKill};
+    options.Value.Kill.Signal = signal;
+    return Execute(session, project, WSLCComposeActionKill, cancelEvent, options).value.AffectedContainersCount;
 }
 
 void ComposeService::Remove(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
