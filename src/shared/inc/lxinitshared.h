@@ -177,6 +177,16 @@ Abstract:
 #define LX_INIT_HVSOCKET_TIMEOUT_SECONDS (30)
 
 //
+// HvSocket buffer size for listening sockets that accept control and stdio connections.
+//
+// N.B. The kernel doubles this value to 32KB and gives each accepted connection a send and
+//      a receive ring of that size. A 32KB ring already includes its header page, so the
+//      two rings take one 64KB (order 4) block; the default buffer size needs order 7.
+//
+
+#define LX_INIT_HVSOCKET_LISTEN_BUFFER_SIZE (16384)
+
+//
 // The data for beginning a port listener.
 //
 
