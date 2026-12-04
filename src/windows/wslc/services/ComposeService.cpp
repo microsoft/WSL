@@ -322,4 +322,56 @@ std::vector<std::string> ComposeService::ListServices(const std::vector<models::
     return {services.begin(), services.end()};
 }
 
+void ComposeService::Logs(models::Session& session, const std::vector<models::ContainerInformation>& containers, const models::ContainerLogsOptions& options)
+{
+    [[maybe_unused]] auto operation = session.BeginContainerOperation();
+
+    size_t width = 0;
+    for (const auto& container : containers)
+    {
+        width = std::max(width, container.Name.size());
+    }
+
+    // Container output is UTF-8.
+    wsl::windows::common::ConsoleState console;
+    console.SetOutputCodePageUtf8();
+
+    // Each line is written with its container's prefix so output from different containers stays line-aligned.
+    auto writeLine = [](HANDLE output, const std::string& prefix, const gsl::span<char>& line) {
+        std::string_view content{line.data(), line.size()};
+        if (content.ends_with('\r'))
+        {
+            content.remove_suffix(1);
+        }
+
+        auto text = std::format("{}{}\n", prefix, content);
+        DWORD written{};
+        THROW_IF_WIN32_BOOL_FALSE(WriteFile(output, text.data(), gsl::narrow<DWORD>(text.size()), &written, nullptr));
+    };
+
+    common::io::MultiHandleWait io;
+    for (const auto& container : containers)
+    {
+        wsl::windows::common::wslutil::COMOutputHandle stdoutHandle;
+        wsl::windows::common::wslutil::COMOutputHandle stderrHandle;
+        ContainerService::OpenLogs(session, container.Id, options, stdoutHandle, stderrHandle);
+
+        auto prefix = std::format("{:<{}} | ", container.Name, width);
+        io.AddHandle(std::make_unique<common::io::LineBasedReadHandle>(
+            stdoutHandle.Release(),
+            [prefix, writeLine](const gsl::span<char>& line) { writeLine(GetStdHandle(STD_OUTPUT_HANDLE), prefix, line); },
+            false));
+
+        if (!stderrHandle.Empty()) // This handle is only used for non-tty containers.
+        {
+            io.AddHandle(std::make_unique<common::io::LineBasedReadHandle>(
+                stderrHandle.Release(),
+                [prefix, writeLine](const gsl::span<char>& line) { writeLine(GetStdHandle(STD_ERROR_HANDLE), prefix, line); },
+                false));
+        }
+    }
+
+    io.Run({});
+}
+
 } // namespace wsl::windows::wslc::services

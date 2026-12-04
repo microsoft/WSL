@@ -265,25 +265,26 @@ class WSLCCLICommandUnitTests
         auto cmd = ComposeCommand(L"root");
         const auto& subcommands = cmd.GetCommands();
 
-        VERIFY_ARE_EQUAL(8u, subcommands.size());
+        VERIFY_ARE_EQUAL(9u, subcommands.size());
         VERIFY_ARE_EQUAL(ComposeAttachCommand::CommandName, subcommands[0]->Name());
         VERIFY_ARE_EQUAL(ComposeCreateCommand::CommandName, subcommands[1]->Name());
         VERIFY_ARE_EQUAL(ComposeListCommand::CommandName, subcommands[2]->Name());
-        VERIFY_ARE_EQUAL(ComposePsCommand::CommandName, subcommands[3]->Name());
-        VERIFY_ARE_EQUAL(ComposeRemoveCommand::CommandName, subcommands[4]->Name());
-        VERIFY_ARE_EQUAL(ComposeStartCommand::CommandName, subcommands[5]->Name());
-        VERIFY_ARE_EQUAL(ComposeStopCommand::CommandName, subcommands[6]->Name());
-        VERIFY_ARE_EQUAL(ComposeUpCommand::CommandName, subcommands[7]->Name());
+        VERIFY_ARE_EQUAL(ComposeLogsCommand::CommandName, subcommands[3]->Name());
+        VERIFY_ARE_EQUAL(ComposePsCommand::CommandName, subcommands[4]->Name());
+        VERIFY_ARE_EQUAL(ComposeRemoveCommand::CommandName, subcommands[5]->Name());
+        VERIFY_ARE_EQUAL(ComposeStartCommand::CommandName, subcommands[6]->Name());
+        VERIFY_ARE_EQUAL(ComposeStopCommand::CommandName, subcommands[7]->Name());
+        VERIFY_ARE_EQUAL(ComposeUpCommand::CommandName, subcommands[8]->Name());
 
         VERIFY_IS_TRUE(subcommands[0]->GetArguments().empty());
         VERIFY_IS_TRUE(subcommands[1]->GetArguments().empty());
-        VERIFY_IS_TRUE(subcommands[4]->GetArguments().empty());
         VERIFY_IS_TRUE(subcommands[5]->GetArguments().empty());
-        VERIFY_ARE_EQUAL(ArgType::Time, subcommands[6]->GetArguments()[0].Type());
-        VERIFY_IS_TRUE(subcommands[7]->GetArguments().empty());
-        VERIFY_ARE_EQUAL(2u, subcommands[4]->Aliases().size());
-        VERIFY_ARE_EQUAL(std::wstring_view{L"delete"}, subcommands[4]->Aliases()[0]);
-        VERIFY_ARE_EQUAL(std::wstring_view{L"rm"}, subcommands[4]->Aliases()[1]);
+        VERIFY_IS_TRUE(subcommands[6]->GetArguments().empty());
+        VERIFY_ARE_EQUAL(ArgType::Time, subcommands[7]->GetArguments()[0].Type());
+        VERIFY_IS_TRUE(subcommands[8]->GetArguments().empty());
+        VERIFY_ARE_EQUAL(2u, subcommands[5]->Aliases().size());
+        VERIFY_ARE_EQUAL(std::wstring_view{L"delete"}, subcommands[5]->Aliases()[0]);
+        VERIFY_ARE_EQUAL(std::wstring_view{L"rm"}, subcommands[5]->Aliases()[1]);
     }
 
     // Test: Verify image list exposes --all/-a on both the subcommand and root 'images' spelling

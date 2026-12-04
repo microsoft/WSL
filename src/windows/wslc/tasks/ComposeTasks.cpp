@@ -274,6 +274,18 @@ void StopCompose(CLIExecutionContext& context)
         context.Terminal, session, context.Data.Get<Data::ComposeProject>(), static_cast<ULONG>(timeout), context.CreateCancelEvent());
 }
 
+void LogsCompose(CLIExecutionContext& context)
+{
+    WI_ASSERT(context.Data.Contains(Data::Containers));
+    const auto& containers = context.Data.Get<Data::Containers>();
+    if (containers.empty())
+    {
+        return;
+    }
+
+    ComposeService::Logs(context.Data.Get<Data::Session>(), containers, GetLogsOptions(context));
+}
+
 namespace {
 
     TableData FormatComposeServices(const std::vector<ContainerInformation>& containers)
