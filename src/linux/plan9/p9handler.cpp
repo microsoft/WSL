@@ -1047,13 +1047,26 @@ private:
         //         - Read/write access is requested to the file; or
         //         - The open will have side effects (it will truncate the file).
         const auto access = (flags & OpenFlags::AccessMask);
+        const bool directoryWrite =
+            WI_IsFlagSet(entryQid.Type, QidType::Directory) && (access == OpenFlags::WriteOnly || access == OpenFlags::ReadWrite);
+        bool allowUnreadableDirectory = false;
+        if (needOpen && directoryWrite && (exists || nameCount == 0) && !WI_IsFlagSet(flags, OpenFlags::Truncate))
+        {
+            const auto result = newFile->Access(AccessFlags::Write | AccessFlags::Execute);
+            if (result < 0)
+            {
+                return result;
+            }
+
+            allowUnreadableDirectory = access == OpenFlags::WriteOnly;
+        }
+
         if (needOpen && (access != OpenFlags::NoAccess || WI_IsFlagSet(flags, OpenFlags::Truncate)))
         {
             // If the client specified O_NOACCESS, it means it doesn't want any access check done,
             // but O_NOACCESS actually checks for read/write, so fall back on read-only.
             // Also, directories can't be opened for write so change those to read-only too.
-            if ((access == OpenFlags::NoAccess) ||
-                (WI_IsFlagSet(entryQid.Type, QidType::Directory) && (access == OpenFlags::WriteOnly || access == OpenFlags::ReadWrite)))
+            if (access == OpenFlags::NoAccess || directoryWrite)
             {
                 flags = (flags & ~OpenFlags::AccessMask) | OpenFlags::ReadOnly;
             }
@@ -1061,7 +1074,10 @@ private:
             // Create would've been handled above; don't do it here.
             WI_ClearAllFlags(flags, OpenFlags::Create | OpenFlags::Exclusive);
             auto result = newFile->Open(flags);
-            RETURN_ERROR_IF_UNEXPECTED(result);
+            if (!result && (!allowUnreadableDirectory || result.Error() != LX_EACCES))
+            {
+                return result.Error();
+            }
         }
 
         // Step 8: Get the attributes and reply

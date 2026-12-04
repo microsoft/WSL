@@ -36,11 +36,28 @@ inline int sys_setresgid(gid_t rgid, gid_t egid, gid_t sgid)
 inline int sys_faccessat(int dirFd, const char* pathName, int mode, int flags)
 {
     int result = syscall(SYS_faccessat2, dirFd, pathName, mode, flags);
-    if (result < 0 && errno == ENOSYS)
+    if (result == 0 || errno != ENOSYS)
     {
-        result = syscall(SYS_faccessat, dirFd, pathName, mode, flags);
+        return result;
     }
 
+    if (!WI_IsFlagSet(flags, AT_SYMLINK_NOFOLLOW))
+    {
+        return faccessat(dirFd, pathName, mode, flags);
+    }
+
+    wil::unique_fd target{openat(dirFd, pathName, O_PATH | O_NOFOLLOW | O_CLOEXEC)};
+    if (!target)
+    {
+        return -1;
+    }
+
+    char procPath[PATH_MAX];
+    snprintf(procPath, sizeof(procPath), "/proc/self/fd/%d", target.get());
+    result = faccessat(AT_FDCWD, procPath, mode, flags & ~AT_SYMLINK_NOFOLLOW);
+    const int savedErrno = errno;
+    target.reset();
+    errno = savedErrno;
     return result;
 }
 
