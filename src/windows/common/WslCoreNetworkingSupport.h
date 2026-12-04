@@ -3,7 +3,9 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <variant>
 #include <vector>
@@ -21,6 +23,8 @@
 #include "WslCoreConfig.h"
 #include "WslTelemetry.h"
 #include "hcs.hpp"
+#include "stringshared.h"
+#include "wslutil.h"
 
 #include <wil/resource.h>
 
@@ -154,6 +158,8 @@ inline constexpr GUID c_wslFirewallVmCreatorId = {0x40E0AC32, 0x46A5, 0x438A, {0
 
 inline constexpr GUID c_natNetworkId = {0xb95d0c5e, 0x57d4, 0x412b, {0xb5, 0x71, 0x18, 0xa8, 0x1a, 0x16, 0xe0, 0x05}};
 inline constexpr GUID c_natNetworkWithFirewallId = {0x790e58b4, 0x7939, 0x4434, {0x93, 0x58, 0x89, 0xae, 0x7d, 0xdb, 0xe8, 0x7e}};
+inline constexpr auto c_natNetworkSettingsKey = L"NatNetworkSettings";
+inline constexpr auto c_defaultNatNetworkOwnerSid = L"DefaultNatNetworkOwnerSid";
 
 inline constexpr auto c_networkAdapterPrefix = L"VirtualMachine/Devices/NetworkAdapters/";
 inline constexpr auto c_interfaceConstraintKey = L"ExternalInterfaceConstraint";
@@ -386,21 +392,104 @@ inline GUID GetNatNetworkId(bool enableFirewall) noexcept
     return enableFirewall ? c_natNetworkWithFirewallId : c_natNetworkId;
 }
 
+inline GUID GetUserNatNetworkId(bool enableFirewall, const std::wstring& userSid)
+{
+    return wsl::windows::common::wslutil::CreateV5Uuid(GetNatNetworkId(enableFirewall), std::as_bytes(std::span{userSid}));
+}
+
 inline LPCWSTR GetNatNetworkName(bool enableFirewall) noexcept
 {
     return enableFirewall ? L"WSL (Hyper-V firewall)" : L"WSL";
 }
 
-inline bool IsAcceptableNetworkRange(const std::wstring& networkRange)
+inline std::wstring GetUserNatNetworkName(bool enableFirewall, const GUID& networkId)
+{
+    const auto guid = wsl::shared::string::GuidToString<wchar_t>(networkId, wsl::shared::string::GuidToStringFlags::None);
+    return std::format(L"{}-{}", enableFirewall ? L"WSL-Firewall" : L"WSL", guid);
+}
+
+struct Ipv4NetworkRange
+{
+    IN_ADDR Address{};
+    BYTE PrefixLength{};
+    ULONG Mask{};
+};
+
+inline Ipv4NetworkRange ParseIpv4NetworkRange(const std::wstring& networkRange)
 {
     NET_ADDRESS_INFO address{};
     BYTE prefixLength{};
     THROW_IF_WIN32_ERROR(ParseNetworkString(networkRange.c_str(), NET_STRING_IPV4_NETWORK, &address, nullptr, &prefixLength));
 
+    ULONG mask{};
+    THROW_IF_WIN32_ERROR(ConvertLengthToIpv4Mask(prefixLength, &mask));
+
+    Ipv4NetworkRange range{};
+    range.Address = address.Ipv4Address.sin_addr;
+    range.Address.s_addr &= mask;
+    range.PrefixLength = prefixLength;
+    range.Mask = mask;
+    return range;
+}
+
+inline bool IsIpv6NetworkRange(const std::wstring& networkRange) noexcept
+{
+    NET_ADDRESS_INFO address{};
+    BYTE prefixLength{};
+    return ParseNetworkString(networkRange.c_str(), NET_STRING_IPV6_NETWORK, &address, nullptr, &prefixLength) == ERROR_SUCCESS;
+}
+
+inline bool Ipv4NetworkPrefixesOverlap(const Ipv4NetworkRange& firstRange, const Ipv4NetworkRange& secondRange)
+{
+    ULONG mask{};
+    THROW_IF_WIN32_ERROR(ConvertLengthToIpv4Mask(std::min<ULONG>(firstRange.PrefixLength, secondRange.PrefixLength), &mask));
+    return (firstRange.Address.s_addr & mask) == (secondRange.Address.s_addr & mask);
+}
+
+inline bool Ipv4NetworkPrefixesOverlap(const std::wstring& firstRange, const std::wstring& secondRange)
+{
+    return Ipv4NetworkPrefixesOverlap(ParseIpv4NetworkRange(firstRange), ParseIpv4NetworkRange(secondRange));
+}
+
+inline bool IsAcceptableNetworkRange(const std::wstring& networkRange)
+{
+    const auto range = ParseIpv4NetworkRange(networkRange);
+
     // Compare the common prefix to detect overlap with Docker's default 172.17.0.0/16 subnet.
     ULONG mask{};
-    THROW_IF_WIN32_ERROR(ConvertLengthToIpv4Mask(std::min<ULONG>(prefixLength, 16), &mask));
-    return (address.Ipv4Address.sin_addr.s_addr & mask) != (htonl(0xac110000) & mask);
+    THROW_IF_WIN32_ERROR(ConvertLengthToIpv4Mask(std::min<ULONG>(range.PrefixLength, 16), &mask));
+    return (range.Address.s_addr & mask) != (htonl(0xac110000) & mask);
+}
+
+inline bool ValidateIpv4NatConfiguration(
+    const std::optional<std::wstring>& networkRange, const std::optional<std::wstring>& gateway)
+{
+    if (!networkRange || networkRange->empty() || !gateway || gateway->empty())
+    {
+        return false;
+    }
+
+    Ipv4NetworkRange range{};
+    try
+    {
+        range = ParseIpv4NetworkRange(*networkRange);
+    }
+    catch (const wil::ResultException&)
+    {
+        LOG_CAUGHT_EXCEPTION();
+        return false;
+    }
+
+    IN_ADDR gatewayAddress{};
+    if (InetPtonW(AF_INET, gateway->c_str(), &gatewayAddress) != 1)
+    {
+        return false;
+    }
+
+    const auto networkAddress = range.Address.s_addr;
+    const auto broadcastAddress = networkAddress | ~range.Mask;
+    return (gatewayAddress.s_addr & range.Mask) == networkAddress && gatewayAddress.s_addr != networkAddress &&
+           gatewayAddress.s_addr != broadcastAddress;
 }
 
 inline std::vector<GUID> EnumerateNetworks(std::optional<wsl::shared::hns::NetworkFlags> queryFlags = {})
