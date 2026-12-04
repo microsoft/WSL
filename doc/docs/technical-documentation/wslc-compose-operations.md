@@ -218,8 +218,8 @@ for `Up` and `Attach`. Cancelling standalone attachment
 ends relaying; cancelling attached `Up` also requests graceful project stop,
 with force-kill escalation on the second interrupt during Stop. Cleanup uses the
 retained project key and does not reopen Compose files. Successfully handled
-Up or Attach cancellation, including cancellation during startup, returns the
-Windows exit code `ERROR_CANCELLED` (1223).
+`Up` or `Attach` cancellation, including cancellation during startup, returns
+`HRESULT_FROM_WIN32(ERROR_CANCELLED)` (`0x800704C7`) as the process exit code.
 An execution or Stop/Kill cleanup failure returns a nonzero exit code. Execution
 failure details are retained when cleanup also fails.
 

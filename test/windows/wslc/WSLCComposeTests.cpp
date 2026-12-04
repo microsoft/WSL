@@ -2174,7 +2174,7 @@ services:
         finishCall.release();
 
         VERIFY_SUCCEEDED(callResult);
-        VERIFY_ARE_EQUAL(ERROR_CANCELLED, exitCode);
+        VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_CANCELLED), exitCode);
     }
 
     TEST_METHOD(ComposeUpPresignaledCancellationSkipsStop)
@@ -2197,7 +2197,9 @@ services:
         wil::unique_event cancel{wil::EventOptions::ManualReset};
         cancel.SetEvent();
 
-        VERIFY_ARE_EQUAL(ERROR_CANCELLED, wsl::windows::wslc::services::ComposeService::Up(terminal, session, project, cancel.get(), nullptr));
+        VERIFY_ARE_EQUAL(
+            HRESULT_FROM_WIN32(ERROR_CANCELLED),
+            wsl::windows::wslc::services::ComposeService::Up(terminal, session, project, cancel.get(), nullptr));
         VERIFY_ARE_EQUAL(0, fflush(output.get()));
         VERIFY_ARE_EQUAL(0L, ftell(output.get()));
     }

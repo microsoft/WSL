@@ -286,7 +286,7 @@ namespace {
     {
         THROW_HR_IF(E_UNEXPECTED, result.callback == nullptr);
         result.callback->RelayStreams(cancelEvent);
-        return IsCancellationRequested(cancelEvent) ? ERROR_CANCELLED : 0;
+        return IsCancellationRequested(cancelEvent) ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : 0;
     }
 
 } // namespace
@@ -409,7 +409,7 @@ int ComposeService::Up(Terminal& terminal, models::Session& session, const model
         return 1;
     }
 
-    return IsCancellationRequested(cancelEvent) ? ERROR_CANCELLED : 0;
+    return IsCancellationRequested(cancelEvent) ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : 0;
 }
 
 void ComposeService::Start(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
@@ -425,7 +425,7 @@ int ComposeService::Attach(Terminal& terminal, models::Session& session, const m
     if (value.Result == HRESULT_FROM_WIN32(ERROR_CANCELLED) && value.Status == WSLCComposeOperationStatusCancelled &&
         IsCancellationRequested(cancelEvent))
     {
-        return ERROR_CANCELLED;
+        return HRESULT_FROM_WIN32(ERROR_CANCELLED);
     }
 
     const auto result = VerifyResult(std::move(completed));
