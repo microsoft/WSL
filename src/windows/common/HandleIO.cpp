@@ -430,6 +430,11 @@ OverlappedReadResult UnixSocketRead::Start(gsl::span<gsl::byte> Buffer, LARGE_IN
         return {true, 0, error};
     }
 
+    if (!m_peerClosed)
+    {
+        return {};
+    }
+
     // Once the peer has closed and no data remains, report end of file even if the receive didn't.
     u_long bytesAvailable = 0;
     if (ioctlsocket(m_socket, FIONREAD, &bytesAvailable) == SOCKET_ERROR)
@@ -437,7 +442,7 @@ OverlappedReadResult UnixSocketRead::Start(gsl::span<gsl::byte> Buffer, LARGE_IN
         return {true, 0, static_cast<DWORD>(WSAGetLastError())};
     }
 
-    if (m_peerClosed && bytesAvailable == 0)
+    if (bytesAvailable == 0)
     {
         return {true, 0};
     }
