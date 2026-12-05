@@ -8981,7 +8981,29 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
             VERIFY_ARE_EQUAL(received, std::string{"fourth"});
         }
+
+        // Scenario 8: an anonymous pipe that reuses the handle value of an AF_UNIX socket closed with CloseHandle
+        // must not be misidentified as an AF_UNIX socket from Winsock's stale user-mode handle table.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            client.reset();
+            const HANDLE rawSocket = reinterpret_cast<HANDLE>(server.release());
+            VERIFY_IS_TRUE(CloseHandle(rawSocket));
+
+            auto [pipeRead, pipeWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+            auto [dstRead, dstWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, false, false);
+            DWORD written = 0;
+            VERIFY_IS_TRUE(WriteFile(pipeWrite.get(), "fifth", 5, &written, nullptr));
+            VERIFY_ARE_EQUAL(written, 5u);
+            pipeWrite.reset();
+
+            wsl::windows::common::relay::InterruptableRelay(pipeRead.get(), dstWrite.get());
+            dstWrite.reset();
+
+            VERIFY_ARE_EQUAL(ReadToString(dstRead.get()), std::string{"fifth"});
+        }
     }
+
     TEST_METHOD(SocketChannel)
     {
         // Read exactly `size` bytes from a raw socket into the destination buffer.

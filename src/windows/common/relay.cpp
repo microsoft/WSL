@@ -511,7 +511,7 @@ try
             }
         }
 
-        // Only wait if all non-completed inputs have a scheduled read to avoid a pipe hang.
+        // Only wait if at least one input is pending and no input is still in standby.
         if (std::all_of(Inputs.begin(), Inputs.end(), [](const auto& e) { return e->State == Eof || e->State == Pending; }))
         {
             // Wait until a handle is signaled.
@@ -522,6 +522,11 @@ try
                 {
                     waits.emplace_back(e->Read.GetEvent());
                 }
+            }
+
+            if (waits.size() == 1)
+            {
+                return;
             }
 
             THROW_LAST_ERROR_IF(WaitForMultipleObjects(static_cast<DWORD>(waits.size()), waits.data(), false, INFINITE) == WAIT_FAILED);

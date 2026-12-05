@@ -404,16 +404,20 @@ HANDLE OverlappedHandleRead::GetEvent() const noexcept
 
 UnixSocketRead::UnixSocketRead(SOCKET Socket) : m_socket(Socket)
 {
-    THROW_HR_IF(HRESULT_FROM_WIN32(WSAGetLastError()), WSAEventSelect(m_socket, m_event.get(), FD_READ | FD_CLOSE) == SOCKET_ERROR);
+    if (WSAEventSelect(m_socket, m_event.get(), FD_READ | FD_CLOSE) == SOCKET_ERROR)
+    {
+        THROW_HR(HRESULT_FROM_WIN32(WSAGetLastError()));
+    }
 }
 
 UnixSocketRead::~UnixSocketRead()
 {
     // Restore blocking mode, which WSAEventSelect cleared, in case the caller continues to use the socket.
     u_long nonBlocking = 0;
-    LOG_HR_IF(
-        HRESULT_FROM_WIN32(WSAGetLastError()),
-        WSAEventSelect(m_socket, nullptr, 0) == SOCKET_ERROR || ioctlsocket(m_socket, FIONBIO, &nonBlocking) == SOCKET_ERROR);
+    if (WSAEventSelect(m_socket, nullptr, 0) == SOCKET_ERROR || ioctlsocket(m_socket, FIONBIO, &nonBlocking) == SOCKET_ERROR)
+    {
+        LOG_HR(HRESULT_FROM_WIN32(WSAGetLastError()));
+    }
 }
 
 OverlappedReadResult UnixSocketRead::Start(gsl::span<gsl::byte> Buffer, LARGE_INTEGER)
@@ -494,15 +498,13 @@ OverlappedRead::OverlappedRead(HANDLE Handle, ReadApi Api) : m_reader(CreateRead
 
 OverlappedRead::Reader OverlappedRead::CreateReader(HANDLE Handle, ReadApi Api)
 {
-    // N.B. Sockets report FILE_TYPE_PIPE. Any other handle, including a pipe or a socket in a process that hasn't
-    //      initialized Winsock, fails the query.
+    // N.B. Sockets report FILE_TYPE_PIPE.
     if (GetFileType(Handle) == FILE_TYPE_PIPE)
     {
-        WSAPROTOCOL_INFOW info{};
-        int length = sizeof(info);
+        SOCKADDR_STORAGE address{};
+        int length = sizeof(address);
         const auto socket = reinterpret_cast<SOCKET>(Handle);
-        if (getsockopt(socket, SOL_SOCKET, SO_PROTOCOL_INFOW, reinterpret_cast<char*>(&info), &length) != SOCKET_ERROR &&
-            info.iAddressFamily == AF_UNIX)
+        if (getsockname(socket, reinterpret_cast<SOCKADDR*>(&address), &length) != SOCKET_ERROR && address.ss_family == AF_UNIX)
         {
             return Reader{std::in_place_type<UnixSocketRead>, socket};
         }
