@@ -518,6 +518,43 @@ class Plan9ProtocolTests
         VERIFY_IS_TRUE(std::ranges::equal(c_invalidArgumentResponse, lockResponse));
     }
 
+    WSL2_TEST_METHOD(OpenExistingFidWithoutNamesReportsOpened)
+    {
+        auto server = ConnectToServer();
+        const auto socket = server.client.get();
+        constexpr uint32_t c_rootFid = 1;
+        constexpr uint32_t c_openFid = 2;
+
+        std::vector<uint8_t> payload;
+        AppendU32(payload, 8192);
+        AppendString(payload, ::p9fs::ProtocolVersionW);
+        SendMessageAndExpectResponse(
+            socket, MakePlan9Message(Plan9MessageType::Tversion, std::move(payload)), Plan9MessageType::Rversion);
+
+        payload.clear();
+        AppendU32(payload, c_rootFid);
+        AppendU32(payload, ::p9fs::NoFid);
+        AppendString(payload, "");
+        AppendString(payload, "");
+        AppendU32(payload, 0);
+        SendMessageAndExpectResponse(
+            socket, MakePlan9Message(Plan9MessageType::Tattach, std::move(payload)), Plan9MessageType::Rattach);
+
+        payload.clear();
+        AppendU32(payload, c_rootFid);
+        AppendU32(payload, c_openFid);
+        AppendU32(payload, static_cast<uint32_t>(::p9fs::OpenFlags::ReadOnly));
+        AppendU32(payload, static_cast<uint32_t>(::p9fs::WOpenFlags::None));
+        AppendU32(payload, 0);
+        AppendU32(payload, 0);
+        AppendU64(payload, ::p9fs::GetAttrMode);
+        AppendU16(payload, 0);
+        const auto response = SendMessageAndExpectResponse(
+            socket, MakePlan9Message(Plan9MessageType::Twopen, std::move(payload)), Plan9MessageType::Rwopen);
+        VERIFY_IS_GREATER_THAN(response.size(), static_cast<size_t>(::p9fs::HeaderSize));
+        VERIFY_ARE_EQUAL(static_cast<uint8_t>(::p9fs::WOpenStatus::Opened), response[::p9fs::HeaderSize]);
+    }
+
     WSL2_TEST_METHOD(DeleteDanglingSymlink)
     {
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"-u root mkdir /tmp/plan9-delete-symlink"), 0u);

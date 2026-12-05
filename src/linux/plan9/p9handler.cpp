@@ -891,7 +891,8 @@ private:
         const auto entry = LookupFid(fid);
         const auto newFile = entry->Clone();
 
-        bool exists = false;
+        // A zero-name open operates on the existing fid without walking a path.
+        bool exists = nameCount == 0;
         bool needOpen = true;
         Qid entryQid = newFile->GetQid();
         if (nameCount > 0)
