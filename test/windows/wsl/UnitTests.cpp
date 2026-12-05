@@ -23,6 +23,7 @@ Abstract:
 #include "wslservice.h"
 #include "registry.hpp"
 #include "helpers.hpp"
+#include "hcs.hpp"
 #include "lxinitshared.h"
 #include "svccomm.hpp"
 #include "relay.hpp"
@@ -536,7 +537,7 @@ class UnitTests
 
     WSL2_TEST_METHOD(SystemdKillInitTerminatesDistro)
     {
-        WslConfigChange config(LxssGenerateTestConfig() + L"[general]\ninstanceIdleTimeout=-1");
+        WslConfigChange config(LxssGenerateTestConfig({.instanceIdleTimeout = -1}));
         auto revert = EnableSystemd("initTimeout=0");
         // Wait for systemd to start
         VERIFY_NO_THROW(wsl::shared::retry::RetryWithTimeout<void>(
@@ -1519,6 +1520,12 @@ class UnitTests
         THROW_LAST_ERROR_IF(!SetEnvironmentVariable(L"WSLENV", L"Empty/u"));
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"[ -z ${Empty+x} ]"), (DWORD)1);
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"[ -z ${SanityCheck+x} ]"), (DWORD)0);
+
+        const ScopedEnvVariable inherited(L"WSLENV_CASE_TEST", L"inherited");
+        VerifyOutput(L"-e env WSLENV=wslenv_case_test/w wslenv_case_test= cmd.exe /d /c set WSLENV_CASE_TEST", L"", 1);
+        VerifyOutput(
+            L"-e env WSLENV=wslenv_case_test/w wslenv_case_test=updated cmd.exe /d /c set WSLENV_CASE_TEST",
+            L"WSLENV_CASE_TEST=updated\r\n");
     }
 
     static void ValidateErrorMessage(
@@ -2439,17 +2446,17 @@ Usage:
                 ? std::format(L"wsl: {}\r\n", wsl::shared::Localization::MessageDnsTunnelingDisabled())
                 : L"";
 
-        validateWarnings(L"a=b", std::format(L"wsl: Unknown key 'wsl2.a' in {}:22\r\n", wslConfigPath));
-        validateWarnings(L"[=b", std::format(L"wsl: Invalid section name in {}:22\r\n", wslConfigPath));
+        validateWarnings(L"a=b", std::format(L"wsl: Unknown key 'wsl2.a' in {}:24\r\n", wslConfigPath));
+        validateWarnings(L"[=b", std::format(L"wsl: Invalid section name in {}:24\r\n", wslConfigPath));
 
         validateWarnings(
             L"dhcpTimeout=NotANumber",
-            std::format(L"wsl: Invalid integer value 'NotANumber' for key 'wsl2.dhcpTimeout' in {}:22\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid integer value 'NotANumber' for key 'wsl2.dhcpTimeout' in {}:24\r\n", wslConfigPath));
 
-        validateWarnings(L"ipv6=NotABoolean", std::format(L"wsl: Invalid boolean value 'NotABoolean' for key 'wsl2.ipv6' in {}:22\r\n", wslConfigPath));
+        validateWarnings(L"ipv6=NotABoolean", std::format(L"wsl: Invalid boolean value 'NotABoolean' for key 'wsl2.ipv6' in {}:24\r\n", wslConfigPath));
 
-        validateWarnings(L"[sectionNotComplete", std::format(L"wsl: Expected ']' in {}:22\r\n", wslConfigPath));
-        validateWarnings(L"NoEqual", std::format(L"wsl: Expected '=' in {}:22\r\n", wslConfigPath));
+        validateWarnings(L"[sectionNotComplete", std::format(L"wsl: Expected ']' in {}:24\r\n", wslConfigPath));
+        validateWarnings(L"NoEqual", std::format(L"wsl: Expected '=' in {}:24\r\n", wslConfigPath));
         validateWarnings(
             L"networkingMode=InvalidMode",
             std::format(L"wsl: Invalid value 'InvalidMode' for config key 'wsl2.networkingMode' in {}:2 (Valid values: Bridged, Consomme, Mirrored, Nat, None, VirtioProxy)\r\n", wslConfigPath),
@@ -2462,20 +2469,20 @@ Usage:
             L"wsl: Failed to create the swap disk in 'C:\\DoesNotExist\\swap.vhdx': The system cannot find the path "
             L"specified. \r\n");
 
-        validateWarnings(L"\nswap=/", std::format(L"wsl: Invalid memory string '/' for .wslconfig entry 'wsl2.swap' in {}:23\r\n", wslConfigPath));
+        validateWarnings(L"\nswap=/", std::format(L"wsl: Invalid memory string '/' for .wslconfig entry 'wsl2.swap' in {}:25\r\n", wslConfigPath));
         validateWarnings(L"\nswap=0GB", L"");
-        validateWarnings(L"\nswap=0foo", std::format(L"wsl: Invalid memory string '0foo' for .wslconfig entry 'wsl2.swap' in {}:23\r\n", wslConfigPath));
+        validateWarnings(L"\nswap=0foo", std::format(L"wsl: Invalid memory string '0foo' for .wslconfig entry 'wsl2.swap' in {}:25\r\n", wslConfigPath));
         validateWarnings(L"safeMode=true", L"wsl: SAFE MODE ENABLED - many features will be disabled\r\n", L"[wsl2]\n");
-        validateWarnings(L"processors=", std::format(L"wsl: Invalid integer value '' for key 'wsl2.processors' in {}:22\r\n", wslConfigPath));
-        validateWarnings(L"memory=", std::format(L"wsl: Invalid memory string '' for .wslconfig entry 'wsl2.memory' in {}:22\r\n", wslConfigPath));
-        validateWarnings(L"debugConsole=", std::format(L"wsl: Invalid boolean value '' for key 'wsl2.debugConsole' in {}:22\r\n", wslConfigPath));
+        validateWarnings(L"processors=", std::format(L"wsl: Invalid integer value '' for key 'wsl2.processors' in {}:24\r\n", wslConfigPath));
+        validateWarnings(L"memory=", std::format(L"wsl: Invalid memory string '' for .wslconfig entry 'wsl2.memory' in {}:24\r\n", wslConfigPath));
+        validateWarnings(L"debugConsole=", std::format(L"wsl: Invalid boolean value '' for key 'wsl2.debugConsole' in {}:24\r\n", wslConfigPath));
         validateWarnings(
             L"networkingMode=",
-            std::format(L"wsl: Invalid value '' for config key 'wsl2.networkingMode' in {}:22 (Valid values: Bridged, Consomme, Mirrored, Nat, None, VirtioProxy)\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid value '' for config key 'wsl2.networkingMode' in {}:24 (Valid values: Bridged, Consomme, Mirrored, Nat, None, VirtioProxy)\r\n", wslConfigPath));
 
         validateWarnings(
             L"ipv6=true\nipv6=false",
-            std::format(L"wsl: Duplicated config key 'wsl2.ipv6' in {}:23 (Conflicting key: 'wsl2.ipv6' in {}:22)\r\n", wslConfigPath, wslConfigPath));
+            std::format(L"wsl: Duplicated config key 'wsl2.ipv6' in {}:25 (Conflicting key: 'wsl2.ipv6' in {}:24)\r\n", wslConfigPath, wslConfigPath));
 
         validateWarnings(
             L"networkingMode=NAT\n[experimental]\nnetworkingMode=Mirrored",
@@ -2528,17 +2535,17 @@ Usage:
 
                 validateWarnings(
                     L"[experimental]\ndnsTunneling=true\ndnsTunnelingIpAddress=1.2.3",
-                    std::format(L"wsl: Invalid IP value '1.2.3' for key 'experimental.dnsTunnelingIpAddress' in {}:24\r\n", wslConfigPath));
+                    std::format(L"wsl: Invalid IP value '1.2.3' for key 'experimental.dnsTunnelingIpAddress' in {}:26\r\n", wslConfigPath));
             }
         }
 
         validateWarnings(
             L"[experimental]\nignoredPorts=NotANumber",
-            std::format(L"wsl: Invalid integer value 'NotANumber' for key 'experimental.ignoredPorts' in {}:23\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid integer value 'NotANumber' for key 'experimental.ignoredPorts' in {}:25\r\n", wslConfigPath));
 
         validateWarnings(
             L"[experimental]\nignoredPorts=65536",
-            std::format(L"wsl: Invalid integer value '65536' for key 'experimental.ignoredPorts' in {}:23\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid integer value '65536' for key 'experimental.ignoredPorts' in {}:25\r\n", wslConfigPath));
 
         // Verify experimental.swiotlb parsing and validation.
         //
@@ -2556,7 +2563,7 @@ Usage:
         // Malformed values are rejected by the parser; only the parser warning is reported.
         validateWarnings(
             L"[experimental]\nswiotlb=garbage",
-            std::format(L"wsl: Invalid memory string 'garbage' for .wslconfig entry 'experimental.swiotlb' in {}:23\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid memory string 'garbage' for .wslconfig entry 'experimental.swiotlb' in {}:25\r\n", wslConfigPath));
 
         // Verify that the vhdSize setting is parsed correctly.
         validateWarnings(L"[wsl2]\ndefaultVhdSize=64GB\n", L"");
@@ -2605,6 +2612,29 @@ Usage:
         auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"nproc --all");
         VERIFY_ARE_EQUAL(L"1\n", output);
         VERIFY_ARE_EQUAL(L"", warnings);
+    }
+
+    WSL2_TEST_METHOD(MemoryPageSize)
+    {
+        const bool smallPagesSupported = wsl::windows::common::hcs::IsSmallPageMemorySupported();
+
+        for (const auto& setting :
+             {L"", L"memoryPageSize=small", L"memoryPageSize=medium", L"memoryPageSize=large", L"memoryPageSize=invalid"})
+        {
+            WslConfigChange config(LxssGenerateTestConfig() + L"\n[experimental]\n" + setting);
+            const auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"cat /proc/cmdline");
+            const int expectedOrder = std::wstring_view(setting) == L"memoryPageSize=medium" || !smallPagesSupported ? 9 : 5;
+            VERIFY_IS_TRUE(output.find(std::format(L"page_reporting.page_reporting_order={}", expectedOrder)) != std::wstring::npos);
+            if (std::wstring_view(setting) == L"memoryPageSize=large" || std::wstring_view(setting) == L"memoryPageSize=invalid" ||
+                (std::wstring_view(setting) == L"memoryPageSize=small" && !smallPagesSupported))
+            {
+                VERIFY_IS_TRUE(warnings.find(L"memoryPageSize") != std::wstring::npos);
+            }
+            else
+            {
+                VERIFY_ARE_EQUAL(L"", warnings);
+            }
+        }
     }
 
     WSL2_TEST_METHOD(DmesgCollection)
@@ -7647,7 +7677,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
     TEST_METHOD(DistroTimeout)
     {
-        WslConfigChange config(LxssGenerateTestConfig() + L"[general]\ninstanceIdleTimeout=-1");
+        WslConfigChange config(LxssGenerateTestConfig({.instanceIdleTimeout = -1}));
         auto distroId = GetDistributionId(LXSS_DISTRO_NAME_TEST_L);
 
         // Validate that distributions don't time out when timeout is -1
@@ -7660,7 +7690,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
         // Validate that distributions time out when timeout value is > 0
         {
-            config.Update(LxssGenerateTestConfig() + L"[general]\ninstanceIdleTimeout=2000");
+            config.Update(LxssGenerateTestConfig({.instanceIdleTimeout = 2000}));
 
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"echo OK"), 0L);
 
@@ -8963,21 +8993,6 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         const auto url = endpoint + fileName;
         const auto noProgress = [](uint64_t, uint64_t) {};
 
-        wsl::shared::retry::RetryWithTimeout<void>(
-            [&]() {
-                wil::unique_socket probe{socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)};
-                THROW_LAST_ERROR_IF(!probe);
-
-                sockaddr_in address{};
-                address.sin_family = AF_INET;
-                address.sin_port = htons(port);
-                address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
-                THROW_LAST_ERROR_IF(connect(probe.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR);
-            },
-            std::chrono::milliseconds(500),
-            std::chrono::seconds(5));
-
         const auto firstPath = wsl::windows::common::wslutil::DownloadFileImpl(url, L"", noProgress);
 
         auto readFile = [](const std::filesystem::path& Path) {
@@ -9404,17 +9419,66 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_ARE_EQUAL(cgroup, L"0::/non-systemd\n");
     }
 
+    TEST_METHOD(ImportResultTerminalProfileBounds)
+    {
+        wsl::shared::MessageWriter<LX_MINI_INIT_IMPORT_RESULT> message;
+        const std::string profile = R"({"profiles":[]})";
+        message->TerminalProfileSize = static_cast<unsigned int>(profile.size());
+        const auto profileSpan = message.InsertBuffer(message->TerminalProfileIndex, profile.size());
+        std::memcpy(profileSpan.data(), profile.data(), profile.size());
+
+        const auto span = message.Span();
+        const auto readProfile = [&]() {
+            return wsl::shared::string::FromSpan(span, message->TerminalProfileIndex, message->TerminalProfileSize);
+        };
+
+        VERIFY_ARE_EQUAL(profile, std::string{readProfile()});
+
+        const auto profileIndex = message->TerminalProfileIndex;
+        const auto verifyRejected = [&](unsigned int index, unsigned int size) {
+            message->TerminalProfileIndex = index;
+            message->TerminalProfileSize = size;
+            VERIFY_THROWS_SPECIFIC(readProfile(), wil::ResultException, [](const wil::ResultException& e) {
+                return e.GetErrorCode() == E_INVALIDARG;
+            });
+        };
+
+        verifyRejected(static_cast<unsigned int>(span.size() + 1), 0);
+        verifyRejected(static_cast<unsigned int>(span.size()), 1);
+        verifyRejected(profileIndex, static_cast<unsigned int>(span.size() - profileIndex + 1));
+        verifyRejected(std::numeric_limits<unsigned int>::max(), 2);
+        verifyRejected(profileIndex, std::numeric_limits<unsigned int>::max());
+
+        message->TerminalProfileIndex = static_cast<unsigned int>(span.size());
+        message->TerminalProfileSize = 0;
+        VERIFY_IS_TRUE(readProfile().empty());
+    }
+
     TEST_METHOD(WriteInstallLog)
     {
         const auto directory = std::filesystem::current_path() / L"install-log-test";
         VERIFY_IS_TRUE(std::filesystem::create_directory(directory));
         auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(directory); });
 
-        const auto verifyRejected = [](const std::filesystem::path& path) {
+        wil::unique_mutex mutex{wsl::windows::common::install::c_installLogMutexName};
+
+        // Windows mutexes are recursive, so try to lock it in a separate thread to verify that it's not locked.
+        const auto verifyReleased = [&]() {
+            const auto acquired = std::async(std::launch::async, [&]() {
+                                      auto lock = mutex.acquire(nullptr, 1000);
+                                      return static_cast<bool>(lock);
+                                  }).get();
+
+            VERIFY_IS_TRUE(acquired);
+        };
+
+        const auto verifyRejected = [&](const std::filesystem::path& path) {
             VERIFY_THROWS_SPECIFIC(
                 wsl::windows::common::install::WriteInstallLogImpl(path.wstring(), "must not be written"),
                 wil::ResultException,
                 [](const wil::ResultException& e) { return e.GetErrorCode() == E_ACCESSDENIED; });
+
+            verifyReleased();
         };
 
         verifyRejected(directory);
@@ -9423,6 +9487,8 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         const auto target = directory / L"target.txt";
         const auto link = directory / L"log.txt";
         wsl::windows::common::install::WriteInstallLogImpl(target.wstring(), "original content");
+        verifyReleased();
+
         const auto original = ReadFileContent(target.wstring());
         VERIFY_IS_TRUE(original.ends_with(L": original content\n"));
 
@@ -9434,6 +9500,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_WIN32_BOOL_SUCCEEDED(CreateHardLinkW(link.c_str(), target.c_str(), nullptr));
         verifyRejected(link);
         VERIFY_ARE_EQUAL(original, ReadFileContent(target.wstring()));
+        VERIFY_IS_TRUE(std::filesystem::remove(link));
     }
 
     TEST_METHOD(RingBufferDelimitedStrings)
@@ -9625,5 +9692,58 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             cleanup.release();
         }
     }
+
+    WSL2_TEST_METHOD(DebugShellPipeSecurity)
+    {
+        namespace registry = wsl::windows::common::registry;
+        namespace wslutil = wsl::windows::common::wslutil;
+
+        WslKeepAlive keepAlive;
+
+        const auto token = wil::open_current_access_token();
+        VERIFY_IS_TRUE(wsl::windows::common::security::IsTokenElevated(token.get()));
+
+        const auto tokenInfo = wil::get_token_information<TOKEN_USER>(token.get());
+        const auto parent = registry::OpenLxssMachineKey();
+        const auto pipeName = wslutil::GetDebugShellPipeName(tokenInfo->User.Sid);
+        {
+            const auto key = registry::OpenKey(parent.get(), registry::c_debugShellKey, KEY_READ);
+            VERIFY_IS_TRUE(registry::IsKeyVolatile(key.get()));
+            VERIFY_IS_FALSE(pipeName.empty());
+        }
+
+        keepAlive.Reset();
+        WslShutdown();
+        VERIFY_IS_TRUE(wslutil::GetDebugShellPipeName(tokenInfo->User.Sid).empty());
+
+        keepAlive.Set();
+        const auto restartedPipeName = wslutil::GetDebugShellPipeName(tokenInfo->User.Sid);
+        VERIFY_IS_FALSE(restartedPipeName.empty());
+        VERIFY_ARE_NOT_EQUAL(pipeName, restartedPipeName);
+
+        const auto nonElevatedToken = GetNonElevatedToken(TokenImpersonation);
+        VERIFY_IS_FALSE(wsl::windows::common::security::IsTokenElevated(nonElevatedToken.get()));
+
+        wil::unique_handle primaryToken;
+        VERIFY_WIN32_BOOL_SUCCEEDED(
+            DuplicateTokenEx(nonElevatedToken.get(), TOKEN_ALL_ACCESS, nullptr, SecurityImpersonation, TokenPrimary, &primaryToken));
+
+        // Validate that launching the debug shell with a non-elevated token fails and that the registry key is not accessible.
+        const auto [output, error] = LxsstuLaunchWslAndCaptureOutput(L"--debug-shell", 1, nullptr, primaryToken.get());
+        VERIFY_ARE_EQUAL(wsl::shared::Localization::MessageAdministratorAccessRequiredForDebugShell() + L"\r\n", output);
+        VERIFY_IS_TRUE(error.empty());
+
+        const auto impersonate = wil::impersonate_token(nonElevatedToken.get());
+        for (const REGSAM access : std::array<REGSAM, 6>{KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE, KEY_CREATE_SUB_KEY, WRITE_DAC, DELETE})
+        {
+            wil::unique_hkey key;
+            VERIFY_ARE_EQUAL(static_cast<LSTATUS>(ERROR_ACCESS_DENIED), RegOpenKeyExW(parent.get(), registry::c_debugShellKey, 0, access, &key));
+        }
+
+        VERIFY_THROWS_SPECIFIC(wslutil::GetDebugShellPipeName(tokenInfo->User.Sid), wil::ResultException, [](const wil::ResultException& error) {
+            return error.GetErrorCode() == E_ACCESSDENIED;
+        });
+    }
 };
+
 } // namespace UnitTests

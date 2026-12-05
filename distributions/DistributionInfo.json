@@ -129,8 +129,8 @@
                 "FriendlyName": "SUSE Linux Enterprise 15 SP7",
                 "Default": false,
                 "Amd64Url": {
-                    "Url": "https://github.com/SUSE/WSL-instarball/releases/download/v20260902.0/SUSE-Linux-Enterprise-15-SP7-15.7.x86_64-32.57-Build32.57.wsl",
-                    "Sha256": "0xa683af7e33d49f04aa7633bd85cdaab1a048d3789c0fcf64c019ac5c88f09754"
+                    "Url": "https://github.com/SUSE/WSL-instarball/releases/download/v20261202.0/SUSE-Linux-Enterprise-15-SP7-15.7.x86_64-35.3-Build35.3.wsl",
+                    "Sha256": "0x613cd876a2337739d8f4ce402cb2838375f11dd6017fac29e0adbe168df06d34"
                 }
             },
             {
@@ -233,8 +233,8 @@
                 "FriendlyName": "Arch Linux",
                 "Default": true,
                 "Amd64Url": {
-                    "Url": "https://fastly.mirror.pkgbuild.com/wsl/2026.11.01.182233/archlinux-2026.11.01.182233.wsl",
-                    "Sha256": "f8b934f77d0afcbe6e3730d6e4f378e8ee3c90d51479395004e1d92fe3b3c9b1"
+                    "Url": "https://fastly.mirror.pkgbuild.com/wsl/2026.12.01.184269/archlinux-2026.12.01.184269.wsl",
+                    "Sha256": "6708abd8ea7ed1af3b9eb7f424d0eb8afe28ae329d7187454c3d9e6bf6b3c698"
                 }
             }
         ],
