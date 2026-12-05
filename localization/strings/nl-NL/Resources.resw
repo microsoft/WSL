@@ -1281,7 +1281,7 @@ Zie de herstelinstructies voor: https://aka.ms/wsldiskmountrecovery</value>
     <value>Automatisch geheugen vrijmaken</value>
   </data>
   <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
-    <value>Choose the virtual machine host backing page size. The default small value preserves existing memory behavior. Setting experimental.memoryPageSize to medium uses 2 MiB backing pages and may improve performance at the cost of increased host memory usage and allocation latency. The large value is reserved for future support and is not currently accepted.</value>
+    <value>Kies de grootte van de onderliggende hostgeheugenpagina's voor de virtuele machine. De standaardwaarde small behoudt het bestaande geheugengedrag. Als je experimental.memoryPageSize instelt op medium, worden onderliggende geheugenpagina's van 2 MiB gebruikt. Dit kan de prestaties verbeteren, maar leidt mogelijk tot meer geheugengebruik op de host en een langere toewijzingslatentie. De waarde large is gereserveerd voor toekomstige ondersteuning en wordt momenteel niet geaccepteerd.</value>
     <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">

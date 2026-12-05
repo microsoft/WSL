@@ -1281,7 +1281,7 @@ Zobrazit pokyny pro obnovení: https://aka.ms/wsldiskmountrecovery</value>
     <value>Automatické uvolnění paměti</value>
   </data>
   <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
-    <value>Choose the virtual machine host backing page size. The default small value preserves existing memory behavior. Setting experimental.memoryPageSize to medium uses 2 MiB backing pages and may improve performance at the cost of increased host memory usage and allocation latency. The large value is reserved for future support and is not currently accepted.</value>
+    <value>Vyberte velikost stránek hostitelské paměti, na kterých je založená paměť virtuálního počítače. Výchozí hodnota small zachovává stávající chování paměti. Nastavení experimental.memoryPageSize na medium používá podkladové stránky o velikosti 2 MiB a může zlepšit výkon za cenu vyššího využití paměti hostitele a delší prodlevy při přidělování. Hodnota large je vyhrazená pro budoucí podporu a v současnosti se nepřijímá.</value>
     <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">

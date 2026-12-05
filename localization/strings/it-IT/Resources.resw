@@ -1186,7 +1186,7 @@ Tentativo di download web...</value>
     <value>wsl2.virtio9p è disabilitato. Verrà eseguito il fallback a 9p con il trasporto VSOCK.</value>
   </data>
   <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
-    <value>experimental.memoryPageSize=small non è supportato in questa versione di Windows; ripiegando su medium.</value>
+    <value>experimental.memoryPageSize=small non è supportato in questa versione di Windows; verrà usato medium.</value>
     <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
   </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
