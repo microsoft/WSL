@@ -479,6 +479,14 @@ Return Value:
     return g_VmMode;
 }
 
+// Returns true when the tests run with /p:OpenVmm=1, i.e. against the OpenVMM backend instead of HCS.
+bool LxsstuOpenVmmMode()
+{
+    WEX::Common::String openVmmArg;
+    WEX::TestExecution::RuntimeParameters::TryGetValue(L"OpenVmm", openVmmArg);
+    return !openVmmArg.IsEmpty() && openVmmArg != L"0";
+}
+
 // LxsstuLaunchPowershellAndCaptureOutput
 
 std::pair<std::wstring, std::wstring> LxsstuLaunchPowershellAndCaptureOutput(_In_ const std::wstring& Cmd, _In_ int ExpectedExitCode)
@@ -1527,6 +1535,18 @@ std::wstring LxssGenerateTestConfig(TestConfigDefaults Default)
         return value;
     };
 
+    // Run with /p:OpenVmm=1 to exercise the OpenVMM backend instead of HCS. The service rejects settings that
+    // OpenVMM doesn't support (GPU, GUI apps, nested virtualization, Plan 9 and aggregate virtio-fs shares, and
+    // hardware performance counters), so defaults are adjusted unless a test overrides them.
+    const bool openVmm = LxsstuOpenVmmMode();
+    if (openVmm)
+    {
+        Default.guiApplications = Default.guiApplications.value_or(false);
+        Default.drvFsMode = Default.drvFsMode.value_or(DrvFsMode::VirtioFs);
+        Default.virtioFsAggregateShares = Default.virtioFsAggregateShares.value_or(false);
+        Default.nestedVirtualization = Default.nestedVirtualization.value_or(false);
+    }
+
     std::wstring newConfig =
         L"[wsl2]\n"
         L"crashDumpFolder=" +
@@ -1543,6 +1563,12 @@ std::wstring LxssGenerateTestConfig(TestConfigDefaults Default)
         boolOptionToString(L"safeMode", Default.safeMode, false) + boolOptionToString(L"guiApplications", Default.guiApplications, true) +
         boolOptionToString(L"earlyBootLogging", Default.earlyBootLogging, false) +
         networkingModeToString(Default.networkingMode) + drvFsModeToString(Default.drvFsMode);
+
+    // Only written when set: WSL warns that localhostForwarding has no effect in mirrored mode.
+    if (Default.localhostForwarding.has_value())
+    {
+        newConfig += boolOptionToString(L"localhostForwarding", Default.localhostForwarding, true);
+    }
 
     if (Default.kernel.has_value())
     {
@@ -1589,6 +1615,16 @@ std::wstring LxssGenerateTestConfig(TestConfigDefaults Default)
             newConfig += L"[experimental]\nfirewall=";
             newConfig += *Default.firewall ? L"true" : L"false";
             newConfig += L"\n[wsl2]\n";
+        }
+
+        break;
+    }
+    case wsl::core::NetworkingMode::Consomme:
+    {
+        // OpenVMM's Consomme takes the guest MAC address from the configuration.
+        if (Default.macAddress.has_value())
+        {
+            newConfig += L"macAddress=" + *Default.macAddress + L"\n";
         }
 
         break;
@@ -1648,6 +1684,16 @@ std::wstring LxssGenerateTestConfig(TestConfigDefaults Default)
         newConfig += L"\n[experimental]\n";
         newConfig += boolOptionToString(L"virtioFsAggregateShares", Default.virtioFsAggregateShares, true);
         newConfig += L"[wsl2]\n";
+    }
+
+    if (openVmm)
+    {
+        newConfig += L"\ngpuSupport=false\nhardwarePerformanceCounters=false\n\n[experimental]\nopenVmm=true\n[wsl2]\n";
+    }
+
+    if (Default.nestedVirtualization.has_value())
+    {
+        newConfig += boolOptionToString(L"nestedVirtualization", Default.nestedVirtualization, false);
     }
 
     // TODO: Remove once SetVersion() truncated archive error is root caused.
@@ -2581,23 +2627,24 @@ std::wstring GetBlockDeviceInWsl(ULONGLONG SizeBytes)
     bool done = false;
     while (true)
     {
-        for (wchar_t name = 'a'; name < 'z'; name++)
+        for (const std::wstring_view prefix : {L"sd", L"vd"})
         {
-            std::wstring cmd = L"-u root blockdev --getsize64 /dev/sd";
-            cmd += name;
-
-            std::wstring out;
-            try
+            for (wchar_t name = 'a'; name < 'z'; name++)
             {
-                out = LxsstuLaunchWslAndCaptureOutput(cmd.data()).first;
-            }
-            CATCH_LOG()
+                const auto device = std::format(L"/dev/{}{}", prefix, name);
+                const auto cmd = L"-u root blockdev --getsize64 " + device;
+                std::wstring out;
+                try
+                {
+                    out = LxsstuLaunchWslAndCaptureOutput(cmd.data()).first;
+                }
+                CATCH_LOG()
 
-            Trim(out);
-
-            if (out == expectedSize)
-            {
-                return std::wstring(L"/dev/sd") + name;
+                Trim(out);
+                if (out == expectedSize)
+                {
+                    return device;
+                }
             }
         }
 

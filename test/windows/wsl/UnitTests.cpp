@@ -29,6 +29,7 @@ Abstract:
 #include "ConsoleState.h"
 #include "lxfsshares.h"
 #include <userenv.h>
+#include <afunix.h>
 #include <nlohmann/json.hpp>
 #include "Distribution.h"
 #include "WslCoreConfigInterface.h"
@@ -283,6 +284,7 @@ class UnitTests
         }
 
         // Validate user sessions state with gui apps enabled.
+        if (!LxsstuOpenVmmMode())
         {
             config.Update(LxssGenerateTestConfig({.guiApplications = true}));
 
@@ -333,7 +335,8 @@ class UnitTests
         return false;
     }
 
-    WSL2_TEST_METHOD(SystemdNoClearTmpUnit)
+    // Requires GUI applications, which OpenVMM doesn't support yet.
+    OPENVMM_UNSUPPORTED_WSL2_TEST_METHOD(SystemdNoClearTmpUnit)
     {
         // The X11 socket is only created when gui applications are enabled.
         WslConfigChange config(LxssGenerateTestConfig({.guiApplications = true}));
@@ -1090,12 +1093,15 @@ class UnitTests
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"wslinfo --networking-mode -n | wc -l | grep 0"), 0u);
 
             // Ensure various wslinfo functionally works as expected.
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"wslinfo --networking-mode | grep -iF 'nat'"), 0u);
+            // OpenVMM defaults to Consomme.
+            VERIFY_ARE_EQUAL(
+                LxsstuLaunchWsl(LxsstuOpenVmmMode() ? L"wslinfo --networking-mode | grep -iF 'consomme'" : L"wslinfo --networking-mode | grep -iF 'nat'"),
+                0u);
 
             WslConfigChange config(LxssGenerateTestConfig({.networkingMode = wsl::core::NetworkingMode::None}));
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"wslinfo --networking-mode | grep -iF 'none'"), 0u);
 
-            if (IsMirroredNetworkingSupported())
+            if (!LxsstuOpenVmmMode() && IsMirroredNetworkingSupported())
             {
                 config.Update(LxssGenerateTestConfig({.networkingMode = wsl::core::NetworkingMode::Mirrored}));
                 VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"wslinfo --networking-mode | grep -iF 'mirrored'"), 0u);
@@ -1103,6 +1109,12 @@ class UnitTests
 
             for (const auto enabled : {true, false})
             {
+                // OpenVMM doesn't support GUI applications.
+                if (enabled && LxsstuOpenVmmMode())
+                {
+                    continue;
+                }
+
                 config.Update(LxssGenerateTestConfig({.guiApplications = enabled}));
 
 #ifdef WSL_DEV_INSTALL_PATH
@@ -1203,7 +1215,8 @@ class UnitTests
         VERIFY_NO_THROW(LxsstuRunTest(L"/data/test/wsl_unit_tests fstab", L"fstab"));
     }
 
-    TEST_METHOD(X11SocketOverTmpMount)
+    // Requires GUI applications, which OpenVMM doesn't support yet.
+    OPENVMM_UNSUPPORTED_WSL2_TEST_METHOD(X11SocketOverTmpMount)
     {
         if (!LxsstuVmMode())
         {
@@ -1594,10 +1607,21 @@ class UnitTests
         {
             if (!wsl::shared::Arm64 && wsl::windows::common::helpers::GetWindowsVersion().BuildNumber >= 27653)
             {
-                ValidateErrorMessage(
-                    L"--mount DoesNotExist",
-                    L"Failed to attach disk 'DoesNotExist' to WSL2: The system cannot find the file specified. ",
-                    L"Wsl/Service/AttachDisk/MountDisk/HCS/ERROR_FILE_NOT_FOUND");
+                // A path that isn't a VHD is mounted as a physical disk, which OpenVMM doesn't support.
+                if (LxsstuOpenVmmMode())
+                {
+                    ValidateErrorMessage(
+                        L"--mount DoesNotExist",
+                        L"Failed to attach disk 'DoesNotExist' to WSL2: The request is not supported. ",
+                        L"Wsl/Service/AttachDisk/MountDisk/OpenVmm/ERROR_NOT_SUPPORTED");
+                }
+                else
+                {
+                    ValidateErrorMessage(
+                        L"--mount DoesNotExist",
+                        L"Failed to attach disk 'DoesNotExist' to WSL2: The system cannot find the file specified. ",
+                        L"Wsl/Service/AttachDisk/MountDisk/HCS/ERROR_FILE_NOT_FOUND");
+                }
             }
 
             ValidateErrorMessage(
@@ -1632,7 +1656,8 @@ class UnitTests
                     L"-d DummyBrokenDistro",
                     L"Failed to attach disk 'C:\\DoesNotExit\\ext4.vhdx' to WSL2: The system cannot find the path "
                     L"specified. ",
-                    L"Wsl/Service/CreateInstance/MountDisk/ERROR_PATH_NOT_FOUND");
+                    LxsstuOpenVmmMode() ? L"Wsl/Service/CreateInstance/MountDisk/OpenVmm/ERROR_PATH_NOT_FOUND"
+                                        : L"Wsl/Service/CreateInstance/MountDisk/ERROR_PATH_NOT_FOUND");
 
                 // Purposefully set an incorrect value type to validate registry error handling.
                 wsl::windows::common::registry::WriteString(distroKey.get(), nullptr, L"Version", L"Broken");
@@ -2214,7 +2239,7 @@ Usage:
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L" grep '^rootfs /init rootfs ro,' /proc/self/mounts", nullptr, nullptr, nullptr, nullptr), 0u);
     }
 
-    WSL2_TEST_METHOD(GpuMounts)
+    OPENVMM_UNSUPPORTED_WSL2_TEST_METHOD(GpuMounts)
     {
         auto ValidateGpuMounts = [](HANDLE Token) {
             VERIFY_ARE_EQUAL(
@@ -2387,6 +2412,19 @@ Usage:
     {
         WslConfigChange configChange(LxssGenerateTestConfig());
 
+        // Some cases need a config without the test defaults. When running against OpenVMM, that config still has to
+        // select the OpenVMM backend with the same overrides that LxssGenerateTestConfig() applies.
+        const std::wstring minimalConfig =
+            LxsstuOpenVmmMode() ? L"[experimental]\nopenVmm=true\nvirtioFsAggregateShares=false\n[wsl2]"
+                                  L"\ngpuSupport=false\nguiApplications=false\nnestedVirtualization=false\nvirtiofs=true\n"
+                                  L"hardwarePerformanceCounters=false\n"
+                                : L"[wsl2]\n";
+
+        // .wslconfig line numbers of the first line appended to each prefix.
+        const auto firstLine = [](const std::wstring& prefix) { return std::ranges::count(prefix, L'\n') + 1; };
+        const auto line = firstLine(LxssGenerateTestConfig());
+        const auto minimalLine = firstLine(minimalConfig);
+
         auto validateWarnings = [&configChange](
                                     const std::wstring& config,
                                     const std::wstring& expectedWarnings,
@@ -2439,84 +2477,97 @@ Usage:
                 ? std::format(L"wsl: {}\r\n", wsl::shared::Localization::MessageDnsTunnelingDisabled())
                 : L"";
 
-        validateWarnings(L"a=b", std::format(L"wsl: Unknown key 'wsl2.a' in {}:22\r\n", wslConfigPath));
-        validateWarnings(L"[=b", std::format(L"wsl: Invalid section name in {}:22\r\n", wslConfigPath));
+        validateWarnings(L"a=b", std::format(L"wsl: Unknown key 'wsl2.a' in {}:{}\r\n", wslConfigPath, line));
+        validateWarnings(L"[=b", std::format(L"wsl: Invalid section name in {}:{}\r\n", wslConfigPath, line));
 
         validateWarnings(
             L"dhcpTimeout=NotANumber",
-            std::format(L"wsl: Invalid integer value 'NotANumber' for key 'wsl2.dhcpTimeout' in {}:22\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid integer value 'NotANumber' for key 'wsl2.dhcpTimeout' in {}:{}\r\n", wslConfigPath, line));
 
-        validateWarnings(L"ipv6=NotABoolean", std::format(L"wsl: Invalid boolean value 'NotABoolean' for key 'wsl2.ipv6' in {}:22\r\n", wslConfigPath));
+        validateWarnings(
+            L"ipv6=NotABoolean",
+            std::format(L"wsl: Invalid boolean value 'NotABoolean' for key 'wsl2.ipv6' in {}:{}\r\n", wslConfigPath, line));
 
-        validateWarnings(L"[sectionNotComplete", std::format(L"wsl: Expected ']' in {}:22\r\n", wslConfigPath));
-        validateWarnings(L"NoEqual", std::format(L"wsl: Expected '=' in {}:22\r\n", wslConfigPath));
+        validateWarnings(L"[sectionNotComplete", std::format(L"wsl: Expected ']' in {}:{}\r\n", wslConfigPath, line));
+        validateWarnings(L"NoEqual", std::format(L"wsl: Expected '=' in {}:{}\r\n", wslConfigPath, line));
         validateWarnings(
             L"networkingMode=InvalidMode",
-            std::format(L"wsl: Invalid value 'InvalidMode' for config key 'wsl2.networkingMode' in {}:2 (Valid values: Bridged, Consomme, Mirrored, Nat, None, VirtioProxy)\r\n", wslConfigPath),
-            L"[wsl2]\n");
-        validateWarnings(
-            L"networkingMode=a\\m", std::format(L"wsl: Invalid escaped character: 'm' in {}:2\r\n", wslConfigPath), L"[wsl2]\n");
+            std::format(L"wsl: Invalid value 'InvalidMode' for config key 'wsl2.networkingMode' in {}:{} (Valid values: Bridged, Consomme, Mirrored, Nat, None, VirtioProxy)\r\n", wslConfigPath, minimalLine),
+            minimalConfig);
+        validateWarnings(L"networkingMode=a\\m", std::format(L"wsl: Invalid escaped character: 'm' in {}:{}\r\n", wslConfigPath, minimalLine), minimalConfig);
 
         validateWarnings(
             L"\nswap=200MB\nswapFile=C:\\\\DoesNotExist\\\\swap.vhdx",
             L"wsl: Failed to create the swap disk in 'C:\\DoesNotExist\\swap.vhdx': The system cannot find the path "
             L"specified. \r\n");
 
-        validateWarnings(L"\nswap=/", std::format(L"wsl: Invalid memory string '/' for .wslconfig entry 'wsl2.swap' in {}:23\r\n", wslConfigPath));
+        validateWarnings(
+            L"\nswap=/",
+            std::format(L"wsl: Invalid memory string '/' for .wslconfig entry 'wsl2.swap' in {}:{}\r\n", wslConfigPath, line + 1));
         validateWarnings(L"\nswap=0GB", L"");
-        validateWarnings(L"\nswap=0foo", std::format(L"wsl: Invalid memory string '0foo' for .wslconfig entry 'wsl2.swap' in {}:23\r\n", wslConfigPath));
-        validateWarnings(L"safeMode=true", L"wsl: SAFE MODE ENABLED - many features will be disabled\r\n", L"[wsl2]\n");
-        validateWarnings(L"processors=", std::format(L"wsl: Invalid integer value '' for key 'wsl2.processors' in {}:22\r\n", wslConfigPath));
-        validateWarnings(L"memory=", std::format(L"wsl: Invalid memory string '' for .wslconfig entry 'wsl2.memory' in {}:22\r\n", wslConfigPath));
-        validateWarnings(L"debugConsole=", std::format(L"wsl: Invalid boolean value '' for key 'wsl2.debugConsole' in {}:22\r\n", wslConfigPath));
+        validateWarnings(
+            L"\nswap=0foo",
+            std::format(L"wsl: Invalid memory string '0foo' for .wslconfig entry 'wsl2.swap' in {}:{}\r\n", wslConfigPath, line + 1));
+        validateWarnings(L"safeMode=true", L"wsl: SAFE MODE ENABLED - many features will be disabled\r\n", minimalConfig);
+        validateWarnings(L"processors=", std::format(L"wsl: Invalid integer value '' for key 'wsl2.processors' in {}:{}\r\n", wslConfigPath, line));
+        validateWarnings(
+            L"memory=", std::format(L"wsl: Invalid memory string '' for .wslconfig entry 'wsl2.memory' in {}:{}\r\n", wslConfigPath, line));
+        validateWarnings(
+            L"debugConsole=", std::format(L"wsl: Invalid boolean value '' for key 'wsl2.debugConsole' in {}:{}\r\n", wslConfigPath, line));
         validateWarnings(
             L"networkingMode=",
-            std::format(L"wsl: Invalid value '' for config key 'wsl2.networkingMode' in {}:22 (Valid values: Bridged, Consomme, Mirrored, Nat, None, VirtioProxy)\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid value '' for config key 'wsl2.networkingMode' in {}:{} (Valid values: Bridged, Consomme, Mirrored, Nat, None, VirtioProxy)\r\n", wslConfigPath, line));
 
         validateWarnings(
             L"ipv6=true\nipv6=false",
-            std::format(L"wsl: Duplicated config key 'wsl2.ipv6' in {}:23 (Conflicting key: 'wsl2.ipv6' in {}:22)\r\n", wslConfigPath, wslConfigPath));
+            std::format(L"wsl: Duplicated config key 'wsl2.ipv6' in {}:{} (Conflicting key: 'wsl2.ipv6' in {}:{})\r\n", wslConfigPath, line + 1, wslConfigPath, line));
 
+        // OpenVMM only supports Consomme and None, so use Consomme as the value that takes effect.
         validateWarnings(
-            L"networkingMode=NAT\n[experimental]\nnetworkingMode=Mirrored",
-            std::format(L"wsl: Duplicated config key 'experimental.networkingMode' in {}:4 (Conflicting key: 'wsl2.networkingMode' in {}:2)\r\n", wslConfigPath, wslConfigPath),
-            L"[wsl2]\n");
+            LxsstuOpenVmmMode() ? L"networkingMode=Consomme\n[experimental]\nnetworkingMode=Mirrored"
+                                : L"networkingMode=NAT\n[experimental]\nnetworkingMode=Mirrored",
+            std::format(L"wsl: Duplicated config key 'experimental.networkingMode' in {}:{} (Conflicting key: 'wsl2.networkingMode' in {}:{})\r\n", wslConfigPath, minimalLine + 2, wslConfigPath, minimalLine),
+            minimalConfig);
 
-        validateWarnings(
-            L"networkingMode=bridged",
-            L"wsl: " +
-                FormatErrorMessage(
-                    L"Bridged networking requires wsl2.vmSwitch to be set.",
-                    L"CreateInstance/CreateVm/ConfigureNetworking/WSL_E_VMSWITCH_NOT_SET") +
-                L"wsl: Failed to configure network (networkingMode Bridged), falling back to networkingMode None.\r\n",
-            L"[wsl2]\n");
+        // Bridged networking requires a Hyper-V VmSwitch, which doesn't apply to OpenVMM.
+        if (!LxsstuOpenVmmMode())
+        {
+            validateWarnings(
+                L"networkingMode=bridged",
+                L"wsl: " +
+                    FormatErrorMessage(
+                        L"Bridged networking requires wsl2.vmSwitch to be set.",
+                        L"CreateInstance/CreateVm/ConfigureNetworking/WSL_E_VMSWITCH_NOT_SET") +
+                    L"wsl: Failed to configure network (networkingMode Bridged), falling back to networkingMode None.\r\n",
+                L"[wsl2]\n");
 
-        validateWarnings(
-            L"networkingMode=bridged\nvmSwitch=DoesNotExist",
-            L"wsl: " +
-                FormatErrorMessage(
-                    L"The VmSwitch 'DoesNotExist' was not found. Available switches:*",
-                    L"CreateInstance/CreateVm/ConfigureNetworking/WSL_E_VMSWITCH_NOT_FOUND") +
-                L"wsl: Failed to configure network (networkingMode Bridged), falling back to networkingMode None.\r\n",
-            L"[wsl2]\n",
-            true);
+            validateWarnings(
+                L"networkingMode=bridged\nvmSwitch=DoesNotExist",
+                L"wsl: " +
+                    FormatErrorMessage(
+                        L"The VmSwitch 'DoesNotExist' was not found. Available switches:*",
+                        L"CreateInstance/CreateVm/ConfigureNetworking/WSL_E_VMSWITCH_NOT_FOUND") +
+                    L"wsl: Failed to configure network (networkingMode Bridged), falling back to networkingMode None.\r\n",
+                L"[wsl2]\n",
+                true);
+        }
 
         if (!AreExperimentalNetworkingFeaturesSupported())
         {
             validateWarnings(
                 L"[experimental]\nnetworkingMode=mirrored",
                 L"wsl: Experimental networking features are not supported, falling back to default settings\r\n",
-                L"[wsl2]\n");
+                minimalConfig);
 
             validateWarnings(
                 L"[experimental]\ndnsTunneling=true",
                 L"wsl: Experimental networking features are not supported, falling back to default settings\r\n",
-                L"[wsl2]\n");
+                minimalConfig);
 
             validateWarnings(
                 L"[experimental]\nfirewall=true",
                 L"wsl: Experimental networking features are not supported, falling back to default settings\r\n",
-                L"[wsl2]\n");
+                minimalConfig);
         }
         else
         {
@@ -2528,35 +2579,37 @@ Usage:
 
                 validateWarnings(
                     L"[experimental]\ndnsTunneling=true\ndnsTunnelingIpAddress=1.2.3",
-                    std::format(L"wsl: Invalid IP value '1.2.3' for key 'experimental.dnsTunnelingIpAddress' in {}:24\r\n", wslConfigPath));
+                    std::format(L"wsl: Invalid IP value '1.2.3' for key 'experimental.dnsTunnelingIpAddress' in {}:{}\r\n", wslConfigPath, line + 2));
             }
         }
 
         validateWarnings(
             L"[experimental]\nignoredPorts=NotANumber",
-            std::format(L"wsl: Invalid integer value 'NotANumber' for key 'experimental.ignoredPorts' in {}:23\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid integer value 'NotANumber' for key 'experimental.ignoredPorts' in {}:{}\r\n", wslConfigPath, line + 1));
 
         validateWarnings(
             L"[experimental]\nignoredPorts=65536",
-            std::format(L"wsl: Invalid integer value '65536' for key 'experimental.ignoredPorts' in {}:23\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid integer value '65536' for key 'experimental.ignoredPorts' in {}:{}\r\n", wslConfigPath, line + 1));
 
         // Verify experimental.swiotlb parsing and validation.
         //
-        // With wsl2.virtio enabled (the default), a valid swiotlb value is accepted silently.
+        // With wsl2.virtio enabled (the default), a valid swiotlb value is accepted silently. OpenVMM rejects a nonzero swiotlb.
+        if (!LxsstuOpenVmmMode())
+        {
+            validateWarnings(L"[experimental]\nswiotlb=64M", L"");
 
-        validateWarnings(L"[experimental]\nswiotlb=64M", L"");
+            constexpr auto expectedWarning =
+                wsl::shared::Arm64 ? L"wsl: The running kernel is missing a patch that significantly improves virtio device "
+                                     L"performance. Update to a more recent WSL kernel to enable this optimization.\r\n"
+                                   : L"";
 
-        constexpr auto expectedWarning =
-            wsl::shared::Arm64 ? L"wsl: The running kernel is missing a patch that significantly improves virtio device "
-                                 L"performance. Update to a more recent WSL kernel to enable this optimization.\r\n"
-                               : L"";
-
-        validateWarnings(L"[experimental]\nswiotlb=4096K", expectedWarning);
+            validateWarnings(L"[experimental]\nswiotlb=4096K", expectedWarning);
+        }
 
         // Malformed values are rejected by the parser; only the parser warning is reported.
         validateWarnings(
             L"[experimental]\nswiotlb=garbage",
-            std::format(L"wsl: Invalid memory string 'garbage' for .wslconfig entry 'experimental.swiotlb' in {}:23\r\n", wslConfigPath));
+            std::format(L"wsl: Invalid memory string 'garbage' for .wslconfig entry 'experimental.swiotlb' in {}:{}\r\n", wslConfigPath, line + 1));
 
         // Verify that the vhdSize setting is parsed correctly.
         validateWarnings(L"[wsl2]\ndefaultVhdSize=64GB\n", L"");
@@ -2607,7 +2660,7 @@ Usage:
         VERIFY_ARE_EQUAL(L"", warnings);
     }
 
-    WSL2_TEST_METHOD(DmesgCollection)
+    OPENVMM_UNSUPPORTED_WSL2_TEST_METHOD(DmesgCollection)
     {
         const auto dmesgLogFile = std::filesystem::current_path() / L"test-dmesg.txt";
         auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { DeleteFile(dmesgLogFile.c_str()); });
@@ -2674,28 +2727,32 @@ Usage:
     WSL2_TEST_METHOD(GuiApplications)
     {
         auto validateEnvironment = [&](bool systemdEnabled) {
-            WslConfigChange configChange(LxssGenerateTestConfig({.guiApplications = true}));
+            const bool guiApplicationsEnabled = !LxsstuOpenVmmMode();
+            WslConfigChange configChange(LxssGenerateTestConfig({.guiApplications = guiApplicationsEnabled}));
 
-            // Validate that running the system distro works.
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--system true"), 0L);
+            if (guiApplicationsEnabled)
+            {
+                // Validate that running the system distro works.
+                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--system true"), 0L);
 
-            // Validate that $DISPLAY and $WAYLAND_DISPLAY are set
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"env | grep DISPLAY="), 0L);
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"env | grep WAYLAND_DISPLAY="), 0L);
+                // Validate that $DISPLAY and $WAYLAND_DISPLAY are set
+                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"env | grep DISPLAY="), 0L);
+                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"env | grep WAYLAND_DISPLAY="), 0L);
 
-            // Validate the X11 socket is in the expected location and that we can connect to it.
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"test -d /tmp/.X11-unix"), 0L);
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"socat - UNIX-CONNECT:/tmp/.X11-unix/X0 < /dev/null"), 0L);
+                // Validate the X11 socket is in the expected location and that we can connect to it.
+                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"test -d /tmp/.X11-unix"), 0L);
+                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"socat - UNIX-CONNECT:/tmp/.X11-unix/X0 < /dev/null"), 0L);
 
-            // Validate that distro-provided tmpfiles rules cannot modify the read-only X11 mount.
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"test -f /run/tmpfiles.d/x11.conf"), 0L);
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"systemd-tmpfiles --create --boot x11.conf"), 0L);
+                // Validate that distro-provided tmpfiles rules cannot modify the read-only X11 mount.
+                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"test -f /run/tmpfiles.d/x11.conf"), 0L);
+                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"systemd-tmpfiles --create --boot x11.conf"), 0L);
 
-            // Validate the runtime dir exists and the wayland-0 socket is in the expected location.
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"env | grep XDG_RUNTIME_DIR="), 0L);
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"test -d $XDG_RUNTIME_DIR"), 0L);
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"test -S $XDG_RUNTIME_DIR/wayland-0"), 0L);
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/wayland-0 < /dev/null"), 0L);
+                // Validate the runtime dir exists and the wayland-0 socket is in the expected location.
+                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"env | grep XDG_RUNTIME_DIR="), 0L);
+                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"test -d $XDG_RUNTIME_DIR"), 0L);
+                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"test -S $XDG_RUNTIME_DIR/wayland-0"), 0L);
+                VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/wayland-0 < /dev/null"), 0L);
+            }
 
             // Validate that WSLg can be disabled.
             configChange.Update(LxssGenerateTestConfig({.guiApplications = false}));
@@ -2780,7 +2837,8 @@ Usage:
     {
         DistroFileChange wslConf(L"/etc/wsl.conf", false);
         wslConf.SetContent(L"[boot]\nsystemd=true\n");
-        WslConfigChange config{LxssGenerateTestConfig({.guiApplications = true})};
+        const bool guiApplicationsEnabled = !LxsstuOpenVmmMode();
+        WslConfigChange config{LxssGenerateTestConfig({.guiApplications = guiApplicationsEnabled})};
 
         auto validateSocketExists = [](bool exists) {
             LxsstuLaunchWsl(L"ls -a /tmp/.X11-unix/");
@@ -2788,6 +2846,7 @@ Usage:
         };
 
         // Validate that wslg.service restores the socket if it's deleted.
+        if (guiApplicationsEnabled)
         {
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"test -f /run/systemd/generator/wslg.service"), 0L);
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"test -e /run/systemd/generator/default.target.wants/wslg.service"), 0L);
@@ -2931,7 +2990,8 @@ Usage:
                     L"Failed to attach disk '\\\\?\\{}' to WSL2: The process cannot access the file because it is being used by "
                     L"another process. ",
                     vhdPath.wstring()),
-                L"Wsl/Service/RegisterDistro/MountDisk/HCS/ERROR_SHARING_VIOLATION"));
+                LxsstuOpenVmmMode() ? L"Wsl/Service/RegisterDistro/MountDisk/OpenVmm/ERROR_SHARING_VIOLATION"
+                                    : L"Wsl/Service/RegisterDistro/MountDisk/HCS/ERROR_SHARING_VIOLATION"));
 
         vhd.reset();
 
@@ -4054,6 +4114,29 @@ EOF
 
         TerminateDistribution();
         VERIFY_IS_TRUE(isDriveMountingEnabled());
+    }
+
+    WSL2_TEST_METHOD(OpenVmmNestedVirtualizationConflict)
+    {
+        WSL_SETTINGS_TEST();
+        if (!LxsstuOpenVmmMode())
+        {
+            LogSkipped("Requires the OpenVMM backend");
+            return;
+        }
+
+        {
+            WslConfigChange config(LxssGenerateTestConfig({.nestedVirtualization = true}));
+            const auto [output, _] = LxsstuLaunchWslAndCaptureOutput(L"--exec true", -1);
+            VERIFY_IS_TRUE(output.find(L"experimental.openVmm=true") != std::wstring::npos);
+            VERIFY_IS_TRUE(output.find(L"wsl2.nestedVirtualization=true") != std::wstring::npos);
+            VERIFY_IS_TRUE(output.find(L"wsl2.nestedVirtualization=false") != std::wstring::npos);
+            // The configuration is rejected before the OpenVMM backend is created.
+            VERIFY_IS_TRUE(output.find(L"Wsl/Service/CreateInstance/CreateVm/ERROR_NOT_SUPPORTED") != std::wstring::npos);
+        }
+
+        WslConfigChange config(LxssGenerateTestConfig());
+        VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(L"--exec true"));
     }
 
     WSL2_TEST_METHOD(WriteWslConfig)
@@ -5924,7 +6007,8 @@ VERSION_ID="Invalid|Format"
                 WI_DIAGNOSTICS_INFO, []() { LxsstuLaunchWsl(L"--unregister test-overridden-default-location"); });
 
             auto currentPath = std::filesystem::current_path();
-            WslConfigChange wslconfig(std::format(L"[general]\ndistributionInstallPath = {}", EscapePath(currentPath.wstring())));
+            WslConfigChange wslconfig(
+                LxssGenerateTestConfig() + std::format(L"\n[general]\ndistributionInstallPath = {}", EscapePath(currentPath.wstring())));
 
             InstallFromTar(g_testDistroPath.c_str(), L"--name test-overridden-default-location");
             ValidateDistributionStarts(L"test-overridden-default-location");
@@ -7762,8 +7846,9 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         ValidateOutput(
             L"echo ok",
             FormatErrorMessage(
-                wsl::shared::Localization::MessageFailedToAttachDisk(vhdPath, GetSystemErrorString(E_ACCESSDENIED)),
-                L"Wsl/Service/CreateInstance/CreateVm/E_ACCESSDENIED"),
+                LxsstuOpenVmmMode() ? GetSystemErrorString(E_ACCESSDENIED)
+                                    : wsl::shared::Localization::MessageFailedToAttachDisk(vhdPath, GetSystemErrorString(E_ACCESSDENIED)),
+                LxsstuOpenVmmMode() ? L"Wsl/Service/CreateInstance/CreateVm/OpenVmm/E_ACCESSDENIED" : L"Wsl/Service/CreateInstance/CreateVm/E_ACCESSDENIED"),
             L"");
     }
 
@@ -7866,8 +7951,11 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
                     VERIFY_ARE_EQUAL(
                         out,
                         FormatErrorMessage(
-                            wsl::shared::Localization::MessageFailedToAttachDisk(path.wstring(), GetSystemErrorString(E_ACCESSDENIED)),
-                            L"Wsl/Service/CreateInstance/CreateVm/E_ACCESSDENIED"));
+                            LxsstuOpenVmmMode()
+                                ? GetSystemErrorString(E_ACCESSDENIED)
+                                : wsl::shared::Localization::MessageFailedToAttachDisk(path.wstring(), GetSystemErrorString(E_ACCESSDENIED)),
+                            LxsstuOpenVmmMode() ? L"Wsl/Service/CreateInstance/CreateVm/OpenVmm/E_ACCESSDENIED"
+                                                : L"Wsl/Service/CreateInstance/CreateVm/E_ACCESSDENIED"));
                 }
             }
         }
@@ -8752,6 +8840,170 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         }
     }
 
+    TEST_METHOD(OverlappedReadUnixSocket)
+    {
+        int socketIndex = 0;
+        auto makeUnixSocketPair = [&socketIndex]() {
+            const auto path = std::filesystem::temp_directory_path() /
+                              std::format(L"wsl-overlapped-read-{}-{}.sock", GetCurrentProcessId(), socketIndex++);
+
+            std::filesystem::remove(path);
+            auto cleanup = wil::scope_exit([&path]() {
+                std::error_code error;
+                std::filesystem::remove(path, error);
+            });
+
+            SOCKADDR_UN address{};
+            address.sun_family = AF_UNIX;
+            VERIFY_ARE_EQUAL(strcpy_s(address.sun_path, path.string().c_str()), 0);
+
+            wil::unique_socket listenSocket{WSASocket(AF_UNIX, SOCK_STREAM, 0, nullptr, 0, WSA_FLAG_OVERLAPPED)};
+            THROW_LAST_ERROR_IF(!listenSocket);
+            THROW_LAST_ERROR_IF(bind(listenSocket.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR);
+            THROW_LAST_ERROR_IF(listen(listenSocket.get(), 1) == SOCKET_ERROR);
+
+            wil::unique_socket clientSocket{WSASocket(AF_UNIX, SOCK_STREAM, 0, nullptr, 0, WSA_FLAG_OVERLAPPED)};
+            THROW_LAST_ERROR_IF(!clientSocket);
+            THROW_LAST_ERROR_IF(connect(clientSocket.get(), reinterpret_cast<sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR);
+
+            wil::unique_socket serverSocket{accept(listenSocket.get(), nullptr, nullptr)};
+            THROW_LAST_ERROR_IF(!serverSocket);
+
+            return std::make_pair(std::move(clientSocket), std::move(serverSocket));
+        };
+
+        // Reads the socket with a ReadHandle until it completes, running peerAction after the handle is created.
+        auto readUntilClosed = [](wil::unique_socket&& socket, auto&& peerAction) {
+            std::string received;
+            wsl::windows::common::io::MultiHandleWait io;
+            io.AddHandle(std::make_unique<wsl::windows::common::io::ReadHandle>(
+                wsl::windows::common::io::HandleWrapper{std::move(socket)},
+                [&received](const gsl::span<char>& buffer) { received.append(buffer.data(), buffer.size()); }));
+
+            std::thread peer(std::forward<decltype(peerAction)>(peerAction));
+            auto joinPeer = wil::scope_exit([&peer]() { peer.join(); });
+
+            VERIFY_IS_TRUE(io.Run(std::chrono::seconds(60)));
+            return received;
+        };
+
+        // Scenario 1: data the peer sent before shutting down is delivered before end of file.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            VERIFY_ARE_EQUAL(send(client.get(), "first", 5, 0), 5);
+            VERIFY_ARE_EQUAL(shutdown(client.get(), SD_SEND), 0);
+
+            VERIFY_ARE_EQUAL(readUntilClosed(std::move(server), []() {}), std::string{"first"});
+        }
+
+        // Scenario 2: a peer that closed without sending data completes the handle.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            client.reset();
+
+            VERIFY_ARE_EQUAL(readUntilClosed(std::move(server), []() {}), std::string{});
+        }
+
+        // Scenario 3: a peer that sends and closes while the handle waits completes it.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            auto peer = [client = std::move(client)]() mutable {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                VERIFY_ARE_EQUAL(send(client.get(), "second", 6, 0), 6);
+                client.reset();
+            };
+
+            VERIFY_ARE_EQUAL(readUntilClosed(std::move(server), std::move(peer)), std::string{"second"});
+        }
+
+        // Scenario 4: an abortive close is reported as an error.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            auto peer = [client = std::move(client)]() mutable {
+                LINGER linger{1, 0};
+                VERIFY_ARE_EQUAL(setsockopt(client.get(), SOL_SOCKET, SO_LINGER, reinterpret_cast<char*>(&linger), sizeof(linger)), 0);
+                client.reset();
+            };
+
+            const auto result = wil::ResultFromException([&]() { readUntilClosed(std::move(server), std::move(peer)); });
+            VERIFY_IS_TRUE(result == HRESULT_FROM_WIN32(WSAECONNABORTED) || result == HRESULT_FROM_WIN32(WSAECONNRESET));
+        }
+
+        // Scenario 5: InterruptableRelay relays an AF_UNIX socket until a peer that sends and closes while it waits.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            auto [pipeRead, pipeWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, false, false);
+            std::thread peer([client = std::move(client)]() mutable {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                VERIFY_ARE_EQUAL(send(client.get(), "third", 5, 0), 5);
+                client.reset();
+            });
+
+            auto joinPeer = wil::scope_exit([&peer]() { peer.join(); });
+            wsl::windows::common::relay::InterruptableRelay(reinterpret_cast<HANDLE>(server.get()), pipeWrite.get());
+            pipeWrite.reset();
+
+            VERIFY_ARE_EQUAL(ReadToString(pipeRead.get()), std::string{"third"});
+        }
+
+        // Scenario 6: a SocketChannel receives a message, then reports the peer's close.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            std::thread peer([client = std::move(client)]() mutable {
+                wsl::shared::SocketChannel channel{std::move(client), "client"};
+                RESULT_MESSAGE<int32_t> message{};
+                message.Header.MessageType = RESULT_MESSAGE<int32_t>::Type;
+                message.Header.MessageSize = sizeof(message);
+                message.Result = 1234;
+                channel.SendMessage(message);
+            });
+
+            auto joinPeer = wil::scope_exit([&peer]() { peer.join(); });
+            wsl::shared::SocketChannel channel{std::move(server), "server"};
+            VERIFY_ARE_EQUAL(channel.ReceiveMessage<RESULT_MESSAGE<int32_t>>().Result, 1234);
+
+            auto [message, span] = channel.ReceiveMessageOrClosed<RESULT_MESSAGE<int32_t>>();
+            VERIFY_IS_NULL(message);
+        }
+
+        // Scenario 7: ScopedMultiRelay finishes once a peer that sends and closes has been read completely.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            std::string received;
+            wsl::windows::common::relay::ScopedMultiRelay relay(
+                std::vector<HANDLE>{reinterpret_cast<HANDLE>(server.get())}, [&received](size_t, const gsl::span<gsl::byte>& buffer) {
+                    received.append(reinterpret_cast<const char*>(buffer.data()), buffer.size());
+                });
+
+            VERIFY_ARE_EQUAL(send(client.get(), "fourth", 6, 0), 6);
+            client.reset();
+            relay.Sync();
+
+            VERIFY_ARE_EQUAL(received, std::string{"fourth"});
+        }
+
+        // Scenario 8: an anonymous pipe that reuses the handle value of an AF_UNIX socket closed with CloseHandle
+        // must not be misidentified as an AF_UNIX socket from Winsock's stale user-mode handle table.
+        {
+            auto [client, server] = makeUnixSocketPair();
+            client.reset();
+            const HANDLE rawSocket = reinterpret_cast<HANDLE>(server.release());
+            VERIFY_IS_TRUE(CloseHandle(rawSocket));
+
+            auto [pipeRead, pipeWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+            auto [dstRead, dstWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, false, false);
+            DWORD written = 0;
+            VERIFY_IS_TRUE(WriteFile(pipeWrite.get(), "fifth", 5, &written, nullptr));
+            VERIFY_ARE_EQUAL(written, 5u);
+            pipeWrite.reset();
+
+            wsl::windows::common::relay::InterruptableRelay(pipeRead.get(), dstWrite.get());
+            dstWrite.reset();
+
+            VERIFY_ARE_EQUAL(ReadToString(dstRead.get()), std::string{"fifth"});
+        }
+    }
+
     TEST_METHOD(SocketChannel)
     {
         // Read exactly `size` bytes from a raw socket into the destination buffer.
@@ -9073,14 +9325,18 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
         VERIFY_ARE_NOT_EQUAL(cgroupNamespace1, cgroupNamespace2);
 
-        const auto systemDistroArguments = std::format(L"-d {} --system ", LXSS_DISTRO_NAME_TEST_L);
-        const auto systemDistroCgroup = getOutput(systemDistroArguments + L"cat -e /proc/self/cgroup");
-        const auto systemDistroCgroupNamespace = getOutput(systemDistroArguments + L"readlink /proc/self/ns/cgroup");
-        const auto systemDistroCgroupRoot = getOutput(systemDistroArguments + L"findmnt -n -o FSROOT /sys/fs/cgroup");
+        // The system distribution only runs with GUI applications, which OpenVMM doesn't support.
+        if (!LxsstuOpenVmmMode())
+        {
+            const auto systemDistroArguments = std::format(L"-d {} --system ", LXSS_DISTRO_NAME_TEST_L);
+            const auto systemDistroCgroup = getOutput(systemDistroArguments + L"cat -e /proc/self/cgroup");
+            const auto systemDistroCgroupNamespace = getOutput(systemDistroArguments + L"readlink /proc/self/ns/cgroup");
+            const auto systemDistroCgroupRoot = getOutput(systemDistroArguments + L"findmnt -n -o FSROOT /sys/fs/cgroup");
 
-        VERIFY_ARE_EQUAL(systemDistroCgroup, cgroup1);
-        VERIFY_ARE_EQUAL(systemDistroCgroupNamespace, cgroupNamespace1);
-        VERIFY_ARE_EQUAL(systemDistroCgroupRoot, std::wstring(L"/\n"));
+            VERIFY_ARE_EQUAL(systemDistroCgroup, cgroup1);
+            VERIFY_ARE_EQUAL(systemDistroCgroupNamespace, cgroupNamespace1);
+            VERIFY_ARE_EQUAL(systemDistroCgroupRoot, std::wstring(L"/\n"));
+        }
 
         const auto cgroupRoot = getOutput(L"findmnt -n -o FSROOT /sys/fs/cgroup");
         VERIFY_ARE_EQUAL(cgroupRoot, std::wstring(L"/\n"));

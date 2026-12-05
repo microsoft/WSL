@@ -21,6 +21,7 @@ Abstract:
 #include "disk.hpp"
 #include "WslCoreInstance.h"
 #include "NatNetworking.h"
+#include "OpenVmmConsommeNetworking.h"
 #include "BridgedNetworking.h"
 #include "MirroredNetworking.h"
 #include "WslCoreFirewallSupport.h"
@@ -165,6 +166,11 @@ std::unique_ptr<WslCoreVm> WslCoreVm::Create(
 void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken)
 {
     auto signalEarlyTermination = wil::scope_exit([&] { m_terminatingEvent.SetEvent(); });
+    const auto backendKind = m_vmConfig.EnableOpenVmm ? BackendKind::OpenVmm : BackendKind::Hcs;
+    if (backendKind == BackendKind::OpenVmm)
+    {
+        m_vmConfig.ValidateOpenVmmSupport();
+    }
 
     // create a restricted version of the token.
     m_userToken = UserToken;
@@ -302,17 +308,20 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
         CATCH_LOG()
     }
 
-    // If the system supports virtio console serial ports, use dmesg capture for telemetry and/or debug output.
+    // If the backend supports virtio console serial ports, use dmesg capture for telemetry and/or debug output.
     // Legacy serial is much slower, so this is not enabled without virtio console support.
-    auto enableVirtioSerial = m_vmConfig.EnableVirtio && helpers::IsVirtioSerialConsoleSupported();
+    const auto enableVirtioSerial =
+        m_vmConfig.EnableVirtio &&
+        QueryVirtualMachineBackendCapabilities(backendKind).Features.test(static_cast<size_t>(VmFeature::VirtioConsole));
     m_vmConfig.EnableDebugShell &= enableVirtioSerial;
     if (enableVirtioSerial)
     {
         try
         {
             bool enableTelemetry = TraceLoggingProviderEnabled(g_hTraceLoggingProvider, WINEVENT_LEVEL_INFO, 0);
+            const auto consolePipeClientSid = GetConsolePipeClientSid(backendKind);
             m_dmesgCollector = DmesgCollector::Create(
-                VmId, m_vmExitEvent.get(), enableTelemetry, m_vmConfig.EnableDebugConsole, m_comPipe0, m_vmConfig.EnableEarlyBootLogging, {});
+                VmId, m_vmExitEvent.get(), enableTelemetry, m_vmConfig.EnableDebugConsole, m_comPipe0, m_vmConfig.EnableEarlyBootLogging, {}, consolePipeClientSid);
 
             WSL_LOG("DMESG collector created");
 
@@ -322,7 +331,7 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
             }
 
             // Initialize the guest telemetry logger.
-            m_gnsTelemetryLogger = GuestTelemetryLogger::Create(VmId, m_vmExitEvent);
+            m_gnsTelemetryLogger = GuestTelemetryLogger::Create(VmId, m_vmExitEvent, consolePipeClientSid);
         }
         CATCH_LOG()
     }
@@ -353,25 +362,23 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
         CATCH_LOG()
     }
 
-    // Create the utility VM through the backend. WslCoreVm owns WSL protocol and product policy;
-    // the backend owns HCS configuration and the compute-system lifetime.
-    auto backendRequest = GenerateBackendRequest(VmId);
+    // Create the utility VM through the selected backend. WslCoreVm owns WSL protocol and
+    // product policy; the backend owns the platform-specific virtual machine lifetime.
+    auto backendRequest = GenerateBackendRequest(VmId, backendKind);
     {
-        SlowOperationWatcher slowOperation{"HcsCreateSystem"};
-        m_backend = HcsVirtualMachineBackend::Create(backendRequest);
+        SlowOperationWatcher slowOperation{"CreateVirtualMachineBackend"};
+        m_backend = CreateVirtualMachineBackend(backendKind, backendRequest);
     }
+    m_backendCapabilities = m_backend->GetCapabilities();
     m_vmCrashEvent = m_backend->GetCrashEvent();
     m_runtimeId = m_backend->GetDescription().Identity.VmId;
     WI_ASSERT(IsEqualGUID(VmId, m_runtimeId));
 
     const auto& description = m_backend->GetDescription();
+    // The backend reports why nested virtualization isn't available.
     if (m_vmConfig.EnableNestedVirtualization && !description.Processor.NestedVirtualization)
     {
         m_vmConfig.EnableNestedVirtualization = false;
-        if (description.Backend != BackendKind::Hcs)
-        {
-            EMIT_USER_WARNING(wsl::shared::Localization::MessageNestedVirtualizationNotSupported());
-        }
     }
 
     const auto systemDistro = description.BootDisks.find(L"system-distro");
@@ -500,7 +507,10 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
     // requested via the kernel command line; otherwise the kernel correctly doesn't allocate.
     if (m_hvPciSwiotlbBase != 0 && m_hvPciSwiotlbSize != 0)
     {
-        m_backend->ConfigureGuestDma({m_hvPciSwiotlbBase, m_hvPciSwiotlbSize});
+        if (m_backendCapabilities.Features.test(static_cast<size_t>(VmFeature::GuestDmaWindow)))
+        {
+            m_backend->ConfigureGuestDma({m_hvPciSwiotlbBase, m_hvPciSwiotlbSize});
+        }
     }
     else if (m_vmConfig.SwiotlbSizeBytes != 0)
     {
@@ -669,50 +679,22 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
             }
         }
 
-        // Create and initialize the networking engine.
+        // Create and initialize the networking engine for the backend.
         const auto result = wil::ResultFromException(WI_DIAGNOSTICS_INFO, [&] {
-            // N.B. The existing networking engines still manage HCS resources directly. Keep this
-            // concrete escape hatch localized here until they are moved onto IVirtualMachineBackend.
-            auto& hcsBackend = static_cast<HcsVirtualMachineBackend&>(*m_backend);
-            const auto system = hcsBackend.GetComputeSystemHandle();
-            if (m_vmConfig.NetworkingMode == NetworkingMode::Mirrored)
-            {
-                m_networkingEngine = std::make_unique<wsl::core::MirroredNetworking>(
-                    system, std::move(gnsChannel), m_vmConfig, m_runtimeId, std::move(dnsTunnelingSocket));
-            }
-            else if (m_vmConfig.NetworkingMode == NetworkingMode::Nat)
-            {
-                WI_ASSERT(natNetwork);
+            // For CONFIG_IPV6=m, the module-list fallback assumes the user does not disable IPv6
+            // while also requesting that the ipv6 module be loaded.
+            const auto kernelModules = wsl::shared::string::Split(m_vmConfig.KernelModulesList, L',');
+            const bool ipv6Available =
+                m_ipv6Available || std::find(kernelModules.begin(), kernelModules.end(), L"ipv6") != kernelModules.end();
 
-                m_networkingEngine = std::make_unique<wsl::core::NatNetworking>(
-                    system, std::move(natNetwork), std::move(gnsChannel), m_vmConfig, std::move(dnsTunnelingSocket));
-            }
-            else if (m_vmConfig.NetworkingMode == NetworkingMode::Consomme)
+            if (backendKind == BackendKind::OpenVmm)
             {
-                const auto kernelModules = wsl::shared::string::Split(m_vmConfig.KernelModulesList, L',');
-                wsl::core::ConsommeNetworkingFlags flags = wsl::core::ConsommeNetworkingFlags::LoopbackClientIp;
-                // For CONFIG_IPV6=m, the module-list fallback assumes the user does not disable IPv6
-                // while also requesting that the ipv6 module be loaded.
-                WI_SetFlagIf(
-                    flags,
-                    wsl::core::ConsommeNetworkingFlags::Ipv6,
-                    m_ipv6Available || std::find(kernelModules.begin(), kernelModules.end(), L"ipv6") != kernelModules.end());
-                WI_SetFlagIf(flags, wsl::core::ConsommeNetworkingFlags::LocalhostRelay, m_vmConfig.EnableLocalhostRelay);
-                WI_SetFlagIf(flags, wsl::core::ConsommeNetworkingFlags::DnsTunneling, m_vmConfig.EnableDnsTunneling);
-                // NAT may have fallen back to Consomme after the early-config message; drop the unused DNS hvsocket.
-                dnsTunnelingSocket.reset();
-
-                // N.B. Consomme still hosts its virtio-net device through GuestDeviceManager.
-                m_networkingEngine = std::make_unique<wsl::core::ConsommeNetworking>(
-                    std::move(gnsChannel), flags, LX_INIT_RESOLVCONF_FULL_HEADER, nullptr, hcsBackend.GetGuestDeviceManager(), m_userToken);
-            }
-            else if (m_vmConfig.NetworkingMode == NetworkingMode::Bridged)
-            {
-                m_networkingEngine = std::make_unique<wsl::core::BridgedNetworking>(system, m_vmConfig);
+                m_networkingEngine = CreateOpenVmmNetworkingEngine(std::move(gnsChannel), ipv6Available);
             }
             else
             {
-                WI_ASSERT(m_vmConfig.NetworkingMode == NetworkingMode::None);
+                m_networkingEngine =
+                    CreateHcsNetworkingEngine(std::move(gnsChannel), std::move(dnsTunnelingSocket), std::move(natNetwork), ipv6Available);
             }
 
             if (m_networkingEngine)
@@ -955,17 +937,21 @@ void WslCoreVm::AddDrvFsShare(_In_ bool Admin, _In_ HANDLE UserToken)
 {
     THROW_HR_IF(HCS_E_TERMINATED, !m_backend || m_backend->GetState() == VmState::Stopped);
 
-    // Allow the Plan 9 server to create NT symlinks.
-    //
-    // N.B. This may fail for unelevated users, however symlink creation will
-    //      succeed even without this privilege if developer mode is enabled.
-    wsl::windows::common::security::EnableTokenPrivilege(UserToken, SE_CREATE_SYMBOLIC_LINK_NAME);
+    // Backends without a Plan 9 server serve DrvFs only over virtio-fs, which configuration validation then requires.
+    if (m_backendCapabilities.Features.test(static_cast<size_t>(VmFeature::Plan9FileSystem)))
+    {
+        // Allow the Plan 9 server to create NT symlinks.
+        //
+        // N.B. This may fail for unelevated users, however symlink creation will
+        //      succeed even without this privilege if developer mode is enabled.
+        wsl::windows::common::security::EnableTokenPrivilege(UserToken, SE_CREATE_SYMBOLIC_LINK_NAME);
 
-    // Set the 9p port and virtio tag.
-    const UINT32 port = Admin ? LX_INIT_UTILITY_VM_PLAN9_DRVFS_ADMIN_PORT : LX_INIT_UTILITY_VM_PLAN9_DRVFS_PORT;
-    const PCWSTR tag = Admin ? TEXT(LX_INIT_DRVFS_ADMIN_VIRTIO_TAG) : TEXT(LX_INIT_DRVFS_VIRTIO_TAG);
-    AddPlan9Share(
-        TEXT(LX_INIT_UTILITY_VM_DRVFS_SHARE_NAME), L"\\\\?", port, (hcs::Plan9ShareFlags::AllowOptions | hcs::Plan9ShareFlags::AllowSubPaths), UserToken, tag);
+        // Set the 9p port and virtio tag.
+        const UINT32 port = Admin ? LX_INIT_UTILITY_VM_PLAN9_DRVFS_ADMIN_PORT : LX_INIT_UTILITY_VM_PLAN9_DRVFS_PORT;
+        const PCWSTR tag = Admin ? TEXT(LX_INIT_DRVFS_ADMIN_VIRTIO_TAG) : TEXT(LX_INIT_DRVFS_VIRTIO_TAG);
+        AddPlan9Share(
+            TEXT(LX_INIT_UTILITY_VM_DRVFS_SHARE_NAME), L"\\\\?", port, (hcs::Plan9ShareFlags::AllowOptions | hcs::Plan9ShareFlags::AllowSubPaths), UserToken, tag);
+    }
 
     const auto virtiofsInitialized = Admin ? m_adminDrvfsToken.is_valid() : m_drvfsToken.is_valid();
     if (m_vmConfig.EnableVirtioFs && !virtiofsInitialized)
@@ -1086,7 +1072,7 @@ VmDiskAttachment WslCoreVm::AttachDiskLockHeld(
                     return GetGuestDiskDeviceId(disk.GuestAddress) == DeviceId.value();
                 }))
             {
-                request.Placement = VmDiskPlacement{MakeGuestDiskAddress(m_backend->GetCapabilities().DiskTransport, DeviceId.value())};
+                request.Placement = VmDiskPlacement{MakeGuestDiskAddress(m_backendCapabilities.DiskTransport, DeviceId.value())};
             }
         }
         if (UserToken)
@@ -1305,6 +1291,7 @@ std::shared_ptr<LxssRunningInstance> WslCoreVm::CreateInstanceInternal(
         DefaultUid,
         ClientLifetimeId,
         m_initializeDrvFs,
+        *m_backend,
         featureFlags,
         m_vmConfig.DistributionStartTimeout,
         m_vmConfig.InstanceIdleTimeout,
@@ -1327,6 +1314,12 @@ std::pair<int, LX_MINI_MOUNT_STEP> WslCoreVm::DetachDisk(_In_opt_ PCWSTR Disk)
             return false;
         }
 
+        // Matching paths don't need the VHD reopened, which fails if the backend holds it exclusively.
+        if (TargetPath == nullptr || wsl::windows::common::string::IsPathComponentEqual(disk.Path, TargetPath))
+        {
+            return true;
+        }
+
         if (!disk.PassThrough)
         {
             if (TargetPath == nullptr)
@@ -1341,7 +1334,7 @@ std::pair<int, LX_MINI_MOUNT_STEP> WslCoreVm::DetachDisk(_In_opt_ PCWSTR Disk)
             return std::filesystem::equivalent(disk.Path, TargetPath, error);
         }
 
-        return TargetPath == nullptr || wsl::windows::common::string::IsPathComponentEqual(disk.Path, TargetPath);
+        return false;
     };
 
     auto lock = m_lock.lock_exclusive();
@@ -1414,7 +1407,77 @@ std::optional<VmFileSystemShare> WslCoreVm::FindVirtioFsShare(_In_ PCWSTR Tag, _
     });
 }
 
-VmCreateRequest WslCoreVm::GenerateBackendRequest(const GUID& VmId)
+// Returns the networking engine for an HCS VM, or nullptr if networking is disabled.
+std::unique_ptr<wsl::core::INetworkingEngine> WslCoreVm::CreateHcsNetworkingEngine(
+    wsl::core::GnsChannel&& GnsChannel, wil::unique_socket&& DnsTunnelingSocket, wsl::windows::common::hcs::unique_hcn_network&& NatNetwork, bool Ipv6Available)
+{
+    // N.B. The existing networking engines still manage HCS resources directly. Keep this
+    // concrete escape hatch localized here until they are moved onto IVirtualMachineBackend.
+    auto& hcsBackend = static_cast<HcsVirtualMachineBackend&>(*m_backend);
+    const auto system = hcsBackend.GetComputeSystemHandle();
+    if (m_vmConfig.NetworkingMode == NetworkingMode::Mirrored)
+    {
+        return std::make_unique<wsl::core::MirroredNetworking>(system, std::move(GnsChannel), m_vmConfig, m_runtimeId, std::move(DnsTunnelingSocket));
+    }
+    else if (m_vmConfig.NetworkingMode == NetworkingMode::Nat)
+    {
+        WI_ASSERT(NatNetwork);
+
+        return std::make_unique<wsl::core::NatNetworking>(
+            system, std::move(NatNetwork), std::move(GnsChannel), m_vmConfig, std::move(DnsTunnelingSocket));
+    }
+    else if (m_vmConfig.NetworkingMode == NetworkingMode::Consomme)
+    {
+        wsl::core::ConsommeNetworkingFlags flags = wsl::core::ConsommeNetworkingFlags::LoopbackClientIp;
+        WI_SetFlagIf(flags, wsl::core::ConsommeNetworkingFlags::Ipv6, Ipv6Available);
+        WI_SetFlagIf(flags, wsl::core::ConsommeNetworkingFlags::LocalhostRelay, m_vmConfig.EnableLocalhostRelay);
+        WI_SetFlagIf(flags, wsl::core::ConsommeNetworkingFlags::DnsTunneling, m_vmConfig.EnableDnsTunneling);
+        // NAT may have fallen back to Consomme after the early-config message; drop the unused DNS hvsocket.
+        DnsTunnelingSocket.reset();
+
+        // N.B. Consomme still hosts its virtio-net device through GuestDeviceManager.
+        return std::make_unique<wsl::core::ConsommeNetworking>(
+            std::move(GnsChannel), flags, LX_INIT_RESOLVCONF_FULL_HEADER, nullptr, hcsBackend.GetGuestDeviceManager(), m_userToken);
+    }
+    else if (m_vmConfig.NetworkingMode == NetworkingMode::Bridged)
+    {
+        return std::make_unique<wsl::core::BridgedNetworking>(system, m_vmConfig);
+    }
+
+    WI_ASSERT(m_vmConfig.NetworkingMode == NetworkingMode::None);
+    return nullptr;
+}
+
+// Returns the networking engine for an OpenVMM VM, or nullptr if networking is disabled. OpenVMM serves its NICs with
+// its built-in Consomme, and configuration validation limits it to Consomme or no networking.
+std::unique_ptr<wsl::core::INetworkingEngine> WslCoreVm::CreateOpenVmmNetworkingEngine(wsl::core::GnsChannel&& GnsChannel, bool Ipv6Available)
+{
+    if (m_vmConfig.NetworkingMode == NetworkingMode::Consomme)
+    {
+        const auto description = m_backend->GetDescription();
+        const auto loopbackAdapter = description.NetworkAdapters.find(L"loopback0");
+        return std::make_unique<wsl::core::OpenVmmConsommeNetworking>(
+            *m_backend,
+            description.NetworkAdapters.at(L"eth0"),
+            loopbackAdapter == description.NetworkAdapters.end() ? std::optional<VmNetworkAttachment>{} : loopbackAdapter->second,
+            std::move(GnsChannel),
+            m_vmConfig.EnableLocalhostRelay,
+            m_vmConfig.EnableDnsTunneling,
+            Ipv6Available);
+    }
+
+    WI_ASSERT(m_vmConfig.NetworkingMode == NetworkingMode::None);
+    return nullptr;
+}
+
+PSID WslCoreVm::GetConsolePipeClientSid(BackendKind Backend)
+{
+    // The OpenVMM process runs as the user and connects to the console pipes the service creates. The default pipe
+    // security only grants non-elevated users read access, so those pipes must explicitly grant the user access.
+    return Backend == BackendKind::OpenVmm ? &m_userSid.Sid : nullptr;
+}
+
+VmCreateRequest WslCoreVm::GenerateBackendRequest(const GUID& VmId, BackendKind Backend)
 {
     VmCreateRequest request{};
     request.Identity = {VmId, m_userToken};
@@ -1426,10 +1489,13 @@ VmCreateRequest WslCoreVm::GenerateBackendRequest(const GUID& VmId)
     request.Processor.PerfmonLbr = request.Processor.PerfmonPmu;
 
     request.Memory.SizeBytes = (m_vmConfig.MemorySizeBytes / (2 * _1MB)) * (2 * _1MB);
-    request.Memory.AllowOvercommit = VmFeatureRequest::Required;
-    request.Memory.DeferredCommit = VmFeatureRequest::Required;
-    request.Memory.ColdDiscard = VmFeatureRequest::Required;
-    const auto backendCapabilities = QueryVirtualMachineBackendCapabilities(BackendKind::Hcs);
+    const auto backendCapabilities = QueryVirtualMachineBackendCapabilities(Backend);
+    const auto requestFeature = [&](VmFeature Feature) {
+        return backendCapabilities.Features.test(static_cast<size_t>(Feature)) ? VmFeatureRequest::Required : VmFeatureRequest::Disabled;
+    };
+    request.Memory.AllowOvercommit = requestFeature(VmFeature::MemoryOvercommit);
+    request.Memory.DeferredCommit = requestFeature(VmFeature::DeferredMemoryCommit);
+    request.Memory.ColdDiscard = requestFeature(VmFeature::ColdDiscard);
     if (backendCapabilities.Features.test(static_cast<size_t>(VmFeature::SmallPageMemory)))
     {
         request.Memory.SmallPageBacking = VmFeatureRequest::Required;
@@ -1443,7 +1509,7 @@ VmCreateRequest WslCoreVm::GenerateBackendRequest(const GUID& VmId)
         m_pageReportingOrder = 9;
     }
 
-    if (helpers::IsVmemmSuffixSupported())
+    if (backendCapabilities.Features.test(static_cast<size_t>(VmFeature::HostingProcessNameSuffix)))
     {
         request.Memory.HostingProcessNameSuffix = wsl::windows::common::wslutil::c_vmOwner;
     }
@@ -1539,14 +1605,16 @@ VmCreateRequest WslCoreVm::GenerateBackendRequest(const GUID& VmId)
             m_vmConfig.KernelDebugPort,
             m_terminatingEvent.get(),
             !m_vmConfig.EnableTelemetry,
-            m_processJobObject.get());
+            m_processJobObject.get(),
+            GetConsolePipeClientSid(Backend));
     }
     else
     {
         kernelCmdLine += L" pty.legacy_count=0";
     }
 
-    if (!m_comPipe0.empty() && (!m_dmesgCollector || !m_vmConfig.EnableEarlyBootLogging))
+    // OpenVMM reports the kernel console over virtio console, which the dmesg collector always provides.
+    if (Backend != BackendKind::OpenVmm && !m_comPipe0.empty() && (!m_dmesgCollector || !m_vmConfig.EnableEarlyBootLogging))
     {
         request.Consoles.push_back({VmConsoleRole::KernelConsole, VmSerialConsole{0, m_comPipe0}});
     }
@@ -1555,6 +1623,13 @@ VmCreateRequest WslCoreVm::GenerateBackendRequest(const GUID& VmId)
         kernelCmdLine += L" " WSL_ENABLE_CRASH_DUMP_ENV L"=1";
         request.CrashCapture =
             VmCrashCaptureRequest{m_vmConfig.CrashDumpFolder, gsl::narrow_cast<std::uint32_t>(m_vmConfig.MaxCrashDumpCount)};
+
+        // Capture saved state into the user's crash dump folder only if the backend writes it when the guest crashes,
+        // rather than keeping an empty saved-state file there for the VM's lifetime.
+        if (backendCapabilities.Features.test(static_cast<size_t>(VmFeature::SavedStateWrittenOnCrash)))
+        {
+            request.CrashCapture->SavedStateFolder = m_vmConfig.CrashDumpFolder;
+        }
     }
     if (!m_vmConfig.KernelCommandLine.empty())
     {
@@ -1586,6 +1661,20 @@ VmCreateRequest WslCoreVm::GenerateBackendRequest(const GUID& VmId)
     if (!m_vmConfig.KernelModulesPath.empty())
     {
         addBootDisk(L"kernel-modules", m_vmConfig.KernelModulesPath, m_privateKernelModules);
+    }
+
+    // A backend that can't add network adapters to a running VM needs Consomme's adapters at creation time. OpenVMM can
+    // hot-add a virtio-net adapter, but only adapters created with the VM get the Consomme control channel used for port
+    // forwarding, virtual addresses, and DNS records.
+    if (!backendCapabilities.Features.test(static_cast<size_t>(VmFeature::NetworkAdapterHotAdd)) &&
+        m_vmConfig.NetworkingMode == NetworkingMode::Consomme)
+    {
+        request.NetworkAdapters.emplace_back(
+            wsl::core::CreateOpenVmmConsommeNetworkAdapterRequest(m_vmConfig.EnableDnsTunneling, m_vmConfig.MacAddress));
+        if (m_vmConfig.EnableLocalhostRelay)
+        {
+            request.NetworkAdapters.emplace_back(wsl::core::CreateOpenVmmLoopbackNetworkAdapterRequest());
+        }
     }
 
     return request;
@@ -1846,17 +1935,40 @@ wil::unique_socket WslCoreVm::CreateRootNamespaceProcess(_In_ LPCSTR Path, _In_ 
     auto lock = m_lock.lock_exclusive();
 
     return LxssCreateProcess::CreateLinuxProcess(
-        Path, Arguments, m_runtimeId, m_miniInitChannel, m_terminatingEvent.get(), m_vmConfig.DistributionStartTimeout, PluginId);
+        Path,
+        Arguments,
+        [this](ULONG Port, HANDLE ExitHandle) { return m_backend->ConnectGuest(GuestServicePort{Port}, ExitHandle); },
+        m_miniInitChannel,
+        m_terminatingEvent.get(),
+        m_vmConfig.DistributionStartTimeout,
+        PluginId);
 }
 
 void WslCoreVm::MountRootNamespaceFolder(_In_ LPCWSTR HostPath, _In_ LPCWSTR GuestPath, _In_ bool ReadOnly, _In_ LPCWSTR Name)
 {
     auto lock = m_lock.lock_exclusive();
+    const bool useVirtioFs = !m_backendCapabilities.Features.test(static_cast<size_t>(VmFeature::Plan9FileSystem));
+    std::wstring mountSource = Name;
 
-    const auto flags = (ReadOnly ? hcs::Plan9ShareFlags::ReadOnly : hcs::Plan9ShareFlags::None) | hcs::Plan9ShareFlags::AllowOptions;
     wsl::windows::common::security::EnableTokenPrivilege(m_userToken.get(), SE_CREATE_SYMBOLIC_LINK_NAME);
-
+    if (useVirtioFs)
     {
+        // Without a Plan 9 server, plugin folders are served as single-share virtio-fs devices.
+        auto guestDeviceLock = m_guestDeviceLock.lock_exclusive();
+        auto options = std::wstring{TEXT(LX_INIT_DEFAULT_PLAN9_MOUNT_OPTIONS)};
+        if (ReadOnly)
+        {
+            options += L";ro";
+        }
+
+        std::wstring childName;
+        std::tie(mountSource, childName, std::ignore) = AddVirtioFsShare(
+            wsl::windows::common::security::IsTokenElevated(m_userToken.get()), HostPath, options.c_str(), m_userToken.get());
+        THROW_HR_IF_MSG(E_UNEXPECTED, !childName.empty(), "Plugin shares must use a single-share virtio-fs device");
+    }
+    else
+    {
+        const auto flags = (ReadOnly ? hcs::Plan9ShareFlags::ReadOnly : hcs::Plan9ShareFlags::None) | hcs::Plan9ShareFlags::AllowOptions;
         auto runAsUser = wil::impersonate_token(m_userToken.get());
         if (!m_pluginPlan9Server || m_pluginPlan9Server->IsRunning() != S_OK)
         {
@@ -1879,8 +1991,9 @@ void WslCoreVm::MountRootNamespaceFolder(_In_ LPCWSTR HostPath, _In_ LPCWSTR Gue
 
     wsl::shared::MessageWriter<LX_MINI_INIT_MOUNT_FOLDER_MESSAGE> message(LxMiniInitMountFolder);
     message.WriteString(message->PathIndex, GuestPath);
-    message.WriteString(message->NameIndex, Name);
+    message.WriteString(message->NameIndex, mountSource);
     message->ReadOnly = ReadOnly;
+    message->VirtioFs = useVirtioFs;
 
     const auto& ResultMessage = m_miniInitChannel.Transaction<LX_MINI_INIT_MOUNT_FOLDER_MESSAGE>(message.Span());
 
@@ -1957,6 +2070,8 @@ std::tuple<std::wstring, std::wstring, std::wstring> WslCoreVm::AddVirtioFsShare
     // Ensure that the path has a trailing path separator.
     std::wstring sharePath;
     const auto mountOptions = ParseVirtioFsMountOptions(Options);
+    // Backends that can enforce read-only shares on the host do so; others apply the guest's "ro" mount option.
+    const bool readOnly = mountOptions.contains(L"ro");
 
     {
         const auto runAsUser = wil::impersonate_token(UserToken);
@@ -1966,7 +2081,7 @@ std::tuple<std::wstring, std::wstring, std::wstring> WslCoreVm::AddVirtioFsShare
     bool created = false;
     auto share = m_backend->GetFileSystemShare([&](const VmFileSystemShare& candidate) {
         return std::holds_alternative<VmVirtioFsShareAddress>(candidate.GuestAddress) && candidate.Elevated == Admin &&
-               !candidate.ReadOnly && candidate.EffectiveHostPath.native() == sharePath && candidate.MountOptions == mountOptions;
+               candidate.ReadOnly == readOnly && candidate.EffectiveHostPath.native() == sharePath && candidate.MountOptions == mountOptions;
     });
     if (!share)
     {
@@ -2002,7 +2117,7 @@ std::tuple<std::wstring, std::wstring, std::wstring> WslCoreVm::AddVirtioFsShare
             VmFileSystemShareRequest request{};
             request.HostPath = sharePath;
             request.Name = shareName;
-            request.ReadOnly = false;
+            request.ReadOnly = readOnly;
             request.Options = VmVirtioFsShareOptions{mountOptions};
             share = m_backend->AddFileSystemShare(device.Id, request);
         }
@@ -2015,7 +2130,7 @@ std::tuple<std::wstring, std::wstring, std::wstring> WslCoreVm::AddVirtioFsShare
 
             VmFileSystemShareRequest request{};
             request.HostPath = sharePath;
-            request.ReadOnly = false;
+            request.ReadOnly = readOnly;
             request.Options = VmVirtioFsShareOptions{mountOptions};
             share = m_backend->AddFileSystemShare(device.Id, request);
         }

@@ -128,6 +128,8 @@ private:
     };
 
     _Requires_lock_held_(m_lock)
+    HRESULT AttachVirtioBlkLocked(const GUID& InstanceId, std::uint32_t Slot, const std::filesystem::path& Path, bool ReadOnly, HANDLE Token);
+    _Requires_lock_held_(m_lock)
     void AddFileSystemShareLocked(const VmFileSystemShare& Share, const wil::shared_handle& Token);
     _Requires_lock_held_(m_lock)
     void RemoveFileSystemShareLocked(VmShareId Share);
@@ -148,12 +150,16 @@ private:
     _Guarded_by_(m_lock) std::uint32_t m_nextPersistentMemoryIndex = 0;
     wil::srwlock m_terminationLock;
     UniqueVm m_vm;
+    // The token that the OpenVMM process runs with.
+    wil::unique_handle m_processToken;
     wil::unique_handle m_process;
     wil::unique_handle m_job;
     std::thread m_processLogThread;
     wil::unique_threadpool_wait m_processExitWait;
     SessionFileSystemResources m_fileSystemResources;
     std::optional<std::filesystem::path> m_crashDumpPath;
+    // Where OpenVMM writes saved state when it runs elevated for an unelevated owner.
+    std::optional<std::filesystem::path> m_crashDumpStagingDirectory;
     std::uint32_t m_maxSavedStateCount = 0;
     wil::shared_event m_exitEvent{wil::EventOptions::ManualReset};
     wil::shared_event m_crashEvent{wil::EventOptions::ManualReset};
