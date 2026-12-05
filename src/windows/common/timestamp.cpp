@@ -317,11 +317,11 @@ std::optional<std::chrono::nanoseconds> wsl::windows::common::timestamp::TryPars
         totalNanos = -totalNanos;
     }
 
-    constexpr long double maxNanos = static_cast<long double>(std::numeric_limits<int64_t>::max());
-    constexpr long double minNanos = static_cast<long double>(std::numeric_limits<int64_t>::min());
+    constexpr long double c_maxNanos = static_cast<long double>(std::numeric_limits<int64_t>::max());
+    constexpr long double c_minNanos = static_cast<long double>(std::numeric_limits<int64_t>::min());
     // INT64_MAX rounds up to 2^63 when long double has fewer than 63 significand bits (such as MSVC), so that bound is exclusive.
-    const bool aboveMax = (std::numeric_limits<long double>::digits < 63) ? (totalNanos >= maxNanos) : (totalNanos > maxNanos);
-    if (!std::isfinite(totalNanos) || aboveMax || totalNanos < minNanos)
+    const bool aboveMax = (std::numeric_limits<long double>::digits < 63) ? (totalNanos >= c_maxNanos) : (totalNanos > c_maxNanos);
+    if (!std::isfinite(totalNanos) || aboveMax || totalNanos < c_minNanos)
     {
         return std::nullopt;
     }
