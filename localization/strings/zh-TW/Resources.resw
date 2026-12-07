@@ -1186,7 +1186,7 @@ Windows 版本： {}</value>
     <value>已停用 wsl2.virtio9p，退回到使用 vsock 傳輸的 9p。</value>
   </data>
   <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
-    <value>experimental.memoryPageSize=small is not supported on this version of Windows; falling back to medium.</value>
+    <value>此版本的 Windows 不支援 experimental.memoryPageSize=small; 將退回 medium。</value>
     <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
   </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
@@ -1287,7 +1287,7 @@ Windows 版本： {}</value>
     <value>自動記憶體回收</value>
   </data>
   <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
-    <value>選擇虛擬機器主機備份頁面大小。預設 small 值會保留現有的記憶體行為。將 experimental.memoryPageSize 設定為 medium 會使用 2 MiB 備份頁面，而且可能會改善效能，但會增加主機記憶體使用量和配置延遲。large 值已保留供未來支援使用，目前不接受。</value>
+    <value>選擇主機電腦的 backing page 大小。預設的 small 值會保留現有的記憶體行為。將 experimental.memoryPageSize 設定為 medium 會使用 2 MiB 的 backing page，這樣做雖然可能提升效能，但代價是提高主機記憶體使用量和配置延遲。large 值保留供未來支援使用，目前尚不接受此值。</value>
     <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
