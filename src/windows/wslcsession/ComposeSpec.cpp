@@ -229,7 +229,7 @@ namespace {
             for (const auto& setting : settings)
             {
                 const auto key = setting.first.as<std::string>();
-                if (key != "name" && key != "container_name" && key != "image" && key != "environment" && key != "working_dir" &&
+                if (key != "container_name" && key != "image" && key != "environment" && key != "working_dir" &&
                     key != "command" && key != "volumes" && key != "ports")
                 {
                     ThrowInvalidComposeFile(Localization::MessageWslcComposePropertyUnsupported(path.wstring(), key));
@@ -242,7 +242,7 @@ namespace {
                 ThrowInvalidComposeFile(Localization::MessageWslcComposeServiceImageRequired(path.wstring(), serviceName));
             }
 
-            const auto nameNode = settings["name"] ? settings["name"] : settings["container_name"];
+            const auto nameNode = settings["container_name"];
             const auto name = nameNode ? nameNode.as<std::string>() : std::string{};
             if (nameNode && name.empty())
             {

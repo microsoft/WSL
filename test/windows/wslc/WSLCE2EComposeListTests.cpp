@@ -42,7 +42,7 @@ class WSLCE2EComposeListTests
                 R"(
 services:
   owned:
-    name: {}
+    container_name: {}
     image: {}
     command: ["/bin/sh", "-c", "while true; do sleep 1; done"]
 )",
@@ -136,11 +136,11 @@ services:
                 R"(
 services:
   primary:
-    name: {}
+    container_name: {}
     image: {}
     command: ["sleep", "3600"]
   secondary:
-    name: {}
+    container_name: {}
     image: {}
     command: ["sleep", "3600"]
 )",
