@@ -1213,6 +1213,7 @@ struct TarHeader
 
 static_assert(sizeof(TarHeader) == c_tarBlockSize);
 
+constexpr char c_tarTypeHardLink = '1';
 constexpr char c_tarTypeSymlink = '2';
 constexpr char c_tarTypeLongName = 'L';
 constexpr char c_tarTypeLongLinkName = 'K';
@@ -1302,10 +1303,8 @@ void SkipTarData(HANDLE Archive, uint64_t Size)
     THROW_LAST_ERROR_IF(!SetFilePointerEx(Archive, distance, nullptr, FILE_CURRENT));
 }
 
-std::optional<std::string> FindPaxPath(const std::vector<char>& Data)
+std::optional<std::string> FindPaxRecord(const std::vector<char>& Data, std::string_view Key)
 {
-    constexpr std::string_view c_pathKey = "path=";
-
     std::string_view remaining(Data.data(), Data.size());
     size_t position = 0;
     while (position < remaining.size())
@@ -1334,9 +1333,9 @@ std::optional<std::string> FindPaxPath(const std::vector<char>& Data)
         }
 
         const auto record = remaining.substr(space + 1, (position + length) - space - 2);
-        if (record.starts_with(c_pathKey))
+        if (record.size() > Key.size() && record.starts_with(Key) && record[Key.size()] == '=')
         {
-            return std::string(record.substr(c_pathKey.size()));
+            return std::string(record.substr(Key.size() + 1));
         }
 
         position += length;
@@ -1399,10 +1398,45 @@ struct WindowsPathLess
     }
 };
 
+void ValidateHardLinkTarget(const std::string& Name, const std::string& Target, const std::set<std::wstring, WindowsPathLess>& Symlinks)
+{
+    const auto components = SplitArchivePath(Target);
+    THROW_HR_IF_MSG(E_FAIL, components.empty(), "Archive hard link '%hs' has no target", Name.c_str());
+
+    std::wstring path;
+    for (size_t index = 0; index < components.size(); index++)
+    {
+        const auto& component = components[index];
+
+        THROW_HR_IF_MSG(
+            E_FAIL,
+            component.find_first_not_of(" .") == std::string::npos || component.find(':') != std::string::npos,
+            "Archive hard link '%hs' has the invalid target '%hs'",
+            Name.c_str(),
+            Target.c_str());
+
+        if (!path.empty())
+        {
+            path += L'/';
+        }
+
+        path += wsl::windows::common::string::MultiByteToWide(component);
+
+        THROW_HR_IF_MSG(
+            E_FAIL,
+            index < (components.size() - 1) && Symlinks.contains(path),
+            "Archive hard link '%hs' targets '%hs' through the link '%hs'",
+            Name.c_str(),
+            Target.c_str(),
+            component.c_str());
+    }
+}
+
 ArchiveEntries ValidateArchiveEntries(HANDLE Archive)
 {
     std::set<std::wstring, WindowsPathLess> symlinks;
     std::optional<std::string> overrideName;
+    std::optional<std::string> overrideLinkName;
     ArchiveEntries entries;
 
     for (;;)
@@ -1430,19 +1464,31 @@ ArchiveEntries ValidateArchiveEntries(HANDLE Archive)
             continue;
         }
 
+        if (header.TypeFlag == c_tarTypeLongLinkName)
+        {
+            const auto data = ReadTarData(Archive, size);
+            overrideLinkName = TarFieldToString(data.data(), data.size());
+            continue;
+        }
+
         if (header.TypeFlag == c_tarTypePaxExtended || header.TypeFlag == c_tarTypePaxExtendedAlternate)
         {
             const auto data = ReadTarData(Archive, size);
-            if (auto path = FindPaxPath(data); path.has_value())
+            if (auto path = FindPaxRecord(data, "path"); path.has_value())
             {
                 overrideName = std::move(path);
+            }
+
+            if (auto linkPath = FindPaxRecord(data, "linkpath"); linkPath.has_value())
+            {
+                overrideLinkName = std::move(linkPath);
             }
 
             continue;
         }
 
-        // A long link target or a global header belongs to the next entry but says nothing about its name.
-        if (header.TypeFlag == c_tarTypeLongLinkName || header.TypeFlag == c_tarTypePaxGlobal)
+        // A global header says nothing about the next entry's name or link target.
+        if (header.TypeFlag == c_tarTypePaxGlobal)
         {
             SkipTarData(Archive, size);
             continue;
@@ -1462,6 +1508,17 @@ ArchiveEntries ValidateArchiveEntries(HANDLE Archive)
             {
                 name = prefix + "/" + name;
             }
+        }
+
+        std::string linkName;
+        if (overrideLinkName.has_value())
+        {
+            linkName = std::move(*overrideLinkName);
+            overrideLinkName.reset();
+        }
+        else
+        {
+            linkName = TarFieldToString(header.LinkName, sizeof(header.LinkName));
         }
 
         SkipTarData(Archive, size);
@@ -1492,6 +1549,11 @@ ArchiveEntries ValidateArchiveEntries(HANDLE Archive)
                 "Archive entry '%hs' is under the link '%hs'",
                 name.c_str(),
                 components[index].c_str());
+        }
+
+        if (header.TypeFlag == c_tarTypeHardLink)
+        {
+            ValidateHardLinkTarget(name, linkName, symlinks);
         }
 
         if (header.TypeFlag == c_tarTypeSymlink)

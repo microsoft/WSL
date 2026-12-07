@@ -77,15 +77,37 @@ public:
         return *this;
     }
 
-    TarBuilder& AddHardLink(std::string_view Name, std::string_view Target)
+    TarBuilder& AddHardLink(std::string_view Name, std::string_view Target, std::string_view Content = {})
     {
-        AddEntry(Name, '1', {}, Target);
+        AddEntry(Name, '1', Content, Target);
         return *this;
     }
 
     TarBuilder& AddSymlink(std::string_view Name, std::string_view Target)
     {
         AddEntry(Name, '2', {}, Target);
+        return *this;
+    }
+
+    // Sets the link target of the next entry through a GNU long link header.
+    TarBuilder& AddLongLinkTarget(std::string_view Target)
+    {
+        AddEntry("././@LongLink", 'K', std::string{Target} + '\0', {});
+        return *this;
+    }
+
+    // Adds a pax extended header with one record, which applies to the next entry.
+    TarBuilder& AddPaxRecord(std::string_view Key, std::string_view Value)
+    {
+        // A record's length counts its own digits.
+        const auto record = std::format(" {}={}\n", Key, Value);
+        auto length = record.size() + 1;
+        while (std::to_string(length).size() + record.size() != length)
+        {
+            length++;
+        }
+
+        AddEntry("PaxHeader", 'x', std::to_string(length) + record, {});
         return *this;
     }
 
@@ -195,6 +217,15 @@ void VerifyExtractionFails(const std::function<void()>& Extraction)
 void VerifyExtractionThrows(const std::function<void()>& Extraction)
 {
     VERIFY_THROWS_SPECIFIC(Extraction(), wil::ResultException, [](const wil::ResultException&) { return true; });
+}
+
+// The message comes from archive validation, so tar.exe never saw the archive and the result does not depend on its version.
+void VerifyHardLinkRejected(const std::function<void()>& Extraction)
+{
+    VERIFY_THROWS_SPECIFIC(Extraction(), wil::ResultException, [](const wil::ResultException& e) {
+        const auto* message = e.GetFailureInfo().pszMessage;
+        return e.GetErrorCode() == E_FAIL && message != nullptr && std::wstring_view{message}.starts_with(L"Archive hard link");
+    });
 }
 
 } // namespace
@@ -652,12 +683,67 @@ class FilesystemUnitTests
         const auto victim = root.Path() / L"victim.txt";
         WriteFileContent(victim, "original");
 
-        VerifyExtractionFails([&] {
+        VerifyHardLinkRejected([&] {
             ExtractArchiveInto(
                 destination, std::nullopt, TarBuilder().AddHardLink("link", "../victim.txt").AddFile("link", "overwritten").Writer());
         });
 
         VERIFY_ARE_EQUAL(std::string{"original"}, ReadFileContent(victim));
+    }
+
+    TEST_METHOD(ExtractArchiveInto_HardLinkTargetEscapeIsRejected)
+    {
+        const StagingDirectory root(std::filesystem::temp_directory_path());
+        const auto destination = root.Path() / L"destination";
+        const auto outside = root.Path() / L"outside";
+        std::filesystem::create_directories(outside);
+        WriteFileContent(outside / L"victim.txt", "original");
+
+        // Extraction is staged one level below the destination, so two parents reach the root. A pax header makes
+        // tar.exe write a hard link entry's body through the new link.
+        const TarBuilder archives[] = {
+            TarBuilder()
+                .AddPaxRecord("comment", "x")
+                .AddHardLink("report.txt", "../../outside/victim.txt", "written by the guest\n"),
+            TarBuilder()
+                .AddFile("safe.txt", "safe")
+                .AddPaxRecord("linkpath", "../../outside/victim.txt")
+                .AddHardLink("link", "safe.txt")
+                .AddFile("link", "overwritten"),
+            TarBuilder()
+                .AddFile("safe.txt", "safe")
+                .AddLongLinkTarget("../../outside/victim.txt")
+                .AddHardLink("link", "safe.txt")
+                .AddFile("link", "overwritten"),
+            TarBuilder().AddHardLink("link", ".. /../outside/victim.txt").AddFile("link", "overwritten"),
+            TarBuilder().AddSymlink("dir", "../../outside").AddHardLink("link", "DIR/victim.txt").AddFile("link", "overwritten"),
+        };
+
+        for (const auto& archive : archives)
+        {
+            VerifyHardLinkRejected([&] { ExtractArchiveInto(destination, std::nullopt, archive.Writer()); });
+        }
+
+        VERIFY_ARE_EQUAL(std::string{"original"}, ReadFileContent(outside / L"victim.txt"));
+    }
+
+    TEST_METHOD(ExtractArchiveInto_HardLinkToEarlierEntryIsExtracted)
+    {
+        const StagingDirectory root(std::filesystem::temp_directory_path());
+        const auto destination = root.Path() / L"destination";
+
+        // An absolute target resolves from the archive root.
+        ExtractArchiveInto(
+            destination,
+            std::nullopt,
+            TarBuilder()
+                .AddFile("dir/file.txt", "content")
+                .AddHardLink("relative.txt", "dir/file.txt")
+                .AddHardLink("absolute.txt", "/dir/file.txt")
+                .Writer());
+
+        VERIFY_ARE_EQUAL(std::string{"content"}, ReadFileContent(destination / L"relative.txt"));
+        VERIFY_ARE_EQUAL(std::string{"content"}, ReadFileContent(destination / L"absolute.txt"));
     }
 
     TEST_METHOD(ExtractArchiveInto_EntryUnderSymlinkEntryIsRejected)
