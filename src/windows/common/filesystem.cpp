@@ -1303,9 +1303,11 @@ void SkipTarData(HANDLE Archive, uint64_t Size)
     THROW_LAST_ERROR_IF(!SetFilePointerEx(Archive, distance, nullptr, FILE_CURRENT));
 }
 
+// When a key repeats, the last record wins.
 std::optional<std::string> FindPaxRecord(const std::vector<char>& Data, std::string_view Key)
 {
     std::string_view remaining(Data.data(), Data.size());
+    std::optional<std::string> value;
     size_t position = 0;
     while (position < remaining.size())
     {
@@ -1315,19 +1317,20 @@ std::optional<std::string> FindPaxRecord(const std::vector<char>& Data, std::str
             break;
         }
 
-        size_t length = 0;
-        for (size_t index = position; index < space; index++)
+        const auto lengthField = remaining.substr(position, space - position);
+        if (lengthField.find_first_not_of("0123456789") != std::string_view::npos)
         {
-            if (remaining[index] < '0' || remaining[index] > '9')
-            {
-                return {};
-            }
+            break;
+        }
 
-            length = (length * 10) + (remaining[index] - '0');
+        size_t length = 0;
+        for (const char digit : lengthField)
+        {
+            length = (length * 10) + (digit - '0');
         }
 
         // The record has to hold at least its own length field, the space, and the trailing newline.
-        if (length <= (space - position) + 2 || (position + length) > remaining.size())
+        if (length <= lengthField.size() + 2 || (position + length) > remaining.size())
         {
             break;
         }
@@ -1335,13 +1338,13 @@ std::optional<std::string> FindPaxRecord(const std::vector<char>& Data, std::str
         const auto record = remaining.substr(space + 1, (position + length) - space - 2);
         if (record.size() > Key.size() && record.starts_with(Key) && record[Key.size()] == '=')
         {
-            return std::string(record.substr(Key.size() + 1));
+            value = std::string(record.substr(Key.size() + 1));
         }
 
         position += length;
     }
 
-    return {};
+    return value;
 }
 
 std::vector<std::string> SplitArchivePath(std::string_view Path)

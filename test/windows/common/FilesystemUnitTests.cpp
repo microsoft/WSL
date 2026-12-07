@@ -99,15 +99,27 @@ public:
     // Adds a pax extended header with one record, which applies to the next entry.
     TarBuilder& AddPaxRecord(std::string_view Key, std::string_view Value)
     {
-        // A record's length counts its own digits.
-        const auto record = std::format(" {}={}\n", Key, Value);
-        auto length = record.size() + 1;
-        while (std::to_string(length).size() + record.size() != length)
+        return AddPaxRecords({{Key, Value}});
+    }
+
+    // Adds a pax extended header with the records in order, which applies to the next entry.
+    TarBuilder& AddPaxRecords(std::initializer_list<std::pair<std::string_view, std::string_view>> Records)
+    {
+        std::string content;
+        for (const auto& [key, value] : Records)
         {
-            length++;
+            // A record's length counts its own digits.
+            const auto record = std::format(" {}={}\n", key, value);
+            auto length = record.size() + 1;
+            while (std::to_string(length).size() + record.size() != length)
+            {
+                length++;
+            }
+
+            content += std::to_string(length) + record;
         }
 
-        AddEntry("PaxHeader", 'x', std::to_string(length) + record, {});
+        AddEntry("PaxHeader", 'x', content, {});
         return *this;
     }
 
@@ -708,6 +720,11 @@ class FilesystemUnitTests
             TarBuilder()
                 .AddFile("safe.txt", "safe")
                 .AddPaxRecord("linkpath", "../../outside/victim.txt")
+                .AddHardLink("link", "safe.txt")
+                .AddFile("link", "overwritten"),
+            TarBuilder()
+                .AddFile("safe.txt", "safe")
+                .AddPaxRecords({{"linkpath", "safe.txt"}, {"linkpath", "../../outside/victim.txt"}})
                 .AddHardLink("link", "safe.txt")
                 .AddFile("link", "overwritten"),
             TarBuilder()
