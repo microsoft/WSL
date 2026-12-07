@@ -1766,6 +1766,9 @@ void WSLCContainerImpl::StopPhase(WSLCSignal Signal, LONG TimeoutSeconds, bool K
                         Localization::MessageWslcContainerDeleted(m_id),
                         m_state == WslcContainerStateDeleted || (m_transition && m_transition->ExpectedEvent == ContainerEvent::Destroy));
 
+                    THROW_HR_WITH_USER_ERROR_IF(
+                        WSLC_E_CONTAINER_NOT_RUNNING, Localization::MessageWslcContainerNotRunning(m_id), Kill && e.StatusCode() == 409);
+
                     THROW_DOCKER_USER_ERROR_MSG(e, "Failed to %hs container '%hs'", Kill ? "kill" : "stop", m_id.c_str());
                 }
             }
@@ -3834,6 +3837,15 @@ Microsoft::WRL::ComPtr<IWSLCSession> WSLCContainer::ResolveSession(bool Required
 HRESULT WSLCContainer::Attach(BOOL AttachStdin, LPCSTR DetachKeys, WSLCHandle* Stdin, WSLCHandle* Stdout, WSLCHandle* Stderr)
 try
 {
+    auto sessionLifetime = ResolveSession();
+    WSLCExecutionContext context(&m_session);
+    return AttachImpl(AttachStdin, DetachKeys, Stdin, Stdout, Stderr);
+}
+CATCH_RETURN();
+
+HRESULT WSLCContainer::AttachImpl(BOOL AttachStdin, LPCSTR DetachKeys, WSLCHandle* Stdin, WSLCHandle* Stdout, WSLCHandle* Stderr)
+try
+{
     RETURN_HR_IF_NULL(E_POINTER, Stdin);
     RETURN_HR_IF_NULL(E_POINTER, Stdout);
     RETURN_HR_IF_NULL(E_POINTER, Stderr);
@@ -3842,8 +3854,6 @@ try
     *Stdout = {};
     *Stderr = {};
 
-    auto sessionLifetime = ResolveSession();
-    WSLCExecutionContext context(&m_session);
     auto vmLease = m_session.Runtime().AcquireVmLease();
     return CallImpl(&WSLCContainerImpl::Attach, AttachStdin != FALSE, DetachKeys, Stdin, Stdout, Stderr);
 }
@@ -4128,13 +4138,20 @@ CATCH_RETURN();
 HRESULT WSLCContainer::Logs(WSLCLogsFlags Flags, WSLCHandle* Stdout, WSLCHandle* Stderr, LONGLONG Since, LONGLONG Until, ULONGLONG Tail)
 try
 {
+    auto sessionLifetime = ResolveSession();
+    WSLCExecutionContext context(&m_session);
+    return LogsImpl(Flags, Stdout, Stderr, Since, Until, Tail);
+}
+CATCH_RETURN();
+
+HRESULT WSLCContainer::LogsImpl(WSLCLogsFlags Flags, WSLCHandle* Stdout, WSLCHandle* Stderr, LONGLONG Since, LONGLONG Until, ULONGLONG Tail)
+try
+{
     RETURN_HR_IF(E_POINTER, Stdout == nullptr || Stderr == nullptr);
 
     *Stdout = {};
     *Stderr = {};
 
-    auto sessionLifetime = ResolveSession();
-    WSLCExecutionContext context(&m_session);
     THROW_HR_IF_MSG(E_INVALIDARG, WI_IsAnyFlagSet(Flags, ~WSLCLogsFlagsValid), "Invalid flags: 0x%x", Flags);
 
     auto vmLease = m_session.Runtime().AcquireVmLease();

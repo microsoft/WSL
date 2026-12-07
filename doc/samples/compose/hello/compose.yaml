@@ -1,0 +1,9 @@
+# Copyright (C) Microsoft Corporation. All rights reserved.
+
+services:
+  greeter:
+    image: alpine:latest
+    environment:
+      SAMPLE_MESSAGE: Hello from WSLC Compose!
+    working_dir: /tmp
+    command: ["/bin/sh", "-c", "printenv SAMPLE_MESSAGE && pwd"]

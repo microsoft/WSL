@@ -284,8 +284,9 @@ void KillCompose(CLIExecutionContext& context)
 void UpCompose(CLIExecutionContext& context)
 {
     auto& session = context.Data.Get<Data::Session>();
-    context.ExitCode =
-        ComposeService::Up(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), context.CreateCancelEvent());
+    const auto cancelEvent = context.CreateCancelEvent(CLIExecutionContext::CancellationMode::GracefulAndForce);
+    const auto forceCancelEvent = context.CreateForceCancelEvent();
+    context.ExitCode = ComposeService::Up(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), cancelEvent, forceCancelEvent);
 }
 
 } // namespace wsl::windows::wslc::task

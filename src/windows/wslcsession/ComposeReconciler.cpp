@@ -91,12 +91,12 @@ ComposeExecutionResult ComposeReconciler::Execute(
         break;
 
     case WSLCComposeActionAttach:
-        // The caller uses the observed container identities to establish attachment.
+        // Stream handoff follows final observation and release of the project lock.
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), containers.empty());
         break;
 
     case WSLCComposeActionStop:
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), containers.empty());
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), containers.empty() && !actionOptions.Value.Stop.AllowEmptyProject);
         Stop(containers, actionOptions.Value.Stop.TimeoutSeconds, cancellation, progressReporter, primaryError);
         break;
 
@@ -117,6 +117,7 @@ ComposeExecutionResult ComposeReconciler::Execute(
 
     return {
         .AffectedContainers = ObserveContainers(containers),
+        .Containers = std::move(containers),
     };
 }
 
@@ -234,21 +235,24 @@ void ComposeReconciler::Stop(
 
     // Attempt the remaining stops while retaining the first container failure.
     HRESULT firstFailure = S_OK;
-    for (size_t index = 0; index < containers.size(); ++index)
-    {
-        cancellation.Check();
-        const auto& container = containers[index];
-        ReportContainerProgress(progressReporter, cancellation, "stop", *container.Get(), index, containers.size());
-
-        const HRESULT result = container->StopImpl(WSLCSignalNone, static_cast<LONG>(timeout));
-        // Docker Compose stop accepts containers that are already stopped.
-        if (result != WSLC_E_CONTAINER_NOT_RUNNING)
+    const HRESULT operationResult = wil::ResultFromException([&]() {
+        for (size_t index = 0; index < containers.size(); ++index)
         {
-            RecordContainerFailure(result, firstFailure, primaryError);
+            cancellation.Check();
+            const auto& container = containers[index];
+            ReportContainerProgress(progressReporter, cancellation, "stop", *container.Get(), index, containers.size());
+
+            const HRESULT result = container->StopImpl(WSLCSignalNone, static_cast<LONG>(timeout));
+            // Docker Compose stop accepts containers that are already stopped.
+            if (result != WSLC_E_CONTAINER_NOT_RUNNING)
+            {
+                RecordContainerFailure(result, firstFailure, primaryError);
+            }
         }
-    }
+    });
 
     THROW_IF_FAILED(firstFailure);
+    THROW_IF_FAILED(operationResult);
 }
 
 std::vector<WSLCContainerEntry> ComposeReconciler::Remove(

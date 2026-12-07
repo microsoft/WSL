@@ -13,16 +13,21 @@ Abstract:
 --*/
 
 #include "precomp.h"
+#include "ComposeLabels.h"
+#include "ComposeProgressCallback.h"
 #include "ComposeService.h"
 #include "ConsoleService.h"
 #include <array>
 #include <relay.hpp>
+#include <thread>
 #include <WSLCContainerEntry.h>
 #include <WSLCProcessLauncher.h>
 
 namespace wsl::windows::wslc::services {
 
 namespace {
+
+    constexpr ULONG c_defaultStopTimeoutSeconds = 10;
 
     std::string ReadComposeDocument(const std::filesystem::path& sourcePath)
     {
@@ -100,7 +105,7 @@ namespace {
 
         ComposeOperationResult() = default;
 
-        ComposeOperationResult(ComposeOperationResult&& other) noexcept : value(other.value)
+        ComposeOperationResult(ComposeOperationResult&& other) noexcept : value(other.value), callback(std::move(other.callback))
         {
             other.value = {};
         }
@@ -112,14 +117,51 @@ namespace {
         }
 
         WSLCComposeOperationResult value{};
+        Microsoft::WRL::ComPtr<ComposeProgressCallback> callback;
     };
 
-    ComposeOperationResult Execute(
+    struct CompletedComposeOperation
+    {
+        ComposeOperationResult Result;
+        bool ForceCancellationRequested{};
+    };
+
+    bool IsCancellationRequested(HANDLE cancelEvent)
+    {
+        if (cancelEvent == nullptr)
+        {
+            return false;
+        }
+
+        const auto waitResult = WaitForSingleObject(cancelEvent, 0);
+        THROW_LAST_ERROR_IF(waitResult == WAIT_FAILED);
+        THROW_HR_IF(E_UNEXPECTED, waitResult != WAIT_OBJECT_0 && waitResult != WAIT_TIMEOUT);
+        return waitResult == WAIT_OBJECT_0;
+    }
+
+    std::wstring ComposeErrorText(HRESULT result)
+    {
+        common::Error error{.Code = result};
+        if (const auto* context = common::ExecutionContext::Current();
+            context != nullptr && context->ReportedError().has_value() && context->ReportedError()->Code == result)
+        {
+            error = *context->ReportedError();
+        }
+
+        const auto strings = common::wslutil::ErrorToString(error);
+        return wsl::shared::Localization::MessageErrorCode(
+            strings.Message.empty() ? strings.Code : strings.Message, common::wslutil::ErrorCodeToString(result));
+    }
+
+    CompletedComposeOperation RunOperation(
+        Terminal& terminal,
         models::Session& session,
         const models::ComposeProject& project,
         WSLCComposeAction action,
         HANDLE cancelEvent,
-        WSLCComposeActionOptions actionOptions = {.Type = WSLCComposeActionOptionsTypeNone})
+        WSLCComposeActionOptions actionOptions = {.Type = WSLCComposeActionOptionsTypeNone},
+        HANDLE forceCancelEvent = nullptr,
+        std::function<void()> forceAction = {})
     {
         std::optional<CapturedComposeDocuments> captured;
         WSLCComposeOperationRequest request{};
@@ -137,44 +179,113 @@ namespace {
             request.Project.Value.ProjectKey = std::get<std::string>(project.Value).c_str();
         }
 
-        ComposeOperationResult result;
-        THROW_IF_FAILED(session.Get()->ExecuteComposeOperation(&request, nullptr, cancelEvent, &result.value));
-        const bool failedWithMessage = FAILED(result.value.Result) && result.value.ErrorMessage != nullptr;
-        THROW_HR_WITH_USER_ERROR_IF(result.value.Result, result.value.ErrorMessage, failedWithMessage);
-        THROW_IF_FAILED(result.value.Result);
-        THROW_HR_IF(E_UNEXPECTED, result.value.Status != WSLCComposeOperationStatusSucceeded);
-        return result;
-    }
+        auto callback = Microsoft::WRL::Make<ComposeProgressCallback>(terminal, action);
+        THROW_IF_NULL_ALLOC(callback);
 
-    int AttachContainers(models::Session& session, const ComposeOperationResult& result)
-    {
-        [[maybe_unused]] auto operation = session.BeginContainerOperation();
-        common::io::MultiHandleWait io;
-
-        for (ULONG index = 0; index < result.value.AffectedContainersCount; ++index)
+        CompletedComposeOperation completed;
+        wil::unique_event operationCancelled{wil::EventOptions::ManualReset};
+        wil::unique_event completionEvent{wil::EventOptions::ManualReset};
+        if (IsCancellationRequested(cancelEvent))
         {
-            const auto& entry = result.value.AffectedContainers[index];
-            wil::com_ptr<IWSLCContainer> container;
-            THROW_IF_FAILED(session.Get()->OpenContainer(entry.Id, &container));
-
-            wsl::windows::common::wslutil::COMOutputHandle stdinHandle;
-            wsl::windows::common::wslutil::COMOutputHandle stdoutHandle;
-            wsl::windows::common::wslutil::COMOutputHandle stderrHandle;
-
-            THROW_IF_FAILED(container->Attach(FALSE, nullptr, &stdinHandle, &stdoutHandle, &stderrHandle));
-
-            io.AddHandle(std::make_unique<wsl::windows::common::io::RelayHandle<wsl::windows::common::io::ReadHandle>>(
-                stdoutHandle.Release(), GetStdHandle(STD_OUTPUT_HANDLE)));
-
-            if (!stderrHandle.Empty())
-            {
-                io.AddHandle(std::make_unique<wsl::windows::common::io::RelayHandle<wsl::windows::common::io::ReadHandle>>(
-                    stderrHandle.Release(), GetStdHandle(STD_ERROR_HANDLE)));
-            }
+            operationCancelled.SetEvent();
         }
 
-        io.Run({});
-        return 0;
+        // Both threads share the MTA. Joining keeps request, result, and callback storage alive through native cleanup.
+        HRESULT callResult{E_PENDING};
+        std::thread callThread([&]() {
+            callResult = wil::ResultFromException([&]() {
+                const auto coInitialize = wil::CoInitializeEx(COINIT_MULTITHREADED);
+                THROW_IF_FAILED(session.Get()->ExecuteComposeOperation(
+                    &request, callback.Get(), operationCancelled.get(), &completed.Result.value));
+            });
+            completionEvent.SetEvent();
+        });
+        auto joinCall = wil::scope_exit([&]() {
+            operationCancelled.SetEvent();
+            callThread.join();
+        });
+
+        std::array<HANDLE, 3> handles{completionEvent.get()};
+        DWORD handleCount = 1;
+        std::optional<DWORD> cancelIndex;
+        std::optional<DWORD> forceCancelIndex;
+        if (cancelEvent != nullptr)
+        {
+            cancelIndex = handleCount;
+            handles[handleCount++] = cancelEvent;
+        }
+        if (forceCancelEvent != nullptr)
+        {
+            forceCancelIndex = handleCount;
+            handles[handleCount++] = forceCancelEvent;
+        }
+
+        const DWORD waitResult = WaitForMultipleObjects(handleCount, handles.data(), FALSE, INFINITE);
+        THROW_LAST_ERROR_IF(waitResult == WAIT_FAILED);
+        THROW_HR_IF(E_UNEXPECTED, waitResult < WAIT_OBJECT_0 || waitResult >= WAIT_OBJECT_0 + handleCount);
+        const DWORD signaledIndex = waitResult - WAIT_OBJECT_0;
+        if (cancelIndex.has_value() && signaledIndex == *cancelIndex)
+        {
+            operationCancelled.SetEvent();
+        }
+        else if (forceCancelIndex.has_value() && signaledIndex == *forceCancelIndex)
+        {
+            if (forceAction)
+            {
+                forceAction();
+            }
+            operationCancelled.SetEvent();
+            completed.ForceCancellationRequested = true;
+        }
+
+        callThread.join();
+        joinCall.release();
+        THROW_IF_FAILED(callResult);
+        completed.Result.callback = std::move(callback);
+        return completed;
+    }
+
+    ComposeOperationResult VerifyResult(CompletedComposeOperation&& completed)
+    {
+        const auto& value = completed.Result.value;
+        if (completed.ForceCancellationRequested && value.Result == HRESULT_FROM_WIN32(ERROR_CANCELLED))
+        {
+            THROW_HR_IF(E_UNEXPECTED, value.Status != WSLCComposeOperationStatusCancelled);
+            return std::move(completed.Result);
+        }
+
+        THROW_HR_WITH_USER_ERROR_IF(value.Result, value.ErrorMessage, FAILED(value.Result) && value.ErrorMessage != nullptr);
+        THROW_IF_FAILED(value.Result);
+        THROW_HR_IF(E_UNEXPECTED, value.Status != WSLCComposeOperationStatusSucceeded);
+        return std::move(completed.Result);
+    }
+
+    ComposeOperationResult Execute(
+        Terminal& terminal,
+        models::Session& session,
+        const models::ComposeProject& project,
+        WSLCComposeAction action,
+        HANDLE cancelEvent,
+        WSLCComposeActionOptions actionOptions = {.Type = WSLCComposeActionOptionsTypeNone},
+        HANDLE forceCancelEvent = nullptr,
+        std::function<void()> forceAction = {})
+    {
+        return VerifyResult(
+            RunOperation(terminal, session, project, action, cancelEvent, actionOptions, forceCancelEvent, std::move(forceAction)));
+    }
+
+    WSLCComposeActionOptions StopActionOptions(const WSLCComposeStopOptions& stopOptions)
+    {
+        WSLCComposeActionOptions options{.Type = WSLCComposeActionOptionsTypeStop};
+        options.Value.Stop = stopOptions;
+        return options;
+    }
+
+    int AttachContainers(const ComposeOperationResult& result, HANDLE cancelEvent)
+    {
+        THROW_HR_IF(E_UNEXPECTED, result.callback == nullptr);
+        result.callback->RelayStreams(cancelEvent);
+        return IsCancellationRequested(cancelEvent) ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : 0;
     }
 
 } // namespace
@@ -233,49 +344,167 @@ std::vector<models::ComposeProjectInformation> ComposeService::List(models::Sess
     return result;
 }
 
-void ComposeService::Create(Terminal&, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
+void ComposeService::Create(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
 {
-    Execute(session, project, WSLCComposeActionCreate, cancelEvent);
+    Execute(terminal, session, project, WSLCComposeActionCreate, cancelEvent);
 }
 
-int ComposeService::Up(Terminal&, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
+int ComposeService::Up(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent, HANDLE forceCancelEvent)
 {
-    const auto result = Execute(session, project, WSLCComposeActionUp, cancelEvent);
-    return AttachContainers(session, result);
+    [[maybe_unused]] auto operation = session.BeginContainerOperation();
+    std::optional<std::string> projectKey;
+    const HRESULT operationResult = wil::ResultFromException([&]() {
+        auto completed = RunOperation(terminal, session, project, WSLCComposeActionUp, cancelEvent);
+        if (completed.Result.value.ProjectKey[0] != '\0')
+        {
+            projectKey.emplace(completed.Result.value.ProjectKey);
+        }
+
+        const auto& value = completed.Result.value;
+        if (value.Result == HRESULT_FROM_WIN32(ERROR_CANCELLED) && value.Status == WSLCComposeOperationStatusCancelled &&
+            IsCancellationRequested(cancelEvent))
+        {
+            return;
+        }
+
+        const auto result = VerifyResult(std::move(completed));
+        AttachContainers(result, cancelEvent);
+    });
+    const auto operationError = FAILED(operationResult) ? ComposeErrorText(operationResult) : std::wstring{};
+
+    const HRESULT stopResult = wil::ResultFromException([&]() {
+        if (!projectKey.has_value() || !IsCancellationRequested(cancelEvent))
+        {
+            return;
+        }
+
+        terminal.Info(L"\n{}\n", wsl::shared::Localization::WSLCCLI_ComposeGracefullyStopping());
+        const models::ComposeProject stopProject{*projectKey};
+        Execute(
+            terminal,
+            session,
+            stopProject,
+            WSLCComposeActionStop,
+            nullptr,
+            StopActionOptions({.TimeoutSeconds = c_defaultStopTimeoutSeconds, .AllowEmptyProject = TRUE}),
+            forceCancelEvent,
+            [&]() { ForceKill(terminal, session, *projectKey); });
+    });
+
+    if (FAILED(operationResult))
+    {
+        terminal.Error(L"{}\n", operationError);
+    }
+    if (FAILED(stopResult))
+    {
+        terminal.Error(
+            L"{}\n",
+            wsl::shared::Localization::MessageErrorCode(
+                wsl::shared::Localization::WSLCCLI_ComposeStopAfterCancellationFailed(), common::wslutil::ErrorCodeToString(stopResult)));
+    }
+
+    if (FAILED(operationResult) || FAILED(stopResult))
+    {
+        return 1;
+    }
+
+    return IsCancellationRequested(cancelEvent) ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : 0;
 }
 
-void ComposeService::Start(Terminal&, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
+void ComposeService::Start(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
 {
-    Execute(session, project, WSLCComposeActionStart, cancelEvent);
+    Execute(terminal, session, project, WSLCComposeActionStart, cancelEvent);
 }
 
-int ComposeService::Attach(Terminal&, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
+int ComposeService::Attach(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
 {
-    auto result = Execute(session, project, WSLCComposeActionAttach, cancelEvent);
-    return AttachContainers(session, result);
+    [[maybe_unused]] auto operation = session.BeginContainerOperation();
+    auto completed = RunOperation(terminal, session, project, WSLCComposeActionAttach, cancelEvent);
+    const auto& value = completed.Result.value;
+    if (value.Result == HRESULT_FROM_WIN32(ERROR_CANCELLED) && value.Status == WSLCComposeOperationStatusCancelled &&
+        IsCancellationRequested(cancelEvent))
+    {
+        return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    }
+
+    const auto result = VerifyResult(std::move(completed));
+    return AttachContainers(result, cancelEvent);
 }
 
-void ComposeService::Stop(Terminal&, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent)
+void ComposeService::Stop(Terminal& terminal, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent)
 {
-    WSLCComposeActionOptions options{.Type = WSLCComposeActionOptionsTypeStop};
-    options.Value.Stop.TimeoutSeconds = timeout;
-    Execute(session, project, WSLCComposeActionStop, cancelEvent, options);
+    Execute(terminal, session, project, WSLCComposeActionStop, cancelEvent, StopActionOptions({.TimeoutSeconds = timeout}));
 }
 
-size_t ComposeService::Kill(Terminal&, models::Session& session, const models::ComposeProject& project, WSLCSignal signal, HANDLE cancelEvent)
+size_t ComposeService::Kill(Terminal& terminal, models::Session& session, const models::ComposeProject& project, WSLCSignal signal, HANDLE cancelEvent)
 {
     WSLCComposeActionOptions options{.Type = WSLCComposeActionOptionsTypeKill};
     options.Value.Kill.Signal = signal;
-    return Execute(session, project, WSLCComposeActionKill, cancelEvent, options).value.AffectedContainersCount;
+    return Execute(terminal, session, project, WSLCComposeActionKill, cancelEvent, options).value.AffectedContainersCount;
+}
+
+void ComposeService::ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey)
+{
+    namespace label = wsl::windows::service::wslc::compose::label;
+
+    [[maybe_unused]] auto operation = session.BeginContainerOperation();
+    const std::string metadataVersionFilter = std::format("{}={}", label::c_metadataVersion, label::c_metadataVersionValue);
+    const std::string projectFilter = std::format("{}={}", label::c_project, projectKey);
+    const std::array filters{
+        WSLCFilter{.Key = "label", .Value = metadataVersionFilter.c_str()},
+        WSLCFilter{.Key = "label", .Value = projectFilter.c_str()},
+    };
+
+    WSLCListContainersOptions options{};
+    options.Flags = WSLCListContainersFlagsNone;
+    options.Limit = -1;
+    options.Filters = filters.data();
+    options.FiltersCount = static_cast<ULONG>(filters.size());
+
+    wsl::windows::common::wslc::unique_container_entry_array containers;
+    wil::unique_cotaskmem_array_ptr<WSLCContainerPortMapping> ports;
+    THROW_IF_FAILED(
+        session.Get()->ListContainers(&options, &containers, containers.size_address<ULONG>(), &ports, ports.size_address<ULONG>()));
+
+    std::vector<std::pair<std::string, wil::com_ptr<IWSLCContainer>>> running;
+    for (const auto& entry : containers)
+    {
+        if (entry.State != WslcContainerStateRunning)
+        {
+            continue;
+        }
+
+        wil::com_ptr<IWSLCContainer> container;
+        const HRESULT openResult = session.Get()->OpenContainer(entry.Id, &container);
+        if (openResult == WSLC_E_CONTAINER_NOT_FOUND)
+        {
+            continue;
+        }
+        THROW_IF_FAILED(openResult);
+
+        running.emplace_back(entry.Name, std::move(container));
+    }
+
+    for (size_t index = 0; index < running.size(); ++index)
+    {
+        const auto& [name, container] = running[index];
+        terminal.Info(
+            L"{}\n",
+            wsl::shared::Localization::MessageWslcComposeProgress(
+                wsl::shared::Localization::WSLCCLI_ComposeProgressKilling(),
+                wsl::shared::Localization::MessageWslcComposeResource(
+                    wsl::shared::Localization::WSLCCLI_ComposeResourceContainer(), wsl::shared::string::MultiByteToWide(name)),
+                index + 1,
+                running.size()));
+
+        const HRESULT killResult = container->Kill(WSLCSignalSIGKILL);
+        THROW_IF_FAILED_EXCEPT(killResult, WSLC_E_CONTAINER_NOT_RUNNING);
+    }
 }
 
 void ComposeService::Remove(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
 {
-    const auto result = Execute(session, project, WSLCComposeActionRemove, cancelEvent);
-    if (result.value.AffectedContainersCount == 0)
-    {
-        terminal.Info(L"{}\n", wsl::shared::Localization::WSLCCLI_ComposeNoStoppedContainers());
-    }
+    Execute(terminal, session, project, WSLCComposeActionRemove, cancelEvent);
 }
 
 } // namespace wsl::windows::wslc::services
