@@ -14,7 +14,9 @@ Abstract:
 
 #include "Localization.h"
 
-std::string FormatLanguage(const char* Input)
+namespace {
+
+std::string FormatLanguage(std::string_view Input)
 {
     // Expected format: en_US.UTF-8
 
@@ -31,29 +33,62 @@ std::string FormatLanguage(const char* Input)
     return output;
 }
 
-std::optional<std::string> GetUserLanguage()
+bool IsCLocale(std::string_view locale)
 {
-    for (const auto* e : {"LANGUAGE", "LANG", "LC_ALL"})
+    return locale == "C" || locale == "POSIX" || locale.starts_with("C.");
+}
+
+std::vector<std::string> GetUserLanguages()
+{
+    const char* locale = "C";
+    for (const auto* variable : {"LC_ALL", "LC_MESSAGES", "LANG"})
     {
-        if (const auto* lang = getenv(e))
+        if (const auto* value = getenv(variable); value != nullptr && *value != '\0')
         {
-            return FormatLanguage(lang);
+            locale = value;
+            break;
         }
     }
 
-    return {};
+    // LANGUAGE is ignored if localization is disabled.
+    if (IsCLocale(locale))
+    {
+        return {};
+    }
+
+    const auto* preferences = getenv("LANGUAGE");
+    if (preferences == nullptr || *preferences == '\0')
+    {
+        return {FormatLanguage(locale)};
+    }
+
+    std::vector<std::string> languages;
+    for (const auto& preference : wsl::shared::string::Split(std::string(preferences), ':'))
+    {
+        // A C locale in LANGUAGE ignores languages following it.
+        if (IsCLocale(preference))
+        {
+            break;
+        }
+
+        languages.emplace_back(FormatLanguage(preference));
+    }
+
+    return languages;
 }
+
+} // namespace
 
 const char* wsl::shared::Localization::LookupString(const std::vector<std::pair<std::string, const char*>>& strings, Options options)
 {
     try
     {
-        static const auto language = GetUserLanguage();
-        if (language.has_value())
+        static const auto languages = GetUserLanguages();
+        for (const auto& language : languages)
         {
             for (const auto& e : strings)
             {
-                if (wsl::shared::string::IsEqual(e.first, language.value(), true))
+                if (wsl::shared::string::IsEqual(e.first, language, true))
                 {
                     return e.second;
                 }

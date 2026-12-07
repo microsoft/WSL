@@ -9748,6 +9748,29 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             return error.GetErrorCode() == E_ACCESSDENIED;
         });
     }
+
+    TEST_METHOD(LinuxMessageLocale)
+    {
+        const auto messageFor = [](std::wstring_view environment) {
+            // With no arguments, wslinfo prints localized usage to stderr, revealing which locale the guest selected.
+            const auto command = std::format(L"--exec env -u LC_ALL -u LC_MESSAGES -u LANGUAGE {} wslinfo", environment);
+            return LxsstuLaunchWslAndCaptureOutput(command, 1).second;
+        };
+
+        // This assuems the logic to be checked is correct. Which is not ideal.
+        // However other locales are translated and subject to change and not suitable for hard coded checks.
+        const auto english = messageFor(L"LANG=C");
+        const auto french = messageFor(L"LANG=fr-FR");
+        VERIFY_ARE_NOT_EQUAL(english, french);
+
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=fr_FR.UTF-8"));
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=fr_FR.UTF-8 LC_MESSAGES=en_US.UTF-8"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LC_MESSAGES=en_US.UTF-8 LC_ALL=fr_FR.UTF-8"));
+
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=zz_ZZ:fr_FR:en_US"));
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=zz_ZZ:C:fr_FR:en_US"));
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=C LANGUAGE=fr_FR"));
+    }
 };
 
 } // namespace UnitTests
