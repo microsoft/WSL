@@ -43,11 +43,11 @@ class WSLCE2EComposePsTests
                 R"(
 services:
   web:
-    name: {}
+    container_name: {}
     image: {}
     command: ["sleep", "3600"]
   worker:
-    name: {}
+    container_name: {}
     image: {}
     command: ["sleep", "3600"]
 )",
