@@ -14264,7 +14264,7 @@ sys.exit(1 if queries else 0)
 
     TEST_METHOD(LineBasedReader)
     {
-        auto runTest = [](bool Crlf, const std::string& Data, const std::vector<std::string>& ExpectedLines) {
+        auto runTest = [](bool Crlf, const std::string& Data, const std::vector<std::string>& ExpectedLines, bool PreserveEmptyLines = false) {
             auto [readPipe, writePipe] = wsl::windows::common::wslutil::OpenAnonymousPipe(16 * 1024, true, false);
 
             std::vector<std::string> lines;
@@ -14272,7 +14272,8 @@ sys.exit(1 if queries else 0)
 
             wsl::windows::common::io::MultiHandleWait io;
 
-            io.AddHandle(std::make_unique<wsl::windows::common::io::LineBasedReadHandle>(std::move(readPipe), std::move(onData), Crlf));
+            io.AddHandle(std::make_unique<wsl::windows::common::io::LineBasedReadHandle>(
+                std::move(readPipe), std::move(onData), Crlf, PreserveEmptyLines));
 
             std::vector<char> buffer{Data.begin(), Data.end()};
             io.AddHandle(std::make_unique<wsl::windows::common::io::WriteHandle>(std::move(writePipe), buffer));
@@ -14324,6 +14325,11 @@ sys.exit(1 if queries else 0)
         runTest(true, "foo\r\nbar", {"foo", "bar"});
         runTest(true, "foo\rbar\nbaz", {"foo\rbar\nbaz"});
         runTest(true, "\r", {"\r"});
+
+        // Consecutive delimiters produce empty lines only when requested; a trailing delimiter does not add one.
+        runTest(false, "first\n\nthird\n", {"first", "", "third"}, true);
+        runTest(false, "\n\nfoo", {"", "", "foo"}, true);
+        runTest(true, "first\r\n\r\nthird", {"first", "", "third"}, true);
     }
 
     TEST_METHOD(HTTPChunkReader)

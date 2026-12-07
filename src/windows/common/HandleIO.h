@@ -192,7 +192,8 @@ public:
     NON_COPYABLE(LineBasedReadHandle);
     NON_MOVABLE(LineBasedReadHandle);
 
-    LineBasedReadHandle(HandleWrapper&& Handle, std::function<void(const gsl::span<char>& Buffer)>&& OnLine, bool Crlf);
+    // Empty lines are skipped unless PreserveEmptyLines is set.
+    LineBasedReadHandle(HandleWrapper&& Handle, std::function<void(const gsl::span<char>& Buffer)>&& OnLine, bool Crlf, bool PreserveEmptyLines = false);
     ~LineBasedReadHandle();
 
 private:
@@ -201,6 +202,7 @@ private:
     std::function<void(const gsl::span<char>& Buffer)> OnLine;
     std::string PendingBuffer;
     bool Crlf{};
+    bool PreserveEmptyLines{};
 };
 
 class HTTPChunkBasedReadHandle : public ReadHandle

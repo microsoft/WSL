@@ -586,14 +586,16 @@ void ComposeService::Logs(models::Session& session, const std::vector<models::Co
         io.AddHandle(std::make_unique<common::io::LineBasedReadHandle>(
             stdoutHandle.Release(),
             [prefix, writeLine](const gsl::span<char>& line) { writeLine(GetStdHandle(STD_OUTPUT_HANDLE), prefix, line); },
-            false));
+            false,
+            true));
 
         if (!stderrHandle.Empty()) // This handle is only used for non-tty containers.
         {
             io.AddHandle(std::make_unique<common::io::LineBasedReadHandle>(
                 stderrHandle.Release(),
                 [prefix, writeLine](const gsl::span<char>& line) { writeLine(GetStdHandle(STD_ERROR_HANDLE), prefix, line); },
-                false));
+                false,
+                true));
         }
     }
 
