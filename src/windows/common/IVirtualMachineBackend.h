@@ -621,9 +621,6 @@ struct VmPersistentMemoryRequest
 {
     std::filesystem::path Path;
     bool ReadOnly = true;
-    // Token whose identity is used to reach the backing file. The VM identity token is used when
-    // this is unset.
-    std::optional<wil::shared_handle> UserToken;
 };
 
 struct VmPersistentMemoryDevice

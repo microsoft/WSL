@@ -1084,8 +1084,8 @@ VmPersistentMemoryDevice HcsVirtualMachineBackend::AddPersistentMemory(const VmP
         THROW_HR_IF(E_BOUNDS, m_nextDeviceId == UINT64_MAX);
         system = m_system.get();
         guestDeviceManager = m_guestDeviceManager;
-        userToken = Request.UserToken ? Request.UserToken->get() : m_configuration.Description.Identity.UserToken.get();
-        THROW_HR_IF_MSG(E_UNEXPECTED, !userToken, "UserToken not set for the persistent memory request");
+        userToken = m_configuration.Description.Identity.UserToken.get();
+        THROW_HR_IF_MSG(E_UNEXPECTED, !userToken, "UserToken not set for the VM");
 
         device.Id = {m_configuration.Description.Identity, m_nextDeviceId++};
         device.Index = m_nextPersistentMemoryIndex;

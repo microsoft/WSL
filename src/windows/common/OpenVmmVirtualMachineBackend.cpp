@@ -1200,17 +1200,16 @@ void OpenVmmVirtualMachineBackend::DetachDisk(VmDiskId Disk)
 VmPersistentMemoryDevice OpenVmmVirtualMachineBackend::AddPersistentMemory(const VmPersistentMemoryRequest& Request)
 {
     ExecutionContext context(Context::OpenVmm);
-    // OpenVMM opens persistent memory by path, so check that the requester can open the file, as HCS does by opening it
-    // in a device host running as the requester.
-    const auto token = Request.UserToken ? Request.UserToken->get() : m_description.Identity.UserToken.get();
-    THROW_HR_IF_MSG(E_UNEXPECTED, !token, "UserToken not set for the persistent memory request");
+    // OpenVMM opens persistent memory by path, so check that the VM owner can open the file, as HCS does by opening it
+    // in a device host running as the VM owner.
+    const auto token = m_description.Identity.UserToken.get();
+    THROW_HR_IF_MSG(E_UNEXPECTED, !token, "UserToken not set for the VM");
     // OpenVMM reopens the file after this check. When it runs elevated for an unelevated owner, the owner could replace
     // the file in between so that OpenVMM maps a file that only an administrator can access.
     // TODO: Pass the checked file handle to OpenVMM once it accepts one for persistent memory.
     THROW_HR_IF_MSG(
         c_notSupported,
-        wsl::windows::common::security::IsTokenElevated(m_processToken.get()) &&
-            !wsl::windows::common::security::IsTokenElevated(m_description.Identity.UserToken.get()),
+        wsl::windows::common::security::IsTokenElevated(m_processToken.get()) && !wsl::windows::common::security::IsTokenElevated(token),
         "OpenVMM can't add persistent memory while it runs elevated for an unelevated VM owner");
     CheckFileOpenAccess(Request.Path, Request.ReadOnly, token);
 

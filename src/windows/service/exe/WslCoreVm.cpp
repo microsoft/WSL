@@ -2015,7 +2015,6 @@ WslCoreVm::MountFileAsPersistentMemory(_In_ PCWSTR FilePath, _In_ bool ReadOnly)
     VmPersistentMemoryRequest request{};
     request.Path = FilePath;
     request.ReadOnly = ReadOnly;
-    request.UserToken = m_userToken;
     const auto device = m_backend->AddPersistentMemory(request);
     WaitForPmemDeviceInVm(device.Index);
     return device.Index;

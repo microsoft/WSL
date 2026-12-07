@@ -875,14 +875,7 @@ class OpenVmmVirtualMachineBackendTests
     TEST_METHOD(EnforcesDiskOwnership)
     {
         SKIP_TEST_ARM64();
-        using wsl::windows::common::filesystem::TempFile;
         auto request = CreateRunnableRequest();
-        TempFile file{GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, CREATE_ALWAYS};
-        LARGE_INTEGER size{};
-        size.QuadPart = 2 * c_mib;
-        THROW_IF_WIN32_BOOL_FALSE(SetFilePointerEx(file.Handle.get(), size, nullptr, FILE_BEGIN));
-        THROW_IF_WIN32_BOOL_FALSE(SetEndOfFile(file.Handle.get()));
-        file.Handle.reset();
 
         std::filesystem::path vhdPath;
         const auto deleteVhd = CreateTempVhd(vhdPath);
@@ -918,12 +911,6 @@ class OpenVmmVirtualMachineBackendTests
         disk.Placement.reset();
         VERIFY_ARE_EQUAL(WSL_E_USER_VHD_ALREADY_ATTACHED, OperationResult([&] { backend->AttachDisk(disk); }));
         backend->DetachDisk(userDisk.Id);
-
-        VmPersistentMemoryRequest memory{};
-        memory.Path = file.Path;
-        memory.UserToken = wil::shared_handle{GetNonElevatedToken(TokenImpersonation).release()};
-        const auto device = backend->AddPersistentMemory(memory);
-        VERIFY_ARE_EQUAL(file.Path.wstring(), device.EffectiveHostPath.wstring());
         backend->Terminate();
     }
 
