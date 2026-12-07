@@ -44,7 +44,8 @@ namespace LibWsl
         KernelPath = 24,
         SystemDistroPath = 25,
         KernelModulesPath = 26,
-        InstanceIdleTimeout = 27
+        InstanceIdleTimeout = 27,
+        SecurityAuditEnabled = 28
     }
 
     public enum NetworkingConfiguration
@@ -357,6 +358,10 @@ namespace LibWsl
 
             [SuppressUnmanagedCodeSecurity, DllImport(@"..\libwsl.dll", EntryPoint = "SetWslConfigSetting", CallingConvention = __CallingConvention.StdCall)]
             internal static extern uint SetWslConfigSetting(__IntPtr wslConfig, global::LibWsl.WslConfigSetting.__Internal setting);
+
+            [SuppressUnmanagedCodeSecurity, DllImport(@"..\libwsl.dll", EntryPoint = "IsWslConfigSettingConfigurable", CallingConvention = __CallingConvention.StdCall)]
+            [return: MarshalAs(UnmanagedType.I1)]
+            internal static extern bool IsWslConfigSettingConfigurable(global::LibWsl.WslConfigEntry ConfigEntry);
         }
 
         public static string GetWslConfigFilePath()
@@ -395,6 +400,11 @@ namespace LibWsl
             var __arg1 = setting.__Instance;
             var ___ret = __Internal.SetWslConfigSetting(__arg0, *(global::LibWsl.WslConfigSetting.__Internal*) __arg1);
             return ___ret;
+        }
+
+        public static bool IsWslConfigSettingConfigurable(global::LibWsl.WslConfigEntry ConfigEntry)
+        {
+            return __Internal.IsWslConfigSettingConfigurable(ConfigEntry);
         }
     }
 }

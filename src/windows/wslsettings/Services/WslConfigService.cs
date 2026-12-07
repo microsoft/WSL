@@ -63,6 +63,11 @@ public class WslConfigService : IWslConfigService, IDisposable
         }
     }
 
+    public bool IsWslConfigSettingConfigurable(WslConfigEntry wslConfigEntry)
+    {
+        return WslCoreConfigInterface.IsWslConfigSettingConfigurable(wslConfigEntry);
+    }
+
     public IWslConfigSetting GetWslConfigSetting(WslConfigEntry wslConfigEntry, bool defaultSetting)
     {
         if (defaultSetting)
@@ -72,7 +77,8 @@ public class WslConfigService : IWslConfigService, IDisposable
 
         lock (_wslCoreConfigInterfaceLockObj!)
         {
-            if (_pendingValues.TryGetValue(wslConfigEntry, out var pendingValue))
+            if (IsWslConfigSettingConfigurable(wslConfigEntry) &&
+                _pendingValues.TryGetValue(wslConfigEntry, out var pendingValue))
             {
                 // Build a native setting from the pending managed value for the caller
                 var setting = GetPersistedWslConfigSetting(wslConfigEntry, defaultSetting: false);
@@ -98,6 +104,24 @@ public class WslConfigService : IWslConfigService, IDisposable
         if (settingManaged == null)
         {
             throw new ArgumentNullException(nameof(wslConfigSetting));
+        }
+
+        if (!IsWslConfigSettingConfigurable(settingManaged.ConfigEntry))
+        {
+            bool pendingStateChangedOnBlock;
+            lock (_wslCoreConfigInterfaceLockObj!)
+            {
+                var hadPendingBefore = _pendingValues.Count > 0;
+                _pendingValues.Remove(settingManaged.ConfigEntry);
+                pendingStateChangedOnBlock = hadPendingBefore != (_pendingValues.Count > 0);
+            }
+
+            if (pendingStateChangedOnBlock)
+            {
+                _onPendingChangesChangedHandler?.Invoke();
+            }
+
+            return 1260; // ERROR_ACCESS_DISABLED_BY_POLICY
         }
 
         bool pendingStateChanged;
