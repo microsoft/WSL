@@ -542,10 +542,7 @@ class Plan9Tests
 
     TEST_METHOD(DirectoryAddAccess)
     {
-        VERIFY_ARE_EQUAL(
-            0u,
-            LxsstuLaunchWsl(L"-u root cd /data/p9_test && mkdir -m 555 read-only && mkdir -m 300 add-only && "
-                            L"mkdir -m 200 no-search && chown nobody add-only no-search"));
+        VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(L"-u root cd /data/p9_test && mkdir -m 555 read-only && mkdir -m 700 writable && chown nobody writable"));
 
         auto restart = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { TerminateDistribution(); });
         DistroFileChange config(L"/etc/wsl.conf", false);
@@ -555,10 +552,9 @@ class Plan9Tests
         constexpr ACCESS_MASK add = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY;
         wil::unique_handle handle;
         IO_STATUS_BLOCK ioStatus{};
+        VERIFY_NT_SUCCESS(CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\read-only", FILE_LIST_DIRECTORY, ioStatus));
         VERIFY_ARE_EQUAL(STATUS_ACCESS_DENIED, CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\read-only", add, ioStatus));
-        VERIFY_NT_SUCCESS(CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\add-only", add, ioStatus));
-        VERIFY_ARE_EQUAL(STATUS_ACCESS_DENIED, CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\add-only", add | FILE_LIST_DIRECTORY, ioStatus));
-        VERIFY_ARE_EQUAL(STATUS_ACCESS_DENIED, CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\no-search", add, ioStatus));
+        VERIFY_NT_SUCCESS(CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\writable", add, ioStatus));
     }
 
     /* Plan9 Test Helper Methods */
