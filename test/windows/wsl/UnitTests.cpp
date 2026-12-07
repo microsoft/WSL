@@ -225,6 +225,10 @@ class UnitTests
         // Validate that console-getty.service is masked (tty devices are shared at VM level across distros).
         std::tie(out, err) = LxsstuLaunchWslAndCaptureOutput(L"systemctl show -p LoadState console-getty.service");
         VERIFY_ARE_EQUAL(out, L"LoadState=masked\n");
+
+        // Validate that systemd-timesyncd.service is masked.
+        std::tie(out, err) = LxsstuLaunchWslAndCaptureOutput(L"systemctl show -p LoadState systemd-timesyncd.service");
+        VERIFY_ARE_EQUAL(out, L"LoadState=masked\n");
     }
 
     WSL2_TEST_METHOD(SystemdUser)
