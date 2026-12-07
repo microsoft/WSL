@@ -310,6 +310,7 @@ struct Config
     void ParseConfigFile(_In_opt_ LPCWSTR ConfigFilePath, _In_opt_ HANDLE UserToken);
     void SaveNetworkingSettings(_In_opt_ HANDLE UserToken) const;
     static unsigned long WriteConfigFile(_In_ LPCWSTR ConfigFilePath, _In_ ConfigKey KeyToWrite, _In_ bool RemoveKey = false);
+    static bool IsSecurityAuditUserSettingAllowed();
     static bool ReadSecurityAuditSetting(_In_ HANDLE UserToken);
     static constexpr bool c_defaultSecurityAudit = true;
 

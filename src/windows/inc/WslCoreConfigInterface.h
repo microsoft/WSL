@@ -97,3 +97,6 @@ GetWslConfigSetting(WslConfig_t wslConfig, enum WslConfigEntry ConfigEntry);
 
 STDAPI_(unsigned long)
 SetWslConfigSetting(WslConfig_t wslConfig, struct WslConfigSetting setting);
+
+STDAPI_(bool)
+IsWslConfigSettingConfigurable(enum WslConfigEntry ConfigEntry);

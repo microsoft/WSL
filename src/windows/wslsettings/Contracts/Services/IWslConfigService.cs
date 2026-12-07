@@ -7,6 +7,11 @@ public interface IWslConfigService
     IWslConfigSetting GetWslConfigSetting(WslConfigEntry wslConfigEntry, bool defaultSetting = false);
 
     /// <summary>
+    /// Returns false when computer policy prohibits users from configuring this setting.
+    /// </summary>
+    bool IsWslConfigSettingConfigurable(WslConfigEntry wslConfigEntry);
+
+    /// <summary>
     /// Stages a config value change in memory. The value is only written to disk when
     /// <see cref="CommitPendingChanges"/> is called.
     /// </summary>

@@ -161,7 +161,7 @@ WslConfigSetting GetWslConfigSetting(WslConfig_t wslConfig, WslConfigEntry wslCo
         break;
     case SecurityAuditEnabled:
         static_assert(std::is_same<decltype(wslConfigSetting.BoolValue), decltype(wslConfig->Config.EnableSecurityAudit)>::value);
-        wslConfigSetting.BoolValue = wslConfig->Config.EnableSecurityAudit;
+        wslConfigSetting.BoolValue = wslConfig->Config.EnableSecurityAudit || !wsl::core::Config::IsSecurityAuditUserSettingAllowed();
         break;
     case NestedVirtualizationEnabled:
         static_assert(std::is_same<decltype(wslConfigSetting.BoolValue), decltype(wslConfig->Config.EnableNestedVirtualization)>::value);
@@ -497,6 +497,11 @@ unsigned long SetWslConfigSetting(WslConfig_t wslConfig, WslConfigSetting wslCon
         return SetWslConfigSetting(
             wslConfig, ConfigSetting::GuiApplications, defaultConfig.EnableGuiApps, wslConfigSetting.BoolValue, wslConfig->Config.EnableGuiApps);
     case SecurityAuditEnabled:
+        if (!wsl::core::Config::IsSecurityAuditUserSettingAllowed())
+        {
+            return ERROR_ACCESS_DISABLED_BY_POLICY;
+        }
+
         return SetWslConfigSetting(
             wslConfig,
             ConfigSetting::SecurityAudit,
@@ -584,5 +589,16 @@ unsigned long SetWslConfigSetting(WslConfig_t wslConfig, WslConfigSetting wslCon
             wslConfig->Config.InstanceIdleTimeout);
     default:
         FAIL_FAST();
+    }
+}
+
+bool IsWslConfigSettingConfigurable(WslConfigEntry wslConfigEntry)
+{
+    switch (wslConfigEntry)
+    {
+    case SecurityAuditEnabled:
+        return wsl::core::Config::IsSecurityAuditUserSettingAllowed();
+    default:
+        return true;
     }
 }

@@ -51,14 +51,29 @@ wsl::core::Config::Config(_In_opt_ LPCWSTR Path, _In_opt_ HANDLE UserToken)
     Initialize(UserToken);
 }
 
+bool wsl::core::Config::IsSecurityAuditUserSettingAllowed()
+{
+    const auto key = wsl::windows::policies::OpenPoliciesKey();
+    return wsl::windows::policies::IsFeatureAllowed(key.get(), wsl::windows::policies::c_allowSecurityAuditUserSetting);
+}
+
 bool wsl::core::Config::ReadSecurityAuditSetting(_In_ HANDLE UserToken)
 {
     windows::common::ExecutionContext context(windows::common::ParseConfig);
-    auto impersonation = wil::impersonate_token(UserToken);
-    const auto path = windows::common::helpers::GetWslConfigPath(UserToken);
     bool enabled = c_defaultSecurityAudit;
-    std::vector<ConfigKey> keys{ConfigKey(ConfigSetting::SecurityAudit, enabled)};
-    ParseConfigurationKeys(keys, path.c_str(), CFG_SKIP_INVALID_LINES | CFG_SKIP_UNKNOWN_VALUES | CFG_IGNORE_UNKNOWN_KEYS);
+    {
+        auto impersonation = wil::impersonate_token(UserToken);
+        const auto path = windows::common::helpers::GetWslConfigPath(UserToken);
+        std::vector<ConfigKey> keys{ConfigKey(ConfigSetting::SecurityAudit, enabled)};
+        ParseConfigurationKeys(keys, path.c_str(), CFG_SKIP_INVALID_LINES | CFG_SKIP_UNKNOWN_VALUES | CFG_IGNORE_UNKNOWN_KEYS);
+    }
+
+    if (!enabled && !IsSecurityAuditUserSettingAllowed())
+    {
+        enabled = c_defaultSecurityAudit;
+        EMIT_USER_WARNING(wsl::shared::Localization::MessageSettingOverriddenByPolicy(L"general.securityAudit"));
+    }
+
     return enabled;
 }
 
@@ -368,6 +383,12 @@ void wsl::core::Config::Initialize(_In_opt_ HANDLE UserToken)
     {
         // N.B. The warning for debug shell is handled in wsl.exe.
         EnableDebugShell = false;
+    }
+
+    if (!EnableSecurityAudit && !wsl::windows::policies::IsFeatureAllowed(key.get(), wsl::windows::policies::c_allowSecurityAuditUserSetting))
+    {
+        EnableSecurityAudit = c_defaultSecurityAudit;
+        EMIT_USER_WARNING(wsl::shared::Localization::MessageSettingOverriddenByPolicy(L"general.securityAudit"));
     }
 
     // Read the policy key for default networking mode.

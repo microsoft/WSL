@@ -14,6 +14,7 @@ public partial class OptionalFeaturesViewModel : WslConfigSettingViewModel
     private IWslConfigSetting? _nestedVirtualization;
     private IWslConfigSetting? _safeMode;
     private IWslConfigSetting? _securityAudit;
+    private bool _securityAuditSettingEnabled = true;
     private IWslConfigSetting? _sparseVHD;
     private IWslConfigSetting? _vMIdleTimeout;
     private int _defaultVMIdleTimeout;
@@ -37,6 +38,7 @@ public partial class OptionalFeaturesViewModel : WslConfigSettingViewModel
         _nestedVirtualization = wslConfigService.GetWslConfigSetting(WslConfigEntry.NestedVirtualizationEnabled);
         _safeMode = wslConfigService.GetWslConfigSetting(WslConfigEntry.SafeModeEnabled);
         _securityAudit = wslConfigService.GetWslConfigSetting(WslConfigEntry.SecurityAuditEnabled);
+        _securityAuditSettingEnabled = wslConfigService.IsWslConfigSettingConfigurable(WslConfigEntry.SecurityAuditEnabled);
         _sparseVHD = wslConfigService.GetWslConfigSetting(WslConfigEntry.SparseVHDEnabled);
         _vMIdleTimeout = wslConfigService.GetWslConfigSetting(WslConfigEntry.VMIdleTimeout);
         _instanceIdleTimeout = wslConfigService.GetWslConfigSetting(WslConfigEntry.InstanceIdleTimeout);
@@ -77,10 +79,24 @@ public partial class OptionalFeaturesViewModel : WslConfigSettingViewModel
         set { Set(ref _safeMode!, value); }
     }
 
+    public bool SecurityAuditSettingEnabled
+    {
+        get { return _securityAuditSettingEnabled; }
+    }
+
     public bool IsOnSecurityAudit
     {
         get { return _securityAudit!.BoolValue; }
-        set { Set(ref _securityAudit!, value); }
+        set
+        {
+            if (!SecurityAuditSettingEnabled)
+            {
+                OnPropertyChanged();
+                return;
+            }
+
+            Set(ref _securityAudit!, value);
+        }
     }
 
     public bool IsOnSparseVHD

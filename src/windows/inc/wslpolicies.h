@@ -32,6 +32,7 @@ inline constexpr auto c_allowKernelDebuggingUserSetting = L"AllowKernelDebugUser
 inline constexpr auto c_allowDiskMount = L"AllowDiskMount";
 inline constexpr auto c_allowCustomNetworkingModeUserSetting = L"AllowNetworkingModeUserSetting";
 inline constexpr auto c_allowCustomFirewallUserSetting = L"AllowFirewallUserSetting";
+inline constexpr auto c_allowSecurityAuditUserSetting = L"AllowSecurityAuditUserSetting";
 inline constexpr auto c_defaultNetworkingMode = L"DefaultNetworkingMode";
 inline constexpr auto c_allowWSLContainer = L"AllowWSLContainer";
 inline constexpr auto c_allowWSLContainerPrivileged = L"AllowWSLContainerPrivileged";
