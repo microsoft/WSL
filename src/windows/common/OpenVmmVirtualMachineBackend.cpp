@@ -536,8 +536,8 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     const auto executable = wslutil::GetBasePath() / L"openvmm.exe";
 
     m_processToken = CreateProcessToken(Request.Identity.UserToken.get());
-    const bool elevatedForOwner =
-        security::IsTokenElevated(m_processToken.get()) && !security::IsTokenElevated(Request.Identity.UserToken.get());
+    const bool processElevated = security::IsTokenElevated(m_processToken.get());
+    const bool elevatedForOwner = processElevated && !security::IsTokenElevated(Request.Identity.UserToken.get());
 
     auto id = wsl::shared::string::GuidToString<wchar_t>(Request.Identity.VmId, wsl::shared::string::GuidToStringFlags::None);
     std::erase(id, L'-');
@@ -558,7 +558,7 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         "OpenVMM guest socket path exceeds the AF_UNIX limit: %hs",
         vsockPath.c_str());
 
-    // OpenVMM creates sockets in the directory, as an administrator when it runs elevated for the owner and as the owner
+    // OpenVMM creates sockets in the directory, as an administrator when it runs elevated and as the owner
     // otherwise. The owner connects to the guest's sockets, which needs read and write access to the socket files.
     const auto tokenUser = wil::get_token_information<TOKEN_USER>(Request.Identity.UserToken.get());
     const auto sid = wslutil::SidToString(tokenUser->User.Sid);
@@ -578,16 +578,16 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     m_nextDiskId = Request.BootDisks.size() + 1;
     createDirectory(
         m_fileSystemResources.SocketDirectory,
-        elevatedForOwner ? std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OIIO;GRGW;;;{})", sid.get())
-                         : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get()));
+        processElevated ? std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OIIO;GRGW;;;{})", sid.get())
+                        : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get()));
     m_fileSystemResources.DirectoryCreated = true;
 
     // The management socket accepts any request for the VM. When OpenVMM runs elevated, only SYSTEM and administrators
-    // can reach it, so that the owner can't bypass the service's checks of the requester's token.
+    // can reach it, so that an unelevated process can't bypass the service's checks of the requester's token.
     createDirectory(
         m_fileSystemResources.RpcSocketPath.parent_path(),
-        elevatedForOwner ? std::wstring{L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"}
-                         : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get()));
+        processElevated ? std::wstring{L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"}
+                        : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get()));
 
     UniqueConfig config;
     THROW_IF_FAILED(WslOpenVmmCreateConfig(config.put()));
