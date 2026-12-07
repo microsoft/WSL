@@ -752,7 +752,7 @@ try
 
     if (Config.MountFsTab)
     {
-        ConfigMountFsTab(Elevated);
+        ConfigMountFsTab(Elevated, Config);
     }
 
     //
@@ -2221,7 +2221,78 @@ Return Value:
     }
 }
 
-void ConfigMountFsTab(bool Elevated)
+void MountDistroCgroupNamespace(int CgroupNamespaceFd)
+{
+    wil::unique_fd OriginalCgroupNamespace{open("/proc/self/ns/cgroup", O_RDONLY | O_CLOEXEC)};
+    THROW_LAST_ERROR_IF(!OriginalCgroupNamespace);
+    THROW_LAST_ERROR_IF(UtilEnterCgroupNamespace(CgroupNamespaceFd, "cgroup namespace") < 0);
+    auto RestoreCgroupNamespace = wil::scope_exit([&]() {
+        if (setns(OriginalCgroupNamespace.get(), CLONE_NEWCGROUP) < 0)
+        {
+            LOG_ERROR("Failed to restore cgroup namespace {}", errno);
+        }
+    });
+
+    // Keep the replacement mount local to this distro's mount namespace. WSL init intentionally
+    // remains in the initial cgroup namespace, but shares this mount so it can place payload
+    // processes in the non-systemd leaf before they enter the distro cgroup namespace.
+    if (mount(nullptr, CGROUP_MOUNTPOINT, nullptr, MS_REC | MS_PRIVATE, nullptr) < 0)
+    {
+        THROW_LAST_ERROR_IF(errno != EINVAL);
+    }
+    else
+    {
+        THROW_LAST_ERROR_IF(umount2(CGROUP_MOUNTPOINT, MNT_DETACH) < 0);
+    }
+
+    THROW_LAST_ERROR_IF(
+        UtilMount(CGROUP2_DEVICE, CGROUP_MOUNTPOINT, CGROUP2_DEVICE, MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RELATIME, nullptr) < 0);
+}
+
+void RestoreDistroCgroupMountIfShadowed(int CgroupNamespaceFd, const struct stat& ExpectedStat)
+{
+    struct stat CurrentStat{};
+    auto MatchesExpected = [&]() {
+        return (stat(CGROUP_MOUNTPOINT, &CurrentStat) == 0) && (CurrentStat.st_dev == ExpectedStat.st_dev) &&
+               (CurrentStat.st_ino == ExpectedStat.st_ino);
+    };
+
+    if (MatchesExpected())
+    {
+        return;
+    }
+
+    auto Warning = wsl::shared::Localization::MessageFstabCgroupMountIgnored();
+    LOG_WARNING("{}", Warning.c_str());
+    EMIT_USER_WARNING(std::move(Warning));
+
+    // Peel off any mounts stacked over /sys/fs/cgroup by /etc/fstab (such as a legacy cgroup2 or tmpfs entry)
+    // so the underlying distro-namespaced cgroup2 mount is exposed again without leaving buried mounts.
+    constexpr int MaxUnmountAttempts = 16;
+    for (int Attempt = 0; Attempt < MaxUnmountAttempts; ++Attempt)
+    {
+        if (mount(nullptr, CGROUP_MOUNTPOINT, nullptr, MS_REC | MS_PRIVATE, nullptr) < 0 && errno != EINVAL)
+        {
+            LOG_WARNING("Failed to make {} private before detaching over-mount: {}", CGROUP_MOUNTPOINT, errno);
+        }
+
+        if (umount2(CGROUP_MOUNTPOINT, MNT_DETACH) < 0)
+        {
+            break;
+        }
+
+        if (MatchesExpected())
+        {
+            return;
+        }
+    }
+
+    // Fallback: if /etc/fstab unmounted or replaced the original distro cgroup2 mount, recreate it cleanly.
+    LOG_WARNING("Remounting distro cgroup namespace at {} after /etc/fstab processing", CGROUP_MOUNTPOINT);
+    MountDistroCgroupNamespace(CgroupNamespaceFd);
+}
+
+void ConfigMountFsTab(bool Elevated, const wsl::linux::WslDistributionConfig& Config)
 
 /*++
 
@@ -2235,6 +2306,8 @@ Arguments:
 
     Elevated - True if the plan9 drvfs entries should use the elevated plan9 server.
 
+    Config - Supplies the distribution configuration.
+
 Return Value:
 
     None.
@@ -2242,6 +2315,9 @@ Return Value:
 --*/
 
 {
+    struct stat CgroupStatBefore{};
+    const bool TrackDistroCgroupMount = Config.CgroupNamespace && (stat(CGROUP_MOUNTPOINT, &CgroupStatBefore) == 0);
+
     //
     // Note: The WSL_DRVFS_ELEVATED_ENV variable is used because the interop server isn't running yet.
     //
@@ -2253,6 +2329,15 @@ Return Value:
         LOG_ERROR("{}", message.c_str());
 
         EMIT_USER_WARNING(std::move(message));
+    }
+
+    if (TrackDistroCgroupMount)
+    {
+        try
+        {
+            RestoreDistroCgroupMountIfShadowed(Config.CgroupNamespace.get(), CgroupStatBefore);
+        }
+        CATCH_LOG()
     }
 }
 

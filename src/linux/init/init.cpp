@@ -171,8 +171,6 @@ int WslcGpuHookEntry();
 
 int WslcGpuStartHookEntry();
 
-void MountDistroCgroupNamespace(int CgroupNamespaceFd);
-
 int WslEntryPoint(int Argc, char* Argv[])
 {
     //
@@ -3772,25 +3770,4 @@ int WslInitWatcher(int Argc, char** Argv)
     // Teardown the current PID namespace. Not shutting down the VM.
     reboot(RB_POWER_OFF);
     _exit(1);
-}
-
-void MountDistroCgroupNamespace(int CgroupNamespaceFd)
-{
-    wil::unique_fd OriginalCgroupNamespace{open("/proc/self/ns/cgroup", O_RDONLY | O_CLOEXEC)};
-    THROW_LAST_ERROR_IF(!OriginalCgroupNamespace);
-    THROW_LAST_ERROR_IF(UtilEnterCgroupNamespace(CgroupNamespaceFd, "cgroup namespace") < 0);
-    auto RestoreCgroupNamespace = wil::scope_exit([&]() {
-        if (setns(OriginalCgroupNamespace.get(), CLONE_NEWCGROUP) < 0)
-        {
-            LOG_ERROR("Failed to restore cgroup namespace {}", errno);
-        }
-    });
-
-    // Keep the replacement mount local to this distro's mount namespace. WSL init intentionally
-    // remains in the initial cgroup namespace, but shares this mount so it can place payload
-    // processes in the non-systemd leaf before they enter the distro cgroup namespace.
-    THROW_LAST_ERROR_IF(mount(nullptr, CGROUP_MOUNTPOINT, nullptr, MS_REC | MS_PRIVATE, nullptr) < 0);
-    THROW_LAST_ERROR_IF(umount2(CGROUP_MOUNTPOINT, MNT_DETACH) < 0);
-    THROW_LAST_ERROR_IF(
-        UtilMount(CGROUP2_DEVICE, CGROUP_MOUNTPOINT, CGROUP2_DEVICE, MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RELATIME, nullptr) < 0);
 }

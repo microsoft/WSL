@@ -9238,6 +9238,40 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_ARE_EQUAL(exists, std::wstring(L"no"));
     }
 
+    WSL2_TEST_METHOD(IsolatedCgroupLayoutFstabMountIgnored)
+    {
+        auto verifyFstabEntry = [](LPCWSTR fstabContent, bool expectWarning) {
+            DistroFileChange fstab(L"/etc/fstab", false);
+            fstab.SetContent(fstabContent);
+            TerminateDistribution();
+
+            const auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"echo ok");
+            VERIFY_ARE_EQUAL(L"ok\n", output);
+            LogInfo("Startup warnings for fstab '%ls': %ls", fstabContent, warnings.c_str());
+            if (expectWarning)
+            {
+                VERIFY_IS_TRUE(warnings.find(wsl::shared::Localization::MessageFstabCgroupMountIgnored()) != std::wstring::npos);
+            }
+
+            const auto [fsType, _] = LxsstuLaunchWslAndCaptureOutput(L"findmnt -n -o FSTYPE /sys/fs/cgroup");
+            VERIFY_ARE_EQUAL(L"cgroup2\n", fsType);
+
+            const auto [fsRoot, __] = LxsstuLaunchWslAndCaptureOutput(L"findmnt -n -o FSROOT /sys/fs/cgroup");
+            VERIFY_ARE_EQUAL(L"/\n", fsRoot);
+
+            const auto [cgroup, ___] = LxsstuLaunchWslAndCaptureOutput(L"cat /proc/self/cgroup");
+            VERIFY_ARE_EQUAL(L"0::/non-systemd\n", cgroup);
+        };
+
+        // tmpfs over /sys/fs/cgroup always shadows the distro cgroup mount on every util-linux version.
+        verifyFstabEntry(L"tmpfs /sys/fs/cgroup tmpfs rw,nosuid,nodev,noexec,mode=755 0 0\n", true);
+
+        // Legacy cgroup2 /etc/fstab entry shadows /sys/fs/cgroup when util-linux uses the new mount API
+        // (move_mount) and fails with EBUSY under legacy mount(2); either way the distro must boot cleanly
+        // with the isolated cgroup2 mount intact.
+        verifyFstabEntry(L"cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime,nsdelegate 0 0\n", false);
+    }
+
     TEST_METHOD(ConsoleState_SetOutputCodePageUtf8)
     {
         // 437 (OEM-US) and 850 (OEM Multilingual) are built-in Windows code pages that are always
