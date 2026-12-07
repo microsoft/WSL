@@ -17,8 +17,6 @@ constexpr int c_epollWaitMaxEvents = 100;
 constexpr int c_maxUdpDnsBufferSize = 4096;
 // Maximum time to wait for a tunneled UDP DNS response
 constexpr auto c_udpRequestTimeout = std::chrono::seconds{60};
-// Maximum idle time for a tunneled TCP DNS connection
-constexpr auto c_tcpConnectionTimeout = std::chrono::seconds{60};
 // High-bit tag in epoll_event.data.u64 to distinguish TCP connection IDs from fixed listen/pipe fds
 constexpr uint64_t c_epollTcpConnectionTag = 1ULL << 63;
 // Max number of pending connections in the TCP listen queue
@@ -168,15 +166,15 @@ try
         return;
     }
 
-    // An empty buffer signals an unrecoverable failure on the Windows side; close the TCP connection.
+    // An empty buffer signals a DNS resolution failure on the Windows side; close the TCP connection.
     if (dnsBuffer.empty())
     {
         GNS_LOG_INFO("Closing TCP connection id: {} after DNS resolution failure", dnsClientIdentifier.DnsClientId);
-        RemoveTcpConnectionLocked(it);
+        m_tcpConnectionContexts.erase(it);
         return;
     }
 
-    auto removeConnectionOnError = wil::scope_exit([&] { RemoveTcpConnectionLocked(it); });
+    auto removeConnectionOnError = wil::scope_exit([&] { m_tcpConnectionContexts.erase(it); });
 
     auto tcpConnection = it->second->m_tcpConnection.get();
 
@@ -193,7 +191,6 @@ try
         totalBytesSent += bytesSent;
     }
 
-    RefreshTcpConnectionExpirationLocked(*it->second);
     removeConnectionOnError.release();
 }
 CATCH_LOG()
@@ -209,18 +206,13 @@ try
     // Get next connection id. If value reaches UINT_MAX + 1 it will be automatically reset to 0
     const auto connectionId = m_currentTcpConnectionId++;
 
-    const auto expiration = std::chrono::steady_clock::now() + c_tcpConnectionTimeout;
-    const auto expirationIt = m_tcpConnectionExpirations.emplace(m_tcpConnectionExpirations.end(), expiration, connectionId);
-    auto removeExpirationOnError = wil::scope_exit([&] { m_tcpConnectionExpirations.erase(expirationIt); });
-
     // Track the new connection
     auto [it, inserted] = m_tcpConnectionContexts.emplace(
-        connectionId, std::make_unique<DnsServer::TcpConnectionContext>(connectionId, std::move(connectionFd), expirationIt));
+        connectionId, std::make_unique<DnsServer::TcpConnectionContext>(connectionId, std::move(connectionFd)));
     THROW_UNEXPECTED_IF(!inserted);
     auto& localContext = it->second;
 
-    removeExpirationOnError.release();
-    auto removeContextOnError = wil::scope_exit([&] { RemoveTcpConnectionLocked(it); });
+    auto removeContextOnError = wil::scope_exit([&] { m_tcpConnectionContexts.erase(it); });
 
     // Register the new connection with epoll. EPOLLIN is used to get epoll notifications
     // whenever there is new data on the TCP connection.
@@ -253,7 +245,7 @@ try
 
         // In case of any failure reading data, close the connection and stop tracking it.
         // Note: Closing the connection automatically unregisters it from epoll.
-        auto removeConnectionOnError = wil::scope_exit([&] { RemoveTcpConnectionLocked(it); });
+        auto removeConnectionOnError = wil::scope_exit([&] { m_tcpConnectionContexts.erase(it); });
 
         // Read the remaining bytes of the current DNS request
         int bytesReceived = Syscall(
@@ -269,7 +261,6 @@ try
             return;
         }
 
-        RefreshTcpConnectionExpirationLocked(*context);
         context->m_currentRequestOffset += bytesReceived;
 
         if (context->m_currentRequestOffset == context->m_currentDnsRequest.size())
@@ -344,36 +335,6 @@ try
 }
 CATCH_LOG()
 
-void DnsServer::RefreshTcpConnectionExpirationLocked(TcpConnectionContext& context) noexcept
-{
-    context.m_expiration->first = std::chrono::steady_clock::now() + c_tcpConnectionTimeout;
-    m_tcpConnectionExpirations.splice(m_tcpConnectionExpirations.end(), m_tcpConnectionExpirations, context.m_expiration);
-}
-
-void DnsServer::RemoveTcpConnectionLocked(std::map<uint32_t, std::unique_ptr<TcpConnectionContext>>::iterator it) noexcept
-{
-    m_tcpConnectionExpirations.erase(it->second->m_expiration);
-    m_tcpConnectionContexts.erase(it);
-}
-
-int DnsServer::ExpireRequestsAndGetTimeout() noexcept
-{
-    const int udpTimeout = ExpireUdpRequestsAndGetTimeout();
-    const int tcpTimeout = ExpireTcpConnectionsAndGetTimeout();
-
-    if (udpTimeout < 0)
-    {
-        return tcpTimeout;
-    }
-
-    if (tcpTimeout < 0)
-    {
-        return udpTimeout;
-    }
-
-    return std::min(udpTimeout, tcpTimeout);
-}
-
 int DnsServer::ExpireUdpRequestsAndGetTimeout() noexcept
 {
     std::scoped_lock<std::mutex> lock{m_udpLock};
@@ -393,26 +354,6 @@ int DnsServer::ExpireUdpRequestsAndGetTimeout() noexcept
     return static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(m_udpRequestExpirations.front().first - now).count());
 }
 
-int DnsServer::ExpireTcpConnectionsAndGetTimeout() noexcept
-{
-    std::scoped_lock<std::mutex> lock{m_tcpLock};
-    const auto now = std::chrono::steady_clock::now();
-
-    while (!m_tcpConnectionExpirations.empty() && m_tcpConnectionExpirations.front().first <= now)
-    {
-        const auto connectionId = m_tcpConnectionExpirations.front().second;
-        m_tcpConnectionContexts.erase(connectionId);
-        m_tcpConnectionExpirations.pop_front();
-    }
-
-    if (m_tcpConnectionExpirations.empty())
-    {
-        return -1;
-    }
-
-    return static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(m_tcpConnectionExpirations.front().first - now).count());
-}
-
 void DnsServer::ServerLoop() noexcept
 {
     UtilSetThreadName("DnsServer");
@@ -426,7 +367,7 @@ void DnsServer::ServerLoop() noexcept
         {
             // A fixed number of events is requested from epoll_wait (c_epollWaitMaxEvents). In case the number of ready events is
             // greater than c_epollWaitMaxEvents, epoll will round-robin through the ready events until we get a notification for all of them.
-            const auto timeout = ExpireRequestsAndGetTimeout();
+            const auto timeout = ExpireUdpRequestsAndGetTimeout();
             size_t numReadyEvents = Syscall(epoll_wait, m_epollFd.get(), events, c_epollWaitMaxEvents, timeout);
 
             // No event

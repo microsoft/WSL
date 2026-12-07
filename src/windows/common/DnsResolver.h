@@ -31,16 +31,11 @@ public:
 
     static HRESULT LoadDnsResolverMethods() noexcept;
 
-    static std::vector<gsl::byte> BuildServFailResponse(gsl::span<const gsl::byte> queryBuffer, uint16_t protocol);
-
 private:
     struct DnsQueryContext
     {
         // Struct containing protocol (TCP/UDP) and unique id of the Linux DNS client making the request.
         LX_GNS_DNS_CLIENT_IDENTIFIER m_dnsClientIdentifier{};
-
-        // Copy of the original DNS query buffer used to synthesize a SERVFAIL response if resolution fails.
-        std::vector<gsl::byte> m_queryBuffer;
 
         // Handle used to cancel the request.
         DNS_QUERY_RAW_CANCEL m_cancelHandle{};
@@ -54,12 +49,8 @@ private:
         DnsQueryContext(
             uint32_t id,
             const LX_GNS_DNS_CLIENT_IDENTIFIER& dnsClientIdentifier,
-            gsl::span<const gsl::byte> queryBuffer,
             std::function<void(DnsQueryContext*, DNS_QUERY_RAW_RESULT*)>&& handleQueryCompletion) :
-            m_dnsClientIdentifier(dnsClientIdentifier),
-            m_queryBuffer(queryBuffer.begin(), queryBuffer.end()),
-            m_id(id),
-            m_handleQueryCompletion(std::move(handleQueryCompletion))
+            m_dnsClientIdentifier(dnsClientIdentifier), m_id(id), m_handleQueryCompletion(std::move(handleQueryCompletion))
         {
         }
 
@@ -87,7 +78,7 @@ private:
     // queryResults - structure containing result of the DNS request.
     void HandleDnsQueryCompletion(_Inout_ DnsQueryContext* dnsQueryContext, _Inout_opt_ DNS_QUERY_RAW_RESULT* queryResults) noexcept;
 
-    void SendFailureResponse(gsl::span<const gsl::byte> queryBuffer, const LX_GNS_DNS_CLIENT_IDENTIFIER& dnsClientIdentifier) noexcept;
+    void SendTcpFailureNotification(const LX_GNS_DNS_CLIENT_IDENTIFIER& dnsClientIdentifier) noexcept;
 
     void ResolveExternalInterfaceConstraintIndex() noexcept;
 
