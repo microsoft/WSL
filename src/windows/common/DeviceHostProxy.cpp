@@ -487,29 +487,56 @@ try
     // shuts down. Each process needs its own job: a process the system has already placed in a job
     // cannot be assigned to a job that already owns a different process (ERROR_ACCESS_DENIED).
     {
-        auto lock = m_devicesLock.lock_exclusive();
-        if (!m_devicesShutdown)
+        auto devicesLock = m_devicesLock.lock_shared();
+        if (m_devicesShutdown)
         {
-            wil::unique_handle process(OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, ProcessId));
-            LOG_LAST_ERROR_IF_MSG(!process, "Failed to open device host process %u for job assignment", ProcessId);
-            if (process)
-            {
-                wil::unique_handle job = wsl::windows::common::helpers::CreateKillOnCloseJob();
-                if (AssignProcessToJobObject(job.get(), process.get()))
-                {
-                    m_processJobs.emplace_back(std::move(job));
-                }
-                else
-                {
-                    LOG_LAST_ERROR_MSG("Failed to assign device host process %u to job object", ProcessId);
-                }
-            }
+            return S_OK;
         }
     }
 
+    wil::unique_handle process(OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, ProcessId));
+    LOG_LAST_ERROR_IF_MSG(!process, "Failed to open device host process %u for job assignment", ProcessId);
+    if (!process)
+    {
+        return S_OK;
+    }
+
+    auto lock = m_processJobsLock.lock_exclusive();
+    if (m_deviceHostsTerminated)
+    {
+        LOG_IF_WIN32_BOOL_FALSE(TerminateProcess(process.get(), 1));
+        return S_OK;
+    }
+
+    wil::unique_handle job = wsl::windows::common::helpers::CreateKillOnCloseJob();
+    if (!AssignProcessToJobObject(job.get(), process.get()))
+    {
+        LOG_LAST_ERROR_MSG("Failed to assign device host process %u to job object", ProcessId);
+        return S_OK;
+    }
+
+    m_processJobs.emplace_back(std::move(job));
     return S_OK;
 }
 CATCH_RETURN()
+
+void DeviceHostProxy::TerminateDeviceHosts() noexcept
+{
+    std::vector<wil::unique_handle> jobs;
+    {
+        auto lock = m_processJobsLock.lock_exclusive();
+        m_deviceHostsTerminated = true;
+        jobs = std::move(m_processJobs);
+        m_processJobs.clear();
+    }
+
+    WSL_LOG("TerminateDeviceHosts", TraceLoggingValue(m_systemId.c_str(), "vmId"), TraceLoggingValue(jobs.size(), "count"));
+
+    for (const auto& job : jobs)
+    {
+        LOG_IF_WIN32_BOOL_FALSE(TerminateJobObject(job.get(), 1));
+    }
+}
 
 HRESULT
 DeviceHostProxy::NotifyAllDevicesInUse(_In_ LPCWSTR Tag)
@@ -542,42 +569,55 @@ DeviceHostProxy::RegisterDoorbell(GUID InstanceId, BYTE BarIndex, UINT64 Offset,
 HRESULT DeviceHostProxy::RegisterDoorbellImpl(const GUID& InstanceId, UINT8 BarIndex, UINT64 Offset, UINT64 TriggerValue, UINT64 Flags, HANDLE Event) noexcept
 try
 {
-    auto lock = m_devicesLock.lock_exclusive();
-    RETURN_HR_IF(E_CHANGED_STATE, m_devicesShutdown);
-
-    // Check if the device is one of the known devices that doorbells can be registered for, and
-    // if the device has not already registered a doorbell.
-    // N.B. For security it is enforced that each device can only register a small number of doorbells.
-    //      Currently virtio-9p only uses one and the external virtio device uses two.
-    const auto knownDevice = m_devices.find(InstanceId);
-    RETURN_HR_IF(E_ACCESSDENIED, knownDevice == m_devices.end() || knownDevice->second.ShuttingDown || knownDevice->second.DoorbellCount == DEVICE_HOST_PROXY_DOORBELL_LIMIT);
-
-    if (!knownDevice->second.MemoryNotification)
+    wil::com_ptr<IVmFiovGuestMemoryFastNotification> notification;
     {
-        // Get an interface to the worker process to query devices.
-        if (!m_deviceAccess)
-        {
-            static LxssDynamicFunction<GetVmWorkerProcessType<REFGUID, REFIID, IUnknown**>> getVmWorker{
-                c_vmwpctrlModuleName, "GetVmWorkerProcess"};
+        auto lock = m_devicesLock.lock_exclusive();
+        RETURN_HR_IF(E_CHANGED_STATE, m_devicesShutdown);
 
-            RETURN_IF_FAILED(getVmWorker(m_runtimeId, __uuidof(*m_deviceAccess), reinterpret_cast<IUnknown**>(&m_deviceAccess)));
-        }
+        // Check if the device is one of the known devices that doorbells can be registered for, and
+        // if the device has not already registered a doorbell.
+        // N.B. For security it is enforced that each device can only register a small number of doorbells.
+        //      Currently virtio-9p only uses one and the external virtio device uses two.
+        const auto knownDevice = m_devices.find(InstanceId);
+        RETURN_HR_IF(E_ACCESSDENIED, knownDevice == m_devices.end() || knownDevice->second.ShuttingDown || knownDevice->second.DoorbellCount == DEVICE_HOST_PROXY_DOORBELL_LIMIT);
 
-        RETURN_HR_IF(E_NOINTERFACE, !m_deviceAccess);
-
-        // Retrieve the device's memory notification interface to register the doorbell, and store it
-        // to be used during unregistration.
-        wil::com_ptr<IUnknown> device;
-        RETURN_IF_FAILED(m_deviceAccess->GetDevice(FLEXIO_DEVICE_ID, InstanceId, &device));
-        knownDevice->second.MemoryNotification = device.query<IVmFiovGuestMemoryFastNotification>();
+        ++knownDevice->second.DoorbellCount;
+        notification = knownDevice->second.MemoryNotification;
     }
 
-    const auto result = knownDevice->second.MemoryNotification->RegisterDoorbell(
-        static_cast<FIOV_BAR_SELECTOR>(BarIndex), Offset, TriggerValue, Flags, Event);
+    auto releaseReservation = wil::scope_exit([&] {
+        auto lock = m_devicesLock.lock_exclusive();
+        const auto device = m_devices.find(InstanceId);
+        if (device != m_devices.end())
+        {
+            WI_ASSERT(device->second.DoorbellCount > 0);
+            --device->second.DoorbellCount;
+        }
+    });
 
+    if (!notification)
+    {
+        // Retrieve the device's memory notification interface to register the doorbell, and store it
+        // to be used during unregistration.
+        notification = GetWorkerProcessDevice(InstanceId).query<IVmFiovGuestMemoryFastNotification>();
+
+        auto lock = m_devicesLock.lock_exclusive();
+        const auto device = m_devices.find(InstanceId);
+        RETURN_HR_IF(E_CHANGED_STATE, device == m_devices.end());
+        if (device->second.MemoryNotification)
+        {
+            notification = device->second.MemoryNotification;
+        }
+        else
+        {
+            device->second.MemoryNotification = notification;
+        }
+    }
+
+    const auto result = notification->RegisterDoorbell(static_cast<FIOV_BAR_SELECTOR>(BarIndex), Offset, TriggerValue, Flags, Event);
     if (SUCCEEDED(result))
     {
-        ++knownDevice->second.DoorbellCount;
+        releaseReservation.release();
     }
 
     return result;
@@ -599,18 +639,25 @@ DeviceHostProxy::UnregisterDoorbell(GUID InstanceId, BYTE BarIndex, UINT64 Offse
 HRESULT DeviceHostProxy::UnregisterDoorbellImpl(const GUID& InstanceId, UINT8 BarIndex, UINT64 Offset, UINT64 TriggerValue, UINT64 Flags) noexcept
 try
 {
-    auto lock = m_devicesLock.lock_exclusive();
-
-    // Check if the device is a known device and has registered a doorbell.
-    // N.B. If the device is being removed, the device can't be retrieved from the worker process
-    //      so it's necessary to use the stored COM pointer.
-    const auto device = m_devices.find(InstanceId);
-    RETURN_HR_IF(E_ACCESSDENIED, device == m_devices.end() || device->second.DoorbellCount == 0);
-    RETURN_IF_FAILED(device->second.MemoryNotification->UnregisterDoorbell(static_cast<FIOV_BAR_SELECTOR>(BarIndex), Offset, TriggerValue, Flags));
-
-    if (--device->second.DoorbellCount == 0)
+    wil::com_ptr<IVmFiovGuestMemoryFastNotification> notification;
     {
-        device->second.MemoryNotification.reset();
+        auto lock = m_devicesLock.lock_shared();
+
+        // Check if the device is a known device and has registered a doorbell.
+        // N.B. If the device is being removed, the device can't be retrieved from the worker process
+        //      so it's necessary to use the stored COM pointer.
+        const auto device = m_devices.find(InstanceId);
+        RETURN_HR_IF(E_ACCESSDENIED, device == m_devices.end() || device->second.DoorbellCount == 0 || !device->second.MemoryNotification);
+        notification = device->second.MemoryNotification;
+    }
+
+    RETURN_IF_FAILED(notification->UnregisterDoorbell(static_cast<FIOV_BAR_SELECTOR>(BarIndex), Offset, TriggerValue, Flags));
+
+    auto lock = m_devicesLock.lock_exclusive();
+    const auto device = m_devices.find(InstanceId);
+    if (device != m_devices.end() && device->second.DoorbellCount > 0)
+    {
+        --device->second.DoorbellCount;
     }
 
     return S_OK;
@@ -635,32 +682,36 @@ HRESULT DeviceHostProxy::CreateSectionBackedMmioRangeImpl(
     const GUID& InstanceId, UINT8 BarIndex, UINT64 BarOffsetInPages, UINT64 PageCount, UINT64 MappingFlags, HANDLE SectionHandle, UINT64 SectionOffsetInPages) noexcept
 try
 {
-    auto lock = m_devicesLock.lock_exclusive();
-    RETURN_HR_IF(E_CHANGED_STATE, m_devicesShutdown);
-
-    // Check if the device is one of the known devices.
-    const auto knownDevice = m_devices.find(InstanceId);
-    THROW_HR_IF(E_ACCESSDENIED, knownDevice == m_devices.end() || knownDevice->second.ShuttingDown);
-
-    if (!knownDevice->second.MemoryMapping)
+    wil::com_ptr<IVmFiovGuestMmioMappings> mapping;
     {
-        // Get an interface to the worker process to query devices.
-        if (!m_deviceAccess)
-        {
-            static LxssDynamicFunction<GetVmWorkerProcessType<REFGUID, REFIID, IUnknown**>> getVmWorker{
-                c_vmwpctrlModuleName, "GetVmWorkerProcess"};
-            THROW_IF_FAILED(getVmWorker(m_runtimeId, __uuidof(*m_deviceAccess), reinterpret_cast<IUnknown**>(&m_deviceAccess)));
-        }
+        auto lock = m_devicesLock.lock_shared();
+        RETURN_HR_IF(E_CHANGED_STATE, m_devicesShutdown);
 
-        THROW_HR_IF(E_NOINTERFACE, !m_deviceAccess);
-
-        // Retrieve the device specific interface to manage mapped sections.
-        wil::com_ptr<IUnknown> device;
-        THROW_IF_FAILED(m_deviceAccess->GetDevice(FLEXIO_DEVICE_ID, InstanceId, &device));
-        knownDevice->second.MemoryMapping = device.query<IVmFiovGuestMmioMappings>();
+        // Check if the device is one of the known devices.
+        const auto knownDevice = m_devices.find(InstanceId);
+        THROW_HR_IF(E_ACCESSDENIED, knownDevice == m_devices.end() || knownDevice->second.ShuttingDown);
+        mapping = knownDevice->second.MemoryMapping;
     }
 
-    THROW_IF_FAILED(knownDevice->second.MemoryMapping->CreateSectionBackedMmioRange(
+    if (!mapping)
+    {
+        // Retrieve the device specific interface to manage mapped sections.
+        mapping = GetWorkerProcessDevice(InstanceId).query<IVmFiovGuestMmioMappings>();
+
+        auto lock = m_devicesLock.lock_exclusive();
+        const auto device = m_devices.find(InstanceId);
+        THROW_HR_IF(E_CHANGED_STATE, device == m_devices.end());
+        if (device->second.MemoryMapping)
+        {
+            mapping = device->second.MemoryMapping;
+        }
+        else
+        {
+            device->second.MemoryMapping = mapping;
+        }
+    }
+
+    THROW_IF_FAILED(mapping->CreateSectionBackedMmioRange(
         static_cast<FIOV_BAR_SELECTOR>(BarIndex), BarOffsetInPages, PageCount, static_cast<FiovMmioMappingFlags>(MappingFlags), SectionHandle, SectionOffsetInPages));
 
     return S_OK;
@@ -682,10 +733,47 @@ DeviceHostProxy::DestroySectionBackedMmioRange(GUID InstanceId, BYTE BarIndex, U
 HRESULT DeviceHostProxy::DestroySectionBackedMmioRangeImpl(const GUID& InstanceId, UINT8 BarIndex, UINT64 BarOffsetInPages) noexcept
 try
 {
-    auto lock = m_devicesLock.lock_exclusive();
-    const auto device = m_devices.find(InstanceId);
-    RETURN_HR_IF(E_ACCESSDENIED, device == m_devices.end() || !device->second.MemoryMapping);
-    RETURN_IF_FAILED(device->second.MemoryMapping->DestroySectionBackedMmioRange(static_cast<FIOV_BAR_SELECTOR>(BarIndex), BarOffsetInPages));
+    wil::com_ptr<IVmFiovGuestMmioMappings> mapping;
+    {
+        auto lock = m_devicesLock.lock_shared();
+        const auto device = m_devices.find(InstanceId);
+        RETURN_HR_IF(E_ACCESSDENIED, device == m_devices.end() || !device->second.MemoryMapping);
+        mapping = device->second.MemoryMapping;
+    }
+
+    RETURN_IF_FAILED(mapping->DestroySectionBackedMmioRange(static_cast<FIOV_BAR_SELECTOR>(BarIndex), BarOffsetInPages));
     return S_OK;
 }
 CATCH_RETURN()
+
+wil::com_ptr<IUnknown> DeviceHostProxy::GetWorkerProcessDevice(const GUID& InstanceId)
+{
+    wil::com_ptr<IVmVirtualDeviceAccess> deviceAccess;
+    {
+        auto lock = m_devicesLock.lock_shared();
+        deviceAccess = m_deviceAccess;
+    }
+
+    if (!deviceAccess)
+    {
+        // Get an interface to the worker process to query devices.
+        static LxssDynamicFunction<GetVmWorkerProcessType<REFGUID, REFIID, IUnknown**>> getVmWorker{
+            c_vmwpctrlModuleName, "GetVmWorkerProcess"};
+        THROW_IF_FAILED(getVmWorker(m_runtimeId, __uuidof(IVmVirtualDeviceAccess), reinterpret_cast<IUnknown**>(deviceAccess.put())));
+        THROW_HR_IF(E_NOINTERFACE, !deviceAccess);
+
+        auto lock = m_devicesLock.lock_exclusive();
+        if (m_deviceAccess)
+        {
+            deviceAccess = m_deviceAccess;
+        }
+        else
+        {
+            m_deviceAccess = deviceAccess;
+        }
+    }
+
+    wil::com_ptr<IUnknown> device;
+    THROW_IF_FAILED(deviceAccess->GetDevice(FLEXIO_DEVICE_ID, InstanceId, &device));
+    return device;
+}

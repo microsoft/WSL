@@ -77,6 +77,8 @@ public:
     _Requires_lock_not_held_(m_lock)
     void RemoveGuestDevice(_In_ const GUID& InstanceId);
 
+    void TerminateDeviceHosts() noexcept;
+
 private:
     struct DirectoryObjectLifetime
     {

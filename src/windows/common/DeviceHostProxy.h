@@ -44,6 +44,10 @@ public:
 
     void Shutdown();
 
+    // Terminates the device host processes. This unblocks the VM worker process if a device host is stuck
+    // handling a guest access, which otherwise prevents the VM from being terminated.
+    void TerminateDeviceHosts() noexcept;
+
     //
     // IVmDeviceHostSupport
     //
@@ -164,9 +168,14 @@ private:
         wil::com_ptr<IVmFiovGuestMemoryFastNotification> MemoryNotification;
         wil::com_ptr<IVmFiovGuestMmioMappings> MemoryMapping;
         wil::com_ptr<IUnknown> Device;
+        // Includes registrations that are in progress so the limit holds while m_devicesLock is not held.
         size_t DoorbellCount = 0;
         bool ShuttingDown = false;
     };
+
+    // Calls into the VM worker process are made without holding m_devicesLock, because the worker process
+    // can block until a device host operation completes, and that operation may need m_devicesLock.
+    wil::com_ptr<IUnknown> GetWorkerProcessDevice(const GUID& InstanceId);
 
     wil::com_ptr<IVmVirtualDeviceAccess> m_deviceAccess;
     std::mutex m_deviceLifecycleLock;
@@ -175,8 +184,10 @@ private:
     bool m_devicesShutdown;
 
     // A kill-on-close job per device host process, held for the proxy's lifetime so the
-    // processes are terminated when the VM shuts down. Guarded by m_devicesLock.
-    std::vector<wil::unique_handle> m_processJobs;
+    // processes are terminated when the VM shuts down.
+    wil::srwlock m_processJobsLock;
+    _Guarded_by_(m_processJobsLock) std::vector<wil::unique_handle> m_processJobs;
+    _Guarded_by_(m_processJobsLock) bool m_deviceHostsTerminated = false;
 
     static constexpr LPCWSTR c_hdvModuleName = L"vmdevicehost.dll";
     static constexpr LPCWSTR c_vmwpctrlModuleName = L"vmwpctrl.dll";

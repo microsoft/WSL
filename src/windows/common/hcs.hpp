@@ -141,6 +141,11 @@ void StartComputeSystem(_In_ HCS_SYSTEM ComputeSystem, _In_ LPCWSTR Configuratio
 
 void TerminateComputeSystem(_In_ HCS_SYSTEM ComputeSystem);
 
+// Terminates the compute system, waiting at most TimeoutMs. If termination is still pending after TimeoutMs,
+// OnStalled is invoked and termination is awaited for up to TimeoutMs again. Returns false if termination did
+// not complete.
+bool TerminateComputeSystem(_In_ HCS_SYSTEM ComputeSystem, DWORD TimeoutMs, const std::function<void()>& OnStalled);
+
 std::filesystem::path GenerateVmCrashLogPath(const std::filesystem::path& Folder, const GUID& VmId);
 
 void WriteVmCrashLog(const std::filesystem::path& Path, std::uint32_t MaxFileCount, HANDLE UserToken, std::wstring_view CrashLog);

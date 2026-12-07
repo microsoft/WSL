@@ -554,6 +554,7 @@ void HcsVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     m_state = VmState::Created;
     m_runtimeId = wsl::windows::common::hcs::GetRuntimeId(m_system.get());
     m_guestDeviceManager = std::make_shared<GuestDeviceManager>(id, m_runtimeId, Request.EnableTelemetry);
+    m_terminationDeviceManager = m_guestDeviceManager;
     m_pendingNetworkAdapters = Request.NetworkAdapters;
     schema::RegisterCallback(m_system.get(), OnSystemEvent, this);
 }
@@ -685,15 +686,22 @@ void HcsVirtualMachineBackend::Shutdown()
     // Device-host operations can hold m_lock until HCS exits. Stop the VM before waiting for them.
     if (m_terminationSystem && !m_exitEvent.is_signaled())
     {
+        bool stalled = false;
         try
         {
-            schema::TerminateComputeSystem(m_terminationSystem.get());
+            // A device host blocked on a guest access can prevent the worker process from stopping the VM.
+            stalled = !schema::TerminateComputeSystem(m_terminationSystem.get(), c_vmTerminateTimeout, [this]() {
+                if (const auto deviceManager = m_terminationDeviceManager.lock())
+                {
+                    deviceManager->TerminateDeviceHosts();
+                }
+            });
         }
         CATCH_LOG()
 
         // A failed start may not produce an exit callback. For a started VM, the HCS
         // operation can complete before OnExit has cached the exit reason.
-        if (m_started)
+        if (!stalled && m_started)
         {
             m_exitEvent.wait(c_vmTerminateTimeout);
         }

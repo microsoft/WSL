@@ -89,6 +89,11 @@ GuestDeviceManager::~GuestDeviceManager()
     CATCH_LOG()
 }
 
+void GuestDeviceManager::TerminateDeviceHosts() noexcept
+{
+    m_deviceHostSupport->TerminateDeviceHosts();
+}
+
 _Requires_lock_not_held_(m_lock)
 GUID GuestDeviceManager::AddVirtiofsDevice(_In_ PCWSTR Label, _In_opt_ PCWSTR MountOptions, _In_ PCWSTR RootPath, _In_ HANDLE UserToken, VirtioFsShareOptions Options)
 {

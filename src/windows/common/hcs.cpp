@@ -542,7 +542,12 @@ void wsl::windows::common::hcs::StartComputeSystem(_In_ HCS_SYSTEM ComputeSystem
 
 void wsl::windows::common::hcs::TerminateComputeSystem(_In_ HCS_SYSTEM ComputeSystem)
 {
-    WSL_LOG_DEBUG("HcsTerminateComputeSystem");
+    TerminateComputeSystem(ComputeSystem, INFINITE, {});
+}
+
+bool wsl::windows::common::hcs::TerminateComputeSystem(_In_ HCS_SYSTEM ComputeSystem, DWORD TimeoutMs, const std::function<void()>& OnStalled)
+{
+    WSL_LOG_DEBUG("HcsTerminateComputeSystem", TraceLoggingValue(TimeoutMs, "timeoutMs"));
 
     ExecutionContext context(Context::HCS);
 
@@ -550,17 +555,35 @@ void wsl::windows::common::hcs::TerminateComputeSystem(_In_ HCS_SYSTEM ComputeSy
     auto result = ::HcsTerminateComputeSystem(ComputeSystem, operation.get(), nullptr);
     if (result == HCS_E_SYSTEM_ALREADY_STOPPED)
     {
-        return;
+        return true;
     }
     THROW_IF_FAILED(result);
 
     wil::unique_cotaskmem_string resultDocument;
-    result = ::HcsWaitForOperationResult(operation.get(), INFINITE, &resultDocument);
+    result = ::HcsWaitForOperationResult(operation.get(), TimeoutMs, &resultDocument);
+    if (result == HCS_E_OPERATION_TIMEOUT)
+    {
+        WSL_LOG("HcsTerminateComputeSystemStalled", TraceLoggingValue(TimeoutMs, "timeoutMs"));
+        if (OnStalled)
+        {
+            OnStalled();
+        }
+
+        result = ::HcsWaitForOperationResult(operation.get(), TimeoutMs, &resultDocument);
+        if (result == HCS_E_OPERATION_TIMEOUT)
+        {
+            LOG_HR_MSG(result, "HcsTerminateComputeSystem did not complete");
+            return false;
+        }
+    }
+
     if (result == HCS_E_SYSTEM_ALREADY_STOPPED)
     {
-        return;
+        return true;
     }
+
     THROW_IF_FAILED_MSG(result, "HcsTerminateComputeSystem failed (error string: %ls)", resultDocument.get());
+    return true;
 }
 
 wsl::windows::common::hcs::unique_hcn_service_callback wsl::windows::common::hcs::RegisterServiceCallback(

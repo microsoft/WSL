@@ -231,6 +231,8 @@ private:
     wil::srwlock m_shutdownLock;
     // A separate handle lets shutdown terminate HCS without waiting for m_lock.
     _Guarded_by_(m_shutdownLock) wsl::windows::common::hcs::unique_hcs_system m_terminationSystem;
+    // Lets shutdown terminate the device hosts without waiting for m_lock if HCS termination stalls.
+    _Guarded_by_(m_shutdownLock) std::weak_ptr<GuestDeviceManager> m_terminationDeviceManager;
     // Closing the system drains callbacks before their event and context are destroyed.
     _Guarded_by_(m_lock) wsl::windows::common::hcs::unique_hcs_system m_system;
     _Guarded_by_(m_lock) std::map<std::uint64_t, AttachedDisk> m_attachedDisks;
