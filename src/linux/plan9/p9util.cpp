@@ -1,6 +1,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 #include "precomp.h"
 #include "p9util.h"
+#include <format>
 #include <pwd.h>
 #include <grp.h>
 #include <syscall.h>
@@ -46,15 +47,16 @@ inline int sys_faccessat(int dirFd, const char* pathName, int mode, int flags)
         return faccessat(dirFd, pathName, mode, flags);
     }
 
+    // musl's faccessat fallback cannot honor AT_SYMLINK_NOFOLLOW. Pin the final component without following it,
+    // then check that same object via /proc/self/fd so faccessat can still honor AT_EACCESS.
     wil::unique_fd target{openat(dirFd, pathName, O_PATH | O_NOFOLLOW | O_CLOEXEC)};
     if (!target)
     {
         return -1;
     }
 
-    char procPath[PATH_MAX];
-    snprintf(procPath, sizeof(procPath), "/proc/self/fd/%d", target.get());
-    result = faccessat(AT_FDCWD, procPath, mode, flags & ~AT_SYMLINK_NOFOLLOW);
+    const auto procPath = std::format("/proc/self/fd/{}", target.get());
+    result = faccessat(AT_FDCWD, procPath.c_str(), mode, flags & ~AT_SYMLINK_NOFOLLOW);
     const int savedErrno = errno;
     target.reset();
     errno = savedErrno;
