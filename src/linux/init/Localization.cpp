@@ -37,7 +37,7 @@ std::optional<std::string> GetUserLanguage()
     {
         if (const auto* lang = getenv(e))
         {
-            return lang;
+            return FormatLanguage(lang);
         }
     }
 
