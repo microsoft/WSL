@@ -354,8 +354,8 @@ namespace {
 void GetComposeContainers::operator()(CLIExecutionContext& context) const
 {
     auto& session = context.Data.Get<Data::Session>();
-    const auto projectKey =
-        ComposeService::ResolveProjectKey(session, context.Data.Get<Data::ComposeProject>(), context.CreateCancelEvent());
+    const auto projectKey = ComposeService::ResolveProjectKey(
+        context.Terminal, session, context.Data.Get<Data::ComposeProject>(), context.CreateCancelEvent());
 
     const bool all = context.Args.GetValue<ArgType::All>(m_allByDefault);
     context.Data.Add<Data::Containers>(ComposeService::ListContainers(session, projectKey, all));
@@ -395,8 +395,9 @@ void FormatComposePsOutput(CLIExecutionContext& context)
 void UpCompose(CLIExecutionContext& context)
 {
     auto& session = context.Data.Get<Data::Session>();
-    context.ExitCode =
-        ComposeService::Up(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), context.CreateCancelEvent());
+    const auto cancelEvent = context.CreateCancelEvent(CLIExecutionContext::CancellationMode::GracefulAndForce);
+    const auto forceCancelEvent = context.CreateForceCancelEvent();
+    context.ExitCode = ComposeService::Up(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), cancelEvent, forceCancelEvent);
 }
 
 } // namespace wsl::windows::wslc::task
