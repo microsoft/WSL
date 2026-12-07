@@ -9764,9 +9764,11 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_ARE_NOT_EQUAL(english, french);
 
         VERIFY_ARE_EQUAL(french, messageFor(L"LANG=fr_FR.UTF-8"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=fr_FR.UTF-8@euro"));
         VERIFY_ARE_EQUAL(english, messageFor(L"LANG=fr_FR.UTF-8 LC_MESSAGES=en_US.UTF-8"));
         VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LC_MESSAGES=en_US.UTF-8 LC_ALL=fr_FR.UTF-8"));
 
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=fr_FR@euro:en_US"));
         VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=zz_ZZ:fr_FR:en_US"));
         VERIFY_ARE_EQUAL(english, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=zz_ZZ:C:fr_FR:en_US"));
         VERIFY_ARE_EQUAL(english, messageFor(L"LANG=C LANGUAGE=fr_FR"));

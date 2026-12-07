@@ -18,16 +18,8 @@ namespace {
 
 std::string FormatLanguage(std::string_view Input)
 {
-    // Expected format: en_US.UTF-8
-
-    std::string output(Input);
-    auto dot = output.find(".");
-
-    if (dot != std::string::npos && dot != 0)
-    {
-        output = output.substr(0, dot);
-    }
-
+    // Locale names have the form language[_territory][.codeset][@modifier].
+    std::string output(Input.substr(0, Input.find_first_of(".@")));
     std::replace(output.begin(), output.end(), '_', '-');
 
     return output;
