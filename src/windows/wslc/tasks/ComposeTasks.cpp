@@ -283,7 +283,9 @@ void LogsCompose(CLIExecutionContext& context)
         return;
     }
 
-    ComposeService::Logs(context.Data.Get<Data::Session>(), containers, GetLogsOptions(context));
+    // GetComposeContainers already created the cancel event for this invocation.
+    context.ExitCode =
+        ComposeService::Logs(context.Data.Get<Data::Session>(), containers, GetLogsOptions(context), context.CancelEvent.get());
 }
 
 namespace {

@@ -548,7 +548,7 @@ std::vector<std::string> ComposeService::ListServices(const std::vector<models::
     return {services.begin(), services.end()};
 }
 
-void ComposeService::Logs(models::Session& session, const std::vector<models::ContainerInformation>& containers, const models::ContainerLogsOptions& options)
+int ComposeService::Logs(models::Session& session, const std::vector<models::ContainerInformation>& containers, const models::ContainerLogsOptions& options, HANDLE cancelEvent)
 {
     [[maybe_unused]] auto operation = session.BeginContainerOperation();
 
@@ -599,7 +599,15 @@ void ComposeService::Logs(models::Session& session, const std::vector<models::Co
         }
     }
 
+    if (cancelEvent != nullptr)
+    {
+        io.AddHandle(
+            std::make_unique<common::io::EventHandle>(cancelEvent),
+            common::io::MultiHandleWait::CancelOnCompleted | common::io::MultiHandleWait::NeedNotComplete);
+    }
+
     io.Run({});
+    return IsCancellationRequested(cancelEvent) ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : 0;
 }
 
 } // namespace wsl::windows::wslc::services
