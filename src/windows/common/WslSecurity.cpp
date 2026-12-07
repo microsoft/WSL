@@ -123,6 +123,13 @@ LUID wsl::windows::common::security::EnableTokenPrivilege(_Inout_ HANDLE token, 
     return luid;
 }
 
+std::pair<PSID, std::vector<char>> wsl::windows::common::security::GetWslServiceSid()
+{
+    // Service SIDs are fixed by name. Use the precomputed WslService SID because name lookup can fail after a reinstall.
+    return wsl::windows::common::security::CreateSid(
+        SECURITY_NT_AUTHORITY, SECURITY_SERVICE_ID_BASE_RID, 2089194294u, 1236748179u, 480082893u, 3533475803u, 3637446226u);
+}
+
 DWORD wsl::windows::common::security::GetUserBasicIntegrityLevel(_In_ HANDLE token)
 {
     // Get the integrity level.
