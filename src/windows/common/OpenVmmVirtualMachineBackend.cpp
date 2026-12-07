@@ -50,15 +50,73 @@ void DestroyConfig(WslOpenVmmConfig* Config) noexcept
 
 using UniqueConfig = wil::unique_any<WslOpenVmmConfig*, decltype(&DestroyConfig), DestroyConfig>;
 
-void DeleteOwnedFile(const std::filesystem::path& Path) noexcept
+template <typename Fn>
+decltype(auto) RunAsToken(HANDLE Token, Fn&& Operation)
 {
-    if (!Path.empty() && !DeleteFileW(Path.c_str()))
+    const auto runAsToken = wil::impersonate_token(Token);
+    return std::forward<Fn>(Operation)();
+}
+
+void CreateDirectoryWithSddl(const std::filesystem::path& Path, const std::wstring& Sddl, HANDLE Token = nullptr)
+{
+    wil::unique_hlocal_security_descriptor security;
+    THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(Sddl.c_str(), SDDL_REVISION_1, &security, nullptr));
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.get(), FALSE};
+    wil::unique_token_reverter runAsToken;
+    if (Token)
+    {
+        runAsToken = wil::impersonate_token(Token);
+    }
+
+    THROW_IF_WIN32_BOOL_FALSE(CreateDirectoryW(Path.c_str(), &attributes));
+}
+
+void DeleteOwnedFile(const std::filesystem::path& Path, HANDLE Token) noexcept
+{
+    if (Path.empty() || !Token)
+    {
+        return;
+    }
+
+    // Impersonate the OpenVMM process token so SYSTEM never deletes a path inside a user-writable socket directory.
+    wil::unique_token_reverter runAsToken;
+    if (FAILED(LOG_IF_FAILED(wil::impersonate_token_nothrow(Token, runAsToken))))
+    {
+        return;
+    }
+
+    if (!DeleteFileW(Path.c_str()))
     {
         const auto error = GetLastError();
         if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
         {
             LOG_WIN32(error);
         }
+    }
+}
+
+void RemoveSocketDirectory(const std::filesystem::path& Path, HANDLE Token) noexcept
+{
+    if (Path.empty() || !Token)
+    {
+        return;
+    }
+
+    bool contentsCleared = false;
+    {
+        wil::unique_token_reverter runAsToken;
+        if (SUCCEEDED(LOG_IF_FAILED(wil::impersonate_token_nothrow(Token, runAsToken))))
+        {
+            LOG_IF_FAILED(wil::RemoveDirectoryRecursiveNoThrow(Path.c_str(), wil::RemoveDirectoryOptions::KeepRootDirectory));
+            contentsCleared = true;
+        }
+    }
+
+    // Remove the root directory itself from SystemTemp as SYSTEM; RemoveDirectoryW is non-recursive and
+    // SystemTemp prevents the owner from replacing the root directory with a junction.
+    if (contentsCleared)
+    {
+        LOG_IF_WIN32_BOOL_FALSE(RemoveDirectoryW(Path.c_str()));
     }
 }
 
@@ -464,11 +522,11 @@ OpenVmmVirtualMachineBackend::~OpenVmmVirtualMachineBackend() noexcept
     m_job.reset();
     for (const auto& [id, socket] : m_hostSockets)
     {
-        DeleteOwnedFile(socket.Path);
+        DeleteOwnedFile(socket.Path, m_processToken.get());
     }
     if (m_fileSystemResources.DirectoryCreated)
     {
-        LOG_IF_FAILED(wil::RemoveDirectoryRecursiveNoThrow(m_fileSystemResources.SocketDirectory.c_str()));
+        RemoveSocketDirectory(m_fileSystemResources.SocketDirectory, m_processToken.get());
     }
     if (m_crashDumpStagingDirectory)
     {
@@ -558,16 +616,13 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         "OpenVMM guest socket path exceeds the AF_UNIX limit: %hs",
         vsockPath.c_str());
 
+    // TODO: Explore alternatives to requiring ACLs to protect crash dumps and socket files (for example, passing
+    // pre-opened handles/socket pairs to OpenVMM).
+    //
     // OpenVMM creates sockets in the directory, as an administrator when it runs elevated and as the owner
     // otherwise. The owner connects to the guest's sockets, which needs read and write access to the socket files.
     const auto tokenUser = wil::get_token_information<TOKEN_USER>(Request.Identity.UserToken.get());
     const auto sid = wslutil::SidToString(tokenUser->User.Sid);
-    const auto createDirectory = [](const std::filesystem::path& Path, const std::wstring& Sddl) {
-        wil::unique_hlocal_security_descriptor security;
-        THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(Sddl.c_str(), SDDL_REVISION_1, &security, nullptr));
-        SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.get(), FALSE};
-        THROW_IF_WIN32_BOOL_FALSE(CreateDirectoryW(Path.c_str(), &attributes));
-    };
     for (const auto& disk : Request.BootDisks)
     {
         const auto& attachment = m_description.BootDisks.at(disk.Key);
@@ -576,7 +631,7 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         m_attachedDisks.emplace(attachment.Id.Value, AttachedDisk{attachment, instanceId});
     }
     m_nextDiskId = Request.BootDisks.size() + 1;
-    createDirectory(
+    CreateDirectoryWithSddl(
         m_fileSystemResources.SocketDirectory,
         processElevated ? std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OIIO;GRGW;;;{})", sid.get())
                         : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get()));
@@ -584,10 +639,11 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
 
     // The management socket accepts any request for the VM. When OpenVMM runs elevated, only SYSTEM and administrators
     // can reach it, so that an unelevated process can't bypass the service's checks of the requester's token.
-    createDirectory(
+    CreateDirectoryWithSddl(
         m_fileSystemResources.RpcSocketPath.parent_path(),
         processElevated ? std::wstring{L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"}
-                        : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get()));
+                        : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get()),
+        m_processToken.get());
 
     UniqueConfig config;
     THROW_IF_FAILED(WslOpenVmmCreateConfig(config.put()));
@@ -696,8 +752,9 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         TraceLoggingValue(GetProcessId(m_process.get()), "processId"),
         TraceLoggingValue(m_fileSystemResources.SocketDirectory.c_str(), "socketDirectory"));
     const auto startTimeMs = GetTickCount64();
-    const auto createResult =
-        WslOpenVmmCreateVm(config.addressof(), m_fileSystemResources.RpcSocketPath.c_str(), c_rpcTimeoutMs, m_vm.put());
+    const auto createResult = RunAsToken(m_processToken.get(), [&] {
+        return WslOpenVmmCreateVm(config.addressof(), m_fileSystemResources.RpcSocketPath.c_str(), c_rpcTimeoutMs, m_vm.put());
+    });
     WSL_LOG(
         "OpenVmmCreateVmRpc",
         TraceLoggingValue(m_description.Identity.VmId, "vmId"),
@@ -945,33 +1002,36 @@ VmGuestListener OpenVmmVirtualMachineBackend::CreateGuestListener(GuestServicePo
         TraceLoggingValue(m_description.Identity.VmId, "vmId"),
         TraceLoggingValue(Port.Value, "port"));
 
-    VmGuestListener listener;
     const auto path = GetVsockListenerPath(m_fileSystemResources.VsockPath, Port);
-    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES);
+    auto listener = RunAsToken(m_processToken.get(), [&] {
+        VmGuestListener result;
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES);
 
-    listener.Socket.reset(::socket(AF_UNIX, SOCK_STREAM, 0));
-    THROW_WIN32_IF(static_cast<DWORD>(WSAGetLastError()), !listener.Socket);
+        result.Socket.reset(::socket(AF_UNIX, SOCK_STREAM, 0));
+        THROW_WIN32_IF(static_cast<DWORD>(WSAGetLastError()), !result.Socket);
 
-    const auto address = wsl::windows::common::vsock::GetUnixSocketAddress(path);
+        const auto address = wsl::windows::common::vsock::GetUnixSocketAddress(path);
 
-    THROW_WIN32_IF(
-        static_cast<DWORD>(WSAGetLastError()),
-        bind(listener.Socket.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR);
-    auto bindCleanup = wil::scope_exit([&] {
-        listener.Socket.reset();
-        DeleteOwnedFile(path);
+        THROW_WIN32_IF(
+            static_cast<DWORD>(WSAGetLastError()),
+            bind(result.Socket.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR);
+        auto bindCleanup = wil::scope_exit([&] {
+            result.Socket.reset();
+            DeleteOwnedFile(path, m_processToken.get());
+        });
+        result.SocketFile.reset(CreateFileW(
+            path.c_str(),
+            DELETE | GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT,
+            nullptr));
+        THROW_LAST_ERROR_IF(!result.SocketFile);
+        bindCleanup.release();
+        THROW_WIN32_IF(static_cast<DWORD>(WSAGetLastError()), listen(result.Socket.get(), SOMAXCONN) == SOCKET_ERROR);
+        return result;
     });
-    listener.SocketFile.reset(CreateFileW(
-        path.c_str(),
-        DELETE | GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        nullptr,
-        OPEN_EXISTING,
-        FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT,
-        nullptr));
-    THROW_LAST_ERROR_IF(!listener.SocketFile);
-    bindCleanup.release();
-    THROW_WIN32_IF(static_cast<DWORD>(WSAGetLastError()), listen(listener.Socket.get(), SOMAXCONN) == SOCKET_ERROR);
 
     WSL_LOG(
         "OpenVmmCreateGuestListenerEnd",
@@ -994,7 +1054,7 @@ wil::unique_socket OpenVmmVirtualMachineBackend::ConnectGuest(GuestServicePort P
     }
 
     const auto cancellationEvent = ExitHandle ? ExitHandle : m_exitEvent.get();
-    auto socket = GetGuestConnector().Connect(Port.Value, cancellationEvent);
+    auto socket = RunAsToken(m_processToken.get(), [&] { return GetGuestConnector().Connect(Port.Value, cancellationEvent); });
 
     WSL_LOG(
         "OpenVmmConnectGuestEnd",
@@ -1023,8 +1083,8 @@ std::optional<VmHostSocket> OpenVmmVirtualMachineBackend::CreateHostSocket(Guest
         {m_description.Identity, m_nextHostSocketId}, Port, m_fileSystemResources.SocketDirectory / std::format(L"h{:08x}", Port.Value)};
 
     // OpenVMM creates the socket file when it binds the listener, and fails if the file already exists.
-    DeleteOwnedFile(socket.Path);
-    auto deleteFile = wil::scope_exit([&] { DeleteOwnedFile(socket.Path); });
+    DeleteOwnedFile(socket.Path, m_processToken.get());
+    auto deleteFile = wil::scope_exit([&] { DeleteOwnedFile(socket.Path, m_processToken.get()); });
     const auto result = WslOpenVmmVmAddHvSocketListener(m_vm.get(), socket.Path.c_str(), Port.Value);
     WSL_LOG(
         "OpenVmmCreateHostSocketEnd",
@@ -1061,7 +1121,7 @@ void OpenVmmVirtualMachineBackend::CloseHostSocket(VmHostSocketId Socket)
         TraceLoggingValue(socket->second.Port.Value, "port"),
         TraceLoggingHResult(result, "result"));
     THROW_IF_FAILED(result);
-    DeleteOwnedFile(socket->second.Path);
+    DeleteOwnedFile(socket->second.Path, m_processToken.get());
     m_hostSockets.erase(socket);
 }
 
@@ -1398,8 +1458,10 @@ try
     // is closed once the call completes.
     auto closeRemoteDisk = CloseRemoteHandleOnExit(m_process.get(), remoteDisk);
     const auto instanceId = wsl::shared::string::GuidToString<wchar_t>(InstanceId, wsl::shared::string::GuidToStringFlags::None);
-    const auto result = WslOpenVmmVmAttachVirtioBlkHandle(
-        m_vm.get(), instanceId.c_str(), Slot, static_cast<UINT64>(reinterpret_cast<ULONG_PTR>(remoteDisk)), ReadOnly);
+    const auto result = RunAsToken(m_processToken.get(), [&] {
+        return WslOpenVmmVmAttachVirtioBlkHandle(
+            m_vm.get(), instanceId.c_str(), Slot, static_cast<UINT64>(reinterpret_cast<ULONG_PTR>(remoteDisk)), ReadOnly);
+    });
 
     if (OpenVmmMayStillUseHandle(result))
     {
@@ -1434,14 +1496,16 @@ void OpenVmmVirtualMachineBackend::AddFileSystemShareLocked(const VmFileSystemSh
 
     // OpenVMM duplicates the token while adding the share, so this handle is closed once the call completes.
     auto closeRemoteToken = CloseRemoteHandleOnExit(m_process.get(), remoteToken);
-    const auto result = WslOpenVmmVmAddShare(
-        m_vm.get(),
-        guestAddress.Tag.c_str(),
-        Share.EffectiveHostPath.c_str(),
-        Share.ReadOnly,
-        mountOptions.c_str(),
-        FALSE,
-        static_cast<UINT64>(reinterpret_cast<ULONG_PTR>(remoteToken)));
+    const auto result = RunAsToken(m_processToken.get(), [&] {
+        return WslOpenVmmVmAddShare(
+            m_vm.get(),
+            guestAddress.Tag.c_str(),
+            Share.EffectiveHostPath.c_str(),
+            Share.ReadOnly,
+            mountOptions.c_str(),
+            FALSE,
+            static_cast<UINT64>(reinterpret_cast<ULONG_PTR>(remoteToken)));
+    });
     WSL_LOG(
         "OpenVmmAddFileSystemShareEnd",
         TraceLoggingValue(m_description.Identity.VmId, "vmId"),
