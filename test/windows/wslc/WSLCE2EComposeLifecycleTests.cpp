@@ -72,7 +72,7 @@ services:
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
         VerifyComposeProjectStatus(ProjectName, L"running(1)");
 
-        auto attach = RunWslcInteractive(std::format(L"compose -f \"{}\" attach", composePath.wstring()));
+        auto attach = RunWslcInteractive(std::format(L"compose -f \"{}\" attach owned", composePath.wstring()));
         VERIFY_IS_TRUE(attach.IsRunning());
         attach.ExpectStdout("compose-lifecycle\n");
 
@@ -96,7 +96,7 @@ services:
         VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
         VerifyComposeProjectStatus(ProjectName, L"running(1)");
 
-        auto projectAttach = RunWslcInteractive(std::format(L"compose -p {} attach", ProjectName));
+        auto projectAttach = RunWslcInteractive(std::format(L"compose -p {} attach owned", ProjectName));
         VERIFY_IS_TRUE(projectAttach.IsRunning());
         projectAttach.ExpectStdout("compose-lifecycle\n");
 
@@ -372,21 +372,22 @@ services:
                 {.Stderr = std::format(
                      L"Creating Network {}_default (1/1)\r\nCreating Container {} (1/2)\r\nCreating Container {} (2/2)\r\n", ProjectName, ContainerName, InactiveContainerName),
                  .ExitCode = 0});
-        RunWslc(std::format(L"compose -p {} attach", ProjectName)).Verify({.Stderr = L"", .ExitCode = 0});
+        RunWslc(std::format(L"compose -p {} attach active", ProjectName)).Verify({.Stderr = L"", .ExitCode = 0});
         RunWslc(std::format(L"compose -p {} start", ProjectName))
             .Verify(
                 {.Stderr = std::format(L"Starting Container {} (1/2)\r\nStarting Container {} (2/2)\r\n", ContainerName, InactiveContainerName),
                  .ExitCode = 0});
         RunWslc(std::format(L"container stop {} -t 0", InactiveContainerName)).Verify({.Stderr = L"", .ExitCode = 0});
+        RunWslc(std::format(L"compose -p {} attach inactive", ProjectName)).Verify({.Stdout = L"", .Stderr = L"", .ExitCode = 0});
 
         auto attach = RunWslcInteractive(
-            std::format(L"compose -p {} attach", ProjectName), ElevationType::Elevated, std::nullopt, ProcessGroup::Create);
+            std::format(L"compose -p {} attach active", ProjectName), ElevationType::Elevated, std::nullopt, ProcessGroup::Create);
         attach.ExpectStdout("compose-active\n");
         attach.SendCtrlBreak();
         VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_CANCELLED), attach.Wait());
         VERIFY_IS_TRUE(InspectContainer(ContainerName).State.Running);
 
-        auto reattach = RunWslcInteractive(std::format(L"compose -p {} attach", ProjectName));
+        auto reattach = RunWslcInteractive(std::format(L"compose -p {} attach active", ProjectName));
         reattach.ExpectStdout("compose-active\n");
 
         RunWslc(std::format(L"compose -p {} stop", ProjectName))
@@ -394,7 +395,7 @@ services:
                 {.Stderr = std::format(L"Stopping Container {} (1/2)\r\nStopping Container {} (2/2)\r\n", ContainerName, InactiveContainerName),
                  .ExitCode = 0});
         VERIFY_ARE_EQUAL(0, reattach.Wait());
-        RunWslc(std::format(L"compose -p {} attach", ProjectName)).Verify({.Stderr = L"", .ExitCode = 0});
+        RunWslc(std::format(L"compose -p {} attach active", ProjectName)).Verify({.Stderr = L"", .ExitCode = 0});
     }
 
     WSLC_TEST_METHOD(WSLCE2E_Compose_SelectedServiceLifecycle)
@@ -440,6 +441,18 @@ services:
         RunWslc(std::format(L"compose -p {} start second", ProjectName))
             .Verify({.Stderr = std::format(L"Starting Container {} (1/1)\r\n", InactiveContainerName), .ExitCode = 0});
         VerifyComposeProjectStatus(ProjectName, L"running(2)");
+
+        auto ps = RunWslc(std::format(L"compose -p {} ps --services second first second", ProjectName));
+        ps.Verify({.Stderr = L"", .ExitCode = 0});
+        VERIFY_ARE_EQUAL((std::vector<std::wstring>{L"first", L"second"}), ps.GetStdoutLines());
+
+        ps = RunWslc(std::format(L"compose -f \"{}\" ps --services second", composePath.wstring()));
+        ps.Verify({.Stderr = L"", .ExitCode = 0});
+        VERIFY_ARE_EQUAL(std::vector<std::wstring>{L"second"}, ps.GetStdoutLines());
+
+        ps = RunWslc(std::format(L"compose -p {} ps missing", ProjectName));
+        ps.Verify({.Stdout = L"", .ExitCode = 1});
+        VERIFY_IS_TRUE(ps.StderrContainsSubstring(wsl::shared::Localization::MessageWslcComposeNoSuchService("missing")));
 
         RunWslc(std::format(L"compose -p {} stop -t 0 first", ProjectName))
             .Verify({.Stderr = std::format(L"Stopping Container {} (1/1)\r\n", ContainerName), .ExitCode = 0});

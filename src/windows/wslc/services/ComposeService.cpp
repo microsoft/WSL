@@ -538,7 +538,8 @@ std::string ComposeService::ResolveProjectKey(Terminal& terminal, models::Sessio
     return Execute(terminal, session, project, WSLCComposeActionValidate, cancelEvent).value.ProjectKey;
 }
 
-std::vector<models::ContainerInformation> ComposeService::ListContainers(models::Session& session, const std::string& projectKey, bool all)
+std::vector<models::ContainerInformation> ComposeService::ListContainers(
+    models::Session& session, const std::string& projectKey, bool all, const std::vector<std::string>& services)
 {
     namespace label = wsl::windows::service::wslc::compose::label;
 
@@ -549,8 +550,31 @@ std::vector<models::ContainerInformation> ComposeService::ListContainers(models:
         {"label", std::format("{}={}", label::c_metadataVersion, label::c_metadataVersionValue)}};
 
     auto containers = ContainerService::List(session, all, -1, filters);
+    if (!services.empty())
+    {
+        std::erase_if(containers, [&](const auto& container) {
+            return std::ranges::find(services, GetServiceName(container)) == services.end();
+        });
+    }
+
     std::ranges::sort(containers, {}, &models::ContainerInformation::Name);
     return containers;
+}
+
+void ComposeService::ValidateServices(models::Session& session, const std::string& projectKey, const std::vector<std::string>& services)
+{
+    // An empty project has no service labels to validate against.
+    const auto known = ListServices(ListContainers(session, projectKey, true));
+    if (known.empty())
+    {
+        return;
+    }
+
+    for (const auto& service : services)
+    {
+        THROW_HR_WITH_USER_ERROR_IF(
+            E_INVALIDARG, wsl::shared::Localization::MessageWslcComposeNoSuchService(service.c_str()), !std::ranges::binary_search(known, service));
+    }
 }
 
 std::string ComposeService::GetServiceName(const models::ContainerInformation& container)

@@ -2815,7 +2815,7 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   <data name="WSLCCLI_ComposeProjectNameArgDescription" xml:space="preserve">
     <value>Project name</value>
   </data>
-  <data name="WSLCCLI_ComposeServicesArgDescription" xml:space="preserve">
+  <data name="WSLCCLI_ComposeServiceArgDescription" xml:space="preserve">
     <value>Services to act on (default: all services)</value>
   </data>
   <data name="WSLCCLI_ComposeStdinFileNotImplementedError" xml:space="preserve">

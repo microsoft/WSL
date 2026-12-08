@@ -26,7 +26,7 @@ namespace wsl::windows::wslc {
 std::vector<Argument> ComposeAttachCommand::GetArguments() const
 {
     return {
-        Argument::Create(ArgType::ComposeServices, {.Limit = Limit::Unlimited}),
+        Argument::Create(ArgType::ComposeServices, {.Required = true, .Limit = Limit::Unlimited}),
     };
 }
 

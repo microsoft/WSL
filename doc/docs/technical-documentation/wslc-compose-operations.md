@@ -90,6 +90,13 @@ changing their order, so results and progress keep resource-identity order and
 progress totals count only the selected containers. There is no dependency
 expansion.
 
+`wslc compose attach` requires at least one `SERVICE` and attaches only to the
+first one; any further names are ignored. `wslc compose ps` takes `SERVICE...`
+and filters the listed containers client-side on the service label. A file-backed
+`ps` validates names through `Validate`; a project-key `ps` validates them
+against the labels of every project container, including stopped ones, and
+skips the check when the project has no containers.
+
 ## Actions and execution
 
 | Action | Accepted project input | Behavior |
