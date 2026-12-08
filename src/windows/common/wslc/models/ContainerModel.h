@@ -17,6 +17,7 @@ Abstract:
 #include "MountSpecParsing.h"
 #include <wslservice.h>
 #include <wslc.h>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -140,7 +141,7 @@ struct ContainerInformation
     // Command and runtime supplied status description.
     std::string Command;
     std::string Status;
-    std::string Labels;
+    std::map<std::string, std::string> Labels;
     std::string Networks;
     std::string Mounts;
     ULONG LocalVolumes{};

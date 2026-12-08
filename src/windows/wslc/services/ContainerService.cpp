@@ -754,7 +754,11 @@ std::vector<ContainerInformation> ContainerService::List(
         entry.Image = current.Image;
         entry.Command = current.Command == nullptr ? "" : current.Command;
         entry.Status = current.Status == nullptr ? "" : current.Status;
-        entry.Labels = current.Labels == nullptr ? "" : current.Labels;
+        for (ULONG i = 0; i < current.LabelsCount; ++i)
+        {
+            entry.Labels.emplace(current.Labels[i].Key, current.Labels[i].Value);
+        }
+
         entry.Networks = current.Networks == nullptr ? "" : current.Networks;
         entry.Mounts = current.Mounts == nullptr ? "" : current.Mounts;
         entry.LocalVolumes = current.LocalVolumes;

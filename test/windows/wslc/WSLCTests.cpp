@@ -16070,6 +16070,34 @@ sys.exit(1 if queries else 0)
         }
     }
 
+    // A label value containing a comma must not be split into extra labels by ListContainers.
+    WSLC_TEST_METHOD(ListContainersReportsStructuredLabels)
+    {
+        const std::string c_containerName = "test-list-structured-labels";
+        const std::string c_commaLabelKey = "com.microsoft.wsl.test.comma";
+        const std::string c_commaLabelValue = "a,com.microsoft.wsl.test.spoofed=wrong";
+        const std::string c_spoofedLabelKey = "com.microsoft.wsl.test.spoofed";
+
+        WSLCContainerLauncher launcher("debian:latest", c_containerName.c_str());
+        launcher.AddLabel(c_commaLabelKey, c_commaLabelValue);
+        auto container = launcher.Create(*m_defaultSession);
+
+        auto result = ListContainers(m_defaultSession.get());
+        const auto entry =
+            std::ranges::find_if(result.Containers, [&](const auto& current) { return c_containerName == current.Name; });
+        VERIFY_IS_TRUE(entry != result.Containers.end());
+
+        std::map<std::string, std::string> labels;
+        for (ULONG i = 0; i < entry->LabelsCount; ++i)
+        {
+            labels.emplace(entry->Labels[i].Key, entry->Labels[i].Value);
+        }
+
+        VERIFY_IS_TRUE(labels.contains(c_commaLabelKey));
+        VERIFY_ARE_EQUAL(c_commaLabelValue, labels.at(c_commaLabelKey));
+        VERIFY_IS_FALSE(labels.contains(c_spoofedLabelKey));
+    }
+
     WSLC_TEST_METHOD(ContainerResourceLimits)
     {
         // Validate per-container memory limit is applied (cgroup v2: /sys/fs/cgroup/memory.max).

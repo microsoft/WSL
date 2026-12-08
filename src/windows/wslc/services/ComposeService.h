@@ -35,5 +35,19 @@ struct ComposeService
     static void Remove(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent);
     // A nonempty services list restricts the kill to those services' running containers.
     static void ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey, const std::vector<std::string>& services = {});
+
+    static std::string ResolveProjectKey(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent);
+
+    // Lists the project's containers sorted by name; stopped containers are included when all is set.
+    // A nonempty services list restricts the listing to those services' containers.
+    static std::vector<models::ContainerInformation> ListContainers(
+        models::Session& session, const std::string& projectKey, bool all, const std::vector<std::string>& services = {});
+    static std::string GetServiceName(const models::ContainerInformation& container);
+
+    // Fails with a user error when a selected service has no container in a nonempty project.
+    static void ValidateServices(models::Session& session, const std::string& projectKey, const std::vector<std::string>& services);
+
+    // Returns the distinct service names of the containers, sorted.
+    static std::vector<std::string> ListServices(const std::vector<models::ContainerInformation>& containers);
 };
 } // namespace wsl::windows::wslc::services

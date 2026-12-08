@@ -3254,14 +3254,24 @@ try
         output[index].Command = wil::make_unique_ansistring<wil::unique_cotaskmem_ansistring>(dockerContainer.Command.c_str()).release();
         output[index].Status = wil::make_unique_ansistring<wil::unique_cotaskmem_ansistring>(dockerContainer.Status.c_str()).release();
 
-        // Labels, networks and mounts are reported the way the docker CLI renders them: a comma
-        // separated list. Like the command and status above they are unbounded.
-        std::vector<std::string> labels;
-        for (const auto& [key, value] : dockerContainer.Labels)
+        // Label values can contain commas, so labels are reported as key/value pairs. Entries are
+        // zero initialized, so a partially filled array is safe to free.
+        if (!dockerContainer.Labels.empty())
         {
-            labels.push_back(std::format("{}={}", key, value));
+            output[index].Labels = wil::make_unique_cotaskmem<WSLCLabelInformation[]>(dockerContainer.Labels.size()).release();
+            output[index].LabelsCount = gsl::narrow<ULONG>(dockerContainer.Labels.size());
+
+            ULONG labelIndex = 0;
+            for (const auto& [key, value] : dockerContainer.Labels)
+            {
+                auto& label = output[index].Labels[labelIndex++];
+                label.Key = wil::make_unique_ansistring<wil::unique_cotaskmem_ansistring>(key.c_str()).release();
+                label.Value = wil::make_unique_ansistring<wil::unique_cotaskmem_ansistring>(value.c_str()).release();
+            }
         }
 
+        // Networks and mounts are reported the way the docker CLI renders them: a comma separated
+        // list. Like the command and status above they are unbounded.
         std::vector<std::string> networks;
         for (const auto& [name, _] : dockerContainer.NetworkSettings.Networks)
         {
@@ -3280,11 +3290,9 @@ try
             }
         }
 
-        const auto joinedLabels = wsl::shared::string::Join(labels, ',');
         const auto joinedNetworks = wsl::shared::string::Join(networks, ',');
         const auto joinedMounts = wsl::shared::string::Join(mounts, ',');
 
-        output[index].Labels = wil::make_unique_ansistring<wil::unique_cotaskmem_ansistring>(joinedLabels.c_str()).release();
         output[index].Networks = wil::make_unique_ansistring<wil::unique_cotaskmem_ansistring>(joinedNetworks.c_str()).release();
         output[index].Mounts = wil::make_unique_ansistring<wil::unique_cotaskmem_ansistring>(joinedMounts.c_str()).release();
         output[index].LocalVolumes = localVolumes;
