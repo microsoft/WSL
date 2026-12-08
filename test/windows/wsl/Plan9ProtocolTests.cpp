@@ -528,8 +528,7 @@ class Plan9ProtocolTests
         std::vector<uint8_t> payload;
         AppendU32(payload, 8192);
         AppendString(payload, ::p9fs::ProtocolVersionW);
-        SendMessageAndExpectResponse(
-            socket, MakePlan9Message(Plan9MessageType::Tversion, std::move(payload)), Plan9MessageType::Rversion);
+        SendMessageAndExpectResponse(socket, MakePlan9Message(Plan9MessageType::Tversion, std::move(payload)), Plan9MessageType::Rversion);
 
         payload.clear();
         AppendU32(payload, c_rootFid);
@@ -537,8 +536,7 @@ class Plan9ProtocolTests
         AppendString(payload, "");
         AppendString(payload, "");
         AppendU32(payload, 0);
-        SendMessageAndExpectResponse(
-            socket, MakePlan9Message(Plan9MessageType::Tattach, std::move(payload)), Plan9MessageType::Rattach);
+        SendMessageAndExpectResponse(socket, MakePlan9Message(Plan9MessageType::Tattach, std::move(payload)), Plan9MessageType::Rattach);
 
         payload.clear();
         AppendU32(payload, c_rootFid);
@@ -549,8 +547,8 @@ class Plan9ProtocolTests
         AppendU32(payload, 0);
         AppendU64(payload, ::p9fs::GetAttrMode);
         AppendU16(payload, 0);
-        const auto response = SendMessageAndExpectResponse(
-            socket, MakePlan9Message(Plan9MessageType::Twopen, std::move(payload)), Plan9MessageType::Rwopen);
+        const auto response =
+            SendMessageAndExpectResponse(socket, MakePlan9Message(Plan9MessageType::Twopen, std::move(payload)), Plan9MessageType::Rwopen);
         VERIFY_IS_GREATER_THAN(response.size(), static_cast<size_t>(::p9fs::HeaderSize));
         VERIFY_ARE_EQUAL(static_cast<uint8_t>(::p9fs::WOpenStatus::Opened), response[::p9fs::HeaderSize]);
     }
