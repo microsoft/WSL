@@ -474,6 +474,11 @@ HRESULT
 DeviceHostProxy::RegisterDeviceHost(_In_ IVmDeviceHost* DeviceHost, _In_ DWORD ProcessId, _Out_ UINT64* IpcSectionHandle)
 try
 {
+    const auto callerProcess = wsl::windows::common::wslutil::OpenCallingProcess(PROCESS_QUERY_LIMITED_INFORMATION);
+    const auto callerPid = GetProcessId(callerProcess.get());
+
+    RETURN_HR_IF_MSG(E_ACCESSDENIED, callerPid != ProcessId, "Rejected mismatched PID. Requested: %lu, caller: %lu", ProcessId, callerPid);
+
     //
     // Because HdvProxyDeviceHost is not part of the API set, it is loaded here dynamically.
     //
