@@ -32,6 +32,7 @@ std::vector<Argument> ComposePsCommand::GetArguments() const
         Argument::Create(ArgType::NoTrunc),
         Argument::Create(ArgType::Quiet),
         Argument::Create(ArgType::Services),
+        Argument::Create(ArgType::ComposeServices, {.Limit = Limit::Unlimited}),
     };
 }
 
