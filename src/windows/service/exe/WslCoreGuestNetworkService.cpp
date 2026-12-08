@@ -414,16 +414,22 @@ try
         if (it->second.ReferenceCount == 1)
         {
             result = m_releasePort.value()(it->second.Handle);
-            m_reservedPorts.erase(it);
 
-            // Only decrement the in-use counter when the release actually succeeded. If the release
-            // failed the reservation may still exist on the host, and undercounting would let the
-            // guest exceed the intended cap.
-            if (isHostEphemeralPort && SUCCEEDED(result))
+            // Keep the reservation handle tracked on transient failures so the guest port tracker can
+            // retry deallocation and Stop() can still release it on teardown. Drop the entry when the
+            // release succeeded or HCN reports the reservation handle is already gone.
+            const bool releaseDone = SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) ||
+                                     result == HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE);
+            if (releaseDone)
             {
-                auto& portsInUse = (Protocol == IPPROTO_UDP) ? m_hostUdpEphemeralPortsInUse : m_hostTcpEphemeralPortsInUse;
-                WI_ASSERT(portsInUse > 0);
-                portsInUse--;
+                m_reservedPorts.erase(it);
+
+                if (isHostEphemeralPort)
+                {
+                    auto& portsInUse = (Protocol == IPPROTO_UDP) ? m_hostUdpEphemeralPortsInUse : m_hostTcpEphemeralPortsInUse;
+                    WI_ASSERT(portsInUse > 0);
+                    portsInUse--;
+                }
             }
 
             WSL_LOG(
@@ -431,7 +437,13 @@ try
                 TraceLoggingValue(PortNumber, "Port"),
                 TraceLoggingValue(Address.si_family, "Family"),
                 TraceLoggingValue(StringAddress.c_str(), "IP address"),
-                TraceLoggingValue(Protocol, "Protocol"));
+                TraceLoggingValue(Protocol, "Protocol"),
+                TraceLoggingHResult(result, "result"));
+
+            if (!releaseDone)
+            {
+                return -LX_EAGAIN;
+            }
         }
         else
         {
@@ -463,7 +475,7 @@ void wsl::core::networking::GuestNetworkService::Stop() noexcept
 
         for (const auto& reservedPort : m_reservedPorts)
         {
-            m_releasePort.value()(reservedPort.second.Handle);
+            LOG_IF_FAILED(m_releasePort.value()(reservedPort.second.Handle));
         }
         m_reservedPorts.clear();
 

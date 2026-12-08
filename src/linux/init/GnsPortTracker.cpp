@@ -24,6 +24,7 @@
 
 constexpr std::chrono::seconds c_bind_timeout_seconds{60};
 constexpr std::chrono::milliseconds c_sock_diag_listing_delay{500};
+constexpr std::chrono::seconds c_deallocate_retry_delay{2};
 
 GnsPortTracker::GnsPortTracker(
     std::shared_ptr<wsl::shared::SocketChannel> hvSocketChannel,
@@ -286,6 +287,19 @@ void GnsPortTracker::ReconcileAllocatedPorts(const ActivePorts& Ports, Clock::ti
             if (!it->second.has_value() || it->second.value() < Timestamp)
             {
                 auto result = RequestPort(it->first, false);
+                if (result == -EAGAIN)
+                {
+                    GNS_LOG_ERROR(
+                        "Failed to deallocate port (family {}, port {}, protocol {}), retrying in {}s",
+                        it->first.Family,
+                        it->first.Port,
+                        it->first.Protocol,
+                        c_deallocate_retry_delay.count());
+                    it->second = Timestamp + c_deallocate_retry_delay;
+                    ++it;
+                    continue;
+                }
+
                 if (result != 0)
                 {
                     std::cerr << "GnsPortTracker: Failed to deallocate port " << it->first << ", " << result << std::endl;
