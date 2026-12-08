@@ -17,8 +17,10 @@ Abstract:
 #include "ComposeProgressCallback.h"
 #include "ComposeService.h"
 #include "ConsoleService.h"
+#include "ContainerService.h"
 #include <array>
 #include <relay.hpp>
+#include <set>
 #include <thread>
 #include <WSLCContainerEntry.h>
 #include <WSLCProcessLauncher.h>
@@ -505,6 +507,51 @@ void ComposeService::ForceKill(Terminal& terminal, models::Session& session, con
 void ComposeService::Remove(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
 {
     Execute(terminal, session, project, WSLCComposeActionRemove, cancelEvent);
+}
+
+std::string ComposeService::ResolveProjectKey(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent)
+{
+    if (const auto* projectKey = std::get_if<std::string>(&project.Value))
+    {
+        return *projectKey;
+    }
+
+    return Execute(terminal, session, project, WSLCComposeActionValidate, cancelEvent).value.ProjectKey;
+}
+
+std::vector<models::ContainerInformation> ComposeService::ListContainers(models::Session& session, const std::string& projectKey, bool all)
+{
+    namespace label = wsl::windows::service::wslc::compose::label;
+
+    // Match the project membership rules used by compose list: containers with a missing or
+    // unsupported metadata version are not part of the project.
+    const std::vector<std::pair<std::string, std::string>> filters{
+        {"label", std::format("{}={}", label::c_project, projectKey)},
+        {"label", std::format("{}={}", label::c_metadataVersion, label::c_metadataVersionValue)}};
+
+    auto containers = ContainerService::List(session, all, -1, filters);
+    std::ranges::sort(containers, {}, &models::ContainerInformation::Name);
+    return containers;
+}
+
+std::string ComposeService::GetServiceName(const models::ContainerInformation& container)
+{
+    const auto it = container.Labels.find(wsl::windows::service::wslc::compose::label::c_service);
+    return it == container.Labels.end() ? std::string{} : it->second;
+}
+
+std::vector<std::string> ComposeService::ListServices(const std::vector<models::ContainerInformation>& containers)
+{
+    std::set<std::string> services;
+    for (const auto& container : containers)
+    {
+        if (auto service = GetServiceName(container); !service.empty())
+        {
+            services.insert(std::move(service));
+        }
+    }
+
+    return {services.begin(), services.end()};
 }
 
 } // namespace wsl::windows::wslc::services

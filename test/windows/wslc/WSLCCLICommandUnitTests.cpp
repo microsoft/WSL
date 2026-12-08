@@ -265,15 +265,16 @@ class WSLCCLICommandUnitTests
         auto cmd = ComposeCommand(L"root");
         const auto& subcommands = cmd.GetCommands();
 
-        VERIFY_ARE_EQUAL(8u, subcommands.size());
+        VERIFY_ARE_EQUAL(9u, subcommands.size());
         VERIFY_ARE_EQUAL(ComposeAttachCommand::CommandName, subcommands[0]->Name());
         VERIFY_ARE_EQUAL(ComposeCreateCommand::CommandName, subcommands[1]->Name());
         VERIFY_ARE_EQUAL(ComposeKillCommand::CommandName, subcommands[2]->Name());
         VERIFY_ARE_EQUAL(ComposeListCommand::CommandName, subcommands[3]->Name());
-        VERIFY_ARE_EQUAL(ComposeRemoveCommand::CommandName, subcommands[4]->Name());
-        VERIFY_ARE_EQUAL(ComposeStartCommand::CommandName, subcommands[5]->Name());
-        VERIFY_ARE_EQUAL(ComposeStopCommand::CommandName, subcommands[6]->Name());
-        VERIFY_ARE_EQUAL(ComposeUpCommand::CommandName, subcommands[7]->Name());
+        VERIFY_ARE_EQUAL(ComposePsCommand::CommandName, subcommands[4]->Name());
+        VERIFY_ARE_EQUAL(ComposeRemoveCommand::CommandName, subcommands[5]->Name());
+        VERIFY_ARE_EQUAL(ComposeStartCommand::CommandName, subcommands[6]->Name());
+        VERIFY_ARE_EQUAL(ComposeStopCommand::CommandName, subcommands[7]->Name());
+        VERIFY_ARE_EQUAL(ComposeUpCommand::CommandName, subcommands[8]->Name());
 
         VERIFY_IS_TRUE(subcommands[0]->GetArguments().empty());
         VERIFY_IS_TRUE(subcommands[1]->GetArguments().empty());
