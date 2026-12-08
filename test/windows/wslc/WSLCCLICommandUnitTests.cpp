@@ -278,13 +278,16 @@ class WSLCCLICommandUnitTests
 
         VERIFY_IS_TRUE(subcommands[0]->GetArguments().empty());
         VERIFY_IS_TRUE(subcommands[1]->GetArguments().empty());
-        VERIFY_IS_TRUE(subcommands[4]->GetArguments().empty());
+        VERIFY_ARE_EQUAL(1u, subcommands[2]->GetArguments().size());
+        VERIFY_ARE_EQUAL(ArgType::Signal, subcommands[2]->GetArguments()[0].Type());
         VERIFY_IS_TRUE(subcommands[5]->GetArguments().empty());
-        VERIFY_ARE_EQUAL(ArgType::Time, subcommands[6]->GetArguments()[0].Type());
-        VERIFY_IS_TRUE(subcommands[7]->GetArguments().empty());
-        VERIFY_ARE_EQUAL(2u, subcommands[4]->Aliases().size());
-        VERIFY_ARE_EQUAL(std::wstring_view{L"delete"}, subcommands[4]->Aliases()[0]);
-        VERIFY_ARE_EQUAL(std::wstring_view{L"rm"}, subcommands[4]->Aliases()[1]);
+        VERIFY_IS_TRUE(subcommands[6]->GetArguments().empty());
+        VERIFY_ARE_EQUAL(1u, subcommands[7]->GetArguments().size());
+        VERIFY_ARE_EQUAL(ArgType::Time, subcommands[7]->GetArguments()[0].Type());
+        VERIFY_IS_TRUE(subcommands[8]->GetArguments().empty());
+        VERIFY_ARE_EQUAL(2u, subcommands[5]->Aliases().size());
+        VERIFY_ARE_EQUAL(std::wstring_view{L"delete"}, subcommands[5]->Aliases()[0]);
+        VERIFY_ARE_EQUAL(std::wstring_view{L"rm"}, subcommands[5]->Aliases()[1]);
     }
 
     // Test: Verify image list exposes --all/-a on both the subcommand and root 'images' spelling
