@@ -2779,7 +2779,7 @@ For privacy information about this product please visit https://aka.ms/privacy.<
     <value>Attach to a Compose project.</value>
   </data>
   <data name="WSLCCLI_ComposeAttachLongDesc" xml:space="preserve">
-    <value>Attach interactively and display output from all containers in a Compose project.</value>
+    <value>Attach interactively and display output from the containers of a Compose service.</value>
   </data>
   <data name="WSLCCLI_ComposeStopDesc" xml:space="preserve">
     <value>Stop a Compose project.</value>
@@ -2817,6 +2817,9 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   </data>
   <data name="WSLCCLI_ComposeServiceArgDescription" xml:space="preserve">
     <value>Services to act on (default: all services)</value>
+  </data>
+  <data name="WSLCCLI_ComposeAttachServiceArgDescription" xml:space="preserve">
+    <value>Service to attach to</value>
   </data>
   <data name="WSLCCLI_ComposeStdinFileNotImplementedError" xml:space="preserve">
     <value>Reading a Compose file from standard input is not yet implemented.</value>
