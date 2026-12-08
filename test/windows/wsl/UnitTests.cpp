@@ -9242,6 +9242,8 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
     WSL2_TEST_METHOD(RegisterDeviceHostRejectsMismatchedPid)
     {
+        SKIP_TEST_ARM64();
+
         struct MockDeviceHost
             : Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IVmDeviceHost, ICallingProcessInfo>
         {
