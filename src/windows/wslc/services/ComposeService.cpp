@@ -190,6 +190,12 @@ namespace {
             request.ActionOptions.Type = WSLCComposeActionOptionsTypeNone;
         }
 
+        std::vector<LPCSTR> services;
+        services.reserve(project.Services.size());
+        std::ranges::transform(project.Services, std::back_inserter(services), [](const auto& service) { return service.c_str(); });
+        request.Services.Values = services.data();
+        request.Services.Count = gsl::narrow<ULONG>(services.size());
+
         auto callback = Microsoft::WRL::Make<ComposeProgressCallback>(terminal, action);
         THROW_IF_NULL_ALLOC(callback);
 
@@ -382,7 +388,7 @@ int ComposeService::Up(Terminal& terminal, models::Session& session, const model
         }
 
         terminal.Info(L"\n{}\n", wsl::shared::Localization::WSLCCLI_ComposeGracefullyStopping());
-        const models::ComposeProject stopProject{*projectKey};
+        const models::ComposeProject stopProject{.Value = *projectKey, .Services = project.Services};
         Execute(
             terminal,
             session,
@@ -391,7 +397,7 @@ int ComposeService::Up(Terminal& terminal, models::Session& session, const model
             nullptr,
             WSLCComposeStopOptions{.TimeoutSeconds = c_defaultStopTimeoutSeconds, .AllowEmptyProject = TRUE},
             forceCancelEvent,
-            [&]() { ForceKill(terminal, session, *projectKey); });
+            [&]() { ForceKill(terminal, session, *projectKey, project.Services); });
     });
 
     if (FAILED(operationResult))
@@ -439,12 +445,12 @@ void ComposeService::Stop(Terminal& terminal, models::Session& session, const mo
     Execute(terminal, session, project, WSLCComposeActionStop, cancelEvent, WSLCComposeStopOptions{.TimeoutSeconds = timeout});
 }
 
-void ComposeService::ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey)
+void ComposeService::ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey, const std::vector<std::string>& services)
 {
     [[maybe_unused]] auto operation = session.BeginContainerOperation();
 
     std::vector<std::pair<std::string, wil::com_ptr<IWSLCContainer>>> running;
-    for (const auto& entry : ListContainers(session, projectKey, false))
+    for (const auto& entry : ListContainers(session, projectKey, false, services))
     {
         if (entry.State != WslcContainerStateRunning)
         {
@@ -494,7 +500,8 @@ std::string ComposeService::ResolveProjectKey(Terminal& terminal, models::Sessio
     return Execute(terminal, session, project, WSLCComposeActionValidate, cancelEvent).value.ProjectKey;
 }
 
-std::vector<models::ContainerInformation> ComposeService::ListContainers(models::Session& session, const std::string& projectKey, bool all)
+std::vector<models::ContainerInformation> ComposeService::ListContainers(
+    models::Session& session, const std::string& projectKey, bool all, const std::vector<std::string>& services)
 {
     namespace label = wsl::windows::service::wslc::compose::label;
 
@@ -505,6 +512,13 @@ std::vector<models::ContainerInformation> ComposeService::ListContainers(models:
         {"label", std::format("{}={}", label::c_metadataVersion, label::c_metadataVersionValue)}};
 
     auto containers = ContainerService::List(session, all, -1, filters);
+    if (!services.empty())
+    {
+        std::erase_if(containers, [&](const auto& container) {
+            return std::ranges::find(services, GetServiceName(container)) == services.end();
+        });
+    }
+
     std::ranges::sort(containers, {}, &models::ContainerInformation::Name);
     return containers;
 }

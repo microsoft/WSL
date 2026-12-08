@@ -89,6 +89,17 @@ WSLCComposeOperation::Request WSLCComposeOperation::CaptureRequest(const WSLCCom
         THROW_HR(E_INVALIDARG);
     }
 
+    THROW_HR_IF(E_POINTER, request.Services.Count != 0 && request.Services.Values == nullptr);
+    result.Services.reserve(request.Services.Count);
+    for (ULONG index = 0; index < request.Services.Count; ++index)
+    {
+        const auto* service = request.Services.Values[index];
+        THROW_HR_IF_NULL(E_POINTER, service);
+        THROW_HR_IF(E_INVALIDARG, *service == '\0');
+        THROW_HR_IF(E_INVALIDARG, std::ranges::find(result.Services, std::string_view{service}) != result.Services.end());
+        result.Services.emplace_back(service);
+    }
+
     return result;
 }
 
@@ -149,9 +160,17 @@ ComposeExecutionResult WSLCComposeOperation::RunOperation(std::string& projectKe
     switch (m_request.ProjectType)
     {
     case WSLCComposeProjectTypeDocuments:
+    {
         desiredProject = ComposeNormalizer::Normalize(*m_request.Documents, {});
         projectKey = desiredProject->ProjectName;
+        std::vector<std::string_view> services;
+        services.reserve(desiredProject->Containers.size());
+        std::ranges::transform(desiredProject->Containers, std::back_inserter(services), [](const auto& definition) {
+            return std::string_view{definition.ServiceName};
+        });
+        ValidateComposeServiceSelection(m_request.Services, services);
         break;
+    }
     case WSLCComposeProjectTypeProjectKey:
         projectKey = ComposeNormalizer::ValidateProjectKey(m_request.ProjectKey);
         break;
@@ -177,7 +196,7 @@ ComposeExecutionResult WSLCComposeOperation::RunOperation(std::string& projectKe
     }
 
     auto result = m_session.m_composeReconciler.Execute(
-        m_request.Action, desiredProject, projectKey, m_request.ActionOptions, m_cancellation, progressReporter, primaryError);
+        m_request.Action, desiredProject, projectKey, m_request.ActionOptions, m_request.Services, m_cancellation, progressReporter, primaryError);
     switch (m_request.Action)
     {
     case WSLCComposeActionUp:
@@ -262,7 +281,7 @@ void WSLCComposeOperation::ReportStreams(const ComposeExecutionResult& result, b
         return;
     }
 
-    // TODO: Align standalone attach with Docker Compose service selection and its error when no target is running.
+    // TODO: Report an error for standalone attach when no target is running.
     for (size_t index = 0; index < result.AffectedContainers.size(); ++index)
     {
         m_cancellation.Check();

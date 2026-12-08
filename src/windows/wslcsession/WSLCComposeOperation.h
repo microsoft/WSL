@@ -27,6 +27,7 @@ private:
         std::optional<ComposeDocuments> Documents;
         std::string ProjectKey;
         WSLCComposeActionOptions ActionOptions{};
+        std::vector<std::string> Services;
     };
 
     static Request CaptureRequest(const WSLCComposeOperationRequest& request);

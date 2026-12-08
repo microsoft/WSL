@@ -2692,7 +2692,7 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::ResolveComposeCo
 }
 
 std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeContainers(
-    const ComposeSpec& spec, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter)
+    const ComposeSpec& spec, bool reuseNetwork, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter)
 {
     // Record cancellation at checkpoints so cleanup follows the operation's failure cause.
     bool cancellationObserved = false;
@@ -2709,46 +2709,50 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeCon
     // Create a network for the compose session.
     // TODO: open an existing network instead of deleting.
 
-    if (progressReporter)
+    // Containers outside spec stay attached to a reused default network, so it must not be replaced.
+    if (!reuseNetwork)
     {
-        bool networkExists;
+        if (progressReporter)
         {
-            auto lease = AcquireLease();
-            DockerComposeResourceReader reader{m_runtime.Docker()};
-            networkExists = reader.InspectNetwork(networkName).has_value();
+            bool networkExists;
+            {
+                auto lease = AcquireLease();
+                DockerComposeResourceReader reader{m_runtime.Docker()};
+                networkExists = reader.InspectNetwork(networkName).has_value();
+            }
+
+            if (networkExists)
+            {
+                progressReporter("remove", networkName, 1, 1, "network");
+                checkCancelled();
+            }
         }
 
-        if (networkExists)
+        auto networkCleanup = DeleteNetworkImpl(networkName.c_str(), spec.ProjectName);
+        THROW_HR_IF_MSG(
+            networkCleanup,
+            FAILED(networkCleanup) && networkCleanup != WSLC_E_NETWORK_NOT_FOUND,
+            "Failed to delete network %hs",
+            networkName.c_str());
+
+        WSLCNetworkOptions networkOptions{};
+        networkOptions.Name = networkName.c_str();
+        const auto networkLabels = ComposeResourceIdentity::Labels(
+            {.ProjectName = spec.ProjectName, .Kind = ComposeResourceKind::Network, .LogicalName = "default"});
+        std::vector<WSLCLabel> networkLabelEntries;
+        for (const auto& [key, value] : networkLabels)
         {
-            progressReporter("remove", networkName, 1, 1, "network");
-            checkCancelled();
+            networkLabelEntries.push_back({.Key = key.c_str(), .Value = value.c_str()});
         }
+        networkOptions.Labels = networkLabelEntries.data();
+        networkOptions.LabelsCount = gsl::narrow<ULONG>(networkLabelEntries.size());
+        if (progressReporter)
+        {
+            progressReporter("create", networkName, 1, 1, "network");
+        }
+        checkCancelled();
+        THROW_IF_FAILED(CreateNetworkImpl(&networkOptions));
     }
-
-    auto networkCleanup = DeleteNetworkImpl(networkName.c_str(), spec.ProjectName);
-    THROW_HR_IF_MSG(
-        networkCleanup,
-        FAILED(networkCleanup) && networkCleanup != WSLC_E_NETWORK_NOT_FOUND,
-        "Failed to delete network %hs",
-        networkName.c_str());
-
-    WSLCNetworkOptions networkOptions{};
-    networkOptions.Name = networkName.c_str();
-    const auto networkLabels =
-        ComposeResourceIdentity::Labels({.ProjectName = spec.ProjectName, .Kind = ComposeResourceKind::Network, .LogicalName = "default"});
-    std::vector<WSLCLabel> networkLabelEntries;
-    for (const auto& [key, value] : networkLabels)
-    {
-        networkLabelEntries.push_back({.Key = key.c_str(), .Value = value.c_str()});
-    }
-    networkOptions.Labels = networkLabelEntries.data();
-    networkOptions.LabelsCount = gsl::narrow<ULONG>(networkLabelEntries.size());
-    if (progressReporter)
-    {
-        progressReporter("create", networkName, 1, 1, "network");
-    }
-    checkCancelled();
-    THROW_IF_FAILED(CreateNetworkImpl(&networkOptions));
 
     // Docker Compose can leave partial resources after interruption; labels support rediscovery on the next invocation.
     auto cleanup = wil::scope_exit([&] {
@@ -2762,7 +2766,10 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeCon
             LOG_IF_FAILED(container->DeleteImpl(WSLCDeleteFlagsForce));
         }
 
-        LOG_IF_FAILED(DeleteNetworkImpl(networkName.c_str(), spec.ProjectName));
+        if (!reuseNetwork)
+        {
+            LOG_IF_FAILED(DeleteNetworkImpl(networkName.c_str(), spec.ProjectName));
+        }
     });
 
     checkCancelled();

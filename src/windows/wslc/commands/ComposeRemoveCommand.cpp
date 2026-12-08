@@ -23,6 +23,13 @@ using namespace wsl::shared;
 
 namespace wsl::windows::wslc {
 
+std::vector<Argument> ComposeRemoveCommand::GetArguments() const
+{
+    return {
+        Argument::Create(ArgType::ComposeServices, {.Limit = Limit::Unlimited}),
+    };
+}
+
 std::wstring ComposeRemoveCommand::ShortDescription() const
 {
     return Localization::WSLCCLI_ComposeRemoveDesc();

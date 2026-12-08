@@ -397,6 +397,61 @@ services:
         RunWslc(std::format(L"compose -p {} attach", ProjectName)).Verify({.Stderr = L"", .ExitCode = 0});
     }
 
+    WSLC_TEST_METHOD(WSLCE2E_Compose_SelectedServiceLifecycle)
+    {
+        const auto projectDirectory = std::filesystem::current_path() / ProjectName;
+        auto directoryCleanup = SetupTestDirectory(projectDirectory);
+        auto resourceCleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { Cleanup(); });
+        const auto composePath = projectDirectory / L"compose.yaml";
+
+        WriteTestFileContent(
+            composePath,
+            std::format(
+                R"(
+services:
+  first:
+    container_name: {}
+    image: {}
+    command: ["/bin/sleep", "99999"]
+  second:
+    container_name: {}
+    image: {}
+    command: ["/bin/sleep", "99999"]
+)",
+                WideToMultiByte(ContainerName),
+                WideToMultiByte(AlpineTestImage().NameAndTag()),
+                WideToMultiByte(InactiveContainerName),
+                WideToMultiByte(AlpineTestImage().NameAndTag())));
+
+        RunWslc(std::format(L"compose -f \"{}\" create second", composePath.wstring()))
+            .Verify(
+                {.Stderr = std::format(L"Creating Network {}_default (1/1)\r\nCreating Container {} (1/1)\r\n", ProjectName, InactiveContainerName),
+                 .ExitCode = 0});
+
+        // The remaining service is created on the existing project network.
+        RunWslc(std::format(L"compose -f \"{}\" create first", composePath.wstring()))
+            .Verify({.Stderr = std::format(L"Creating Container {} (1/1)\r\n", ContainerName), .ExitCode = 0});
+
+        RunWslc(std::format(L"compose -p {} start first", ProjectName))
+            .Verify({.Stderr = std::format(L"Starting Container {} (1/1)\r\n", ContainerName), .ExitCode = 0});
+        VERIFY_IS_TRUE(InspectContainer(ContainerName).State.Running);
+        VERIFY_IS_FALSE(InspectContainer(InactiveContainerName).State.Running);
+
+        RunWslc(std::format(L"compose -p {} start second", ProjectName))
+            .Verify({.Stderr = std::format(L"Starting Container {} (1/1)\r\n", InactiveContainerName), .ExitCode = 0});
+        VerifyComposeProjectStatus(ProjectName, L"running(2)");
+
+        RunWslc(std::format(L"compose -p {} stop -t 0 first", ProjectName))
+            .Verify({.Stderr = std::format(L"Stopping Container {} (1/1)\r\n", ContainerName), .ExitCode = 0});
+        VERIFY_IS_FALSE(InspectContainer(ContainerName).State.Running);
+        VERIFY_IS_TRUE(InspectContainer(InactiveContainerName).State.Running);
+
+        auto result = RunWslc(std::format(L"compose -p {} stop missing", ProjectName));
+        result.Verify({.Stdout = L"", .ExitCode = 1});
+        VERIFY_IS_TRUE(result.StderrContainsSubstring(wsl::shared::Localization::MessageWslcComposeNoSuchService("missing")));
+        VERIFY_IS_TRUE(InspectContainer(InactiveContainerName).State.Running);
+    }
+
 private:
     static void Cleanup()
     {

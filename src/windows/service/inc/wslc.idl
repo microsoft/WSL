@@ -650,7 +650,7 @@ typedef struct _WSLCComposeDocumentCollection
 
 typedef struct _WSLCComposeProject
 {
-    // Documents supports every action; ProjectKey supports Start, Attach, and Stop.
+    // Documents supports every action; ProjectKey supports Start, Attach, Stop, and Remove.
     // ProjectKey is the exact normalized project name within the owning WSLC session.
     WSLCComposeProjectType Type;
 
@@ -699,6 +699,8 @@ typedef struct _WSLCComposeOperationRequest
     WSLCComposeAction Action;
     WSLCComposeProject Project;
     WSLCComposeActionOptions ActionOptions;
+    // Distinct, non-empty service names that restrict the action; an empty list selects every service.
+    WSLCStringArray Services;
 } WSLCComposeOperationRequest;
 
 typedef enum _WSLCComposeStatus
