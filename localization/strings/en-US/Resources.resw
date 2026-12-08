@@ -2860,6 +2860,10 @@ For privacy information about this product please visit https://aka.ms/privacy.<
     <value>no such service: {0}</value>
     <comment>{Locked="{0}"}Service names should not be translated</comment>
   </data>
+  <data name="MessageWslcComposeServiceNotRunning" xml:space="preserve">
+    <value>service "{0}" is not running</value>
+    <comment>{Locked="{0}"}Service names should not be translated</comment>
+  </data>
   <data name="MessageWslcComposeNetworkConflict" xml:space="preserve">
     <value>The network '{0}' already exists with missing, conflicting, or unsupported WSLC Compose labels.</value>
     <comment>{Locked="{0}"}Network names should not be translated</comment>

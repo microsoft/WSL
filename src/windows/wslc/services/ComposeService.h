@@ -44,9 +44,6 @@ struct ComposeService
         models::Session& session, const std::string& projectKey, bool all, const std::vector<std::string>& services = {});
     static std::string GetServiceName(const models::ContainerInformation& container);
 
-    // Fails with a user error when a selected service has no container in a nonempty project.
-    static void ValidateServices(models::Session& session, const std::string& projectKey, const std::vector<std::string>& services);
-
     // Returns the distinct service names of the containers, sorted.
     static std::vector<std::string> ListServices(const std::vector<models::ContainerInformation>& containers);
 };

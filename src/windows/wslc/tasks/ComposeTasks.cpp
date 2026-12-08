@@ -384,13 +384,9 @@ void GetComposeContainers::operator()(CLIExecutionContext& context) const
     auto& session = context.Data.Get<Data::Session>();
     const auto& project = context.Data.Get<Data::ComposeProject>();
 
-    // Document-backed selections are validated against the compose model while resolving the project key.
+    // Document-backed selections are validated against the compose model while resolving the project key. A project-key
+    // selection only filters by service label.
     const auto projectKey = ComposeService::ResolveProjectKey(context.Terminal, session, project, context.CreateCancelEvent());
-    if (std::holds_alternative<std::string>(project.Value) && !project.Services.empty())
-    {
-        ComposeService::ValidateServices(session, projectKey, project.Services);
-    }
-
     const bool all = context.Args.GetValue<ArgType::All>(m_allByDefault);
     context.Data.Add<Data::Containers>(ComposeService::ListContainers(session, projectKey, all, project.Services));
 }

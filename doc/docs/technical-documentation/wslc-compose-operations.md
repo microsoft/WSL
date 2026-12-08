@@ -78,12 +78,13 @@ fails the method with `E_INVALIDARG`. The CLI's `SERVICE...` positional argument
 removes duplicates before building the request.
 
 An unknown name fails execution with `E_INVALIDARG` and the localized message
-`no such service: <name>`. Document-backed requests, including `Validate`, check
-names against the normalized model before discovery. Project-key requests check
-names against the discovered `com.microsoft.wslc.compose.service` labels after
-discovery. The check is skipped when no project containers exist, so those
-requests keep their empty-project behavior, and when `Stop.AllowEmptyProject` is
-set, because cancellation cleanup can select services that were never created.
+`no such service: <name>`. Document-backed requests other than `Attach`,
+including `Validate`, check names against the normalized model before discovery.
+Project-key `Start` requests check names against the discovered
+`com.microsoft.wslc.compose.service` labels after discovery, skipping the check
+when no project containers exist. Other project-key requests only filter by
+service label, so an unknown name selects no containers; this lets a service
+removed from the model still be stopped or removed.
 
 Selection filters the discovered containers and the normalized model without
 changing their order, so results and progress keep resource-identity order and
@@ -93,9 +94,11 @@ expansion.
 `wslc compose attach` requires at least one `SERVICE` and attaches only to the
 first one; any further names are ignored. `wslc compose ps` takes `SERVICE...`
 and filters the listed containers client-side on the service label. A file-backed
-`ps` validates names through `Validate`; a project-key `ps` validates them
-against the labels of every project container, including stopped ones, and
-skips the check when the project has no containers.
+`ps` validates names through `Validate`; a project-key `ps` does not validate
+them, so an unknown name lists nothing. `Attach` never validates names; it fails
+with `WSLC_E_CONTAINER_NOT_RUNNING` and the localized message
+`service "<name>" is not running` when no container of the selected services is
+running.
 
 ## Actions and execution
 
@@ -111,9 +114,12 @@ skips the check when the project has no containers.
 
 `Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
 `LONG_MAX`. All other actions require `WSLCComposeActionOptionsTypeNone`.
-`Start`, `Attach`, and explicit `Stop` requests fail with `ERROR_NOT_FOUND` when
-no containers of the selected services match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an
-empty project succeeds under the same project lock as discovery and stopping.
+`Start` requests fail with `ERROR_NOT_FOUND` when no containers of the selected
+services match, and `Attach` requests without selected services fail the same way
+when the project has no containers. Explicit `Stop` requests fail with
+`ERROR_NOT_FOUND` only when the project has no containers. Cancellation cleanup
+sets `Stop.AllowEmptyProject` so an empty project succeeds under the same project
+lock as discovery and stopping.
 Stop attempts the remaining containers after a container stop failure and retains
 the first such failure and its error details. Cancellation can interrupt the loop
 but does not replace an earlier stop failure.

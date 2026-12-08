@@ -163,6 +163,12 @@ ComposeExecutionResult WSLCComposeOperation::RunOperation(std::string& projectKe
     {
         desiredProject = ComposeNormalizer::Normalize(*m_request.Documents, {});
         projectKey = desiredProject->ProjectName;
+        // Attach targets running containers by service label, so its selection is not checked against the model.
+        if (m_request.Action == WSLCComposeActionAttach)
+        {
+            break;
+        }
+
         std::vector<std::string_view> services;
         services.reserve(desiredProject->Containers.size());
         std::ranges::transform(desiredProject->Containers, std::back_inserter(services), [](const auto& definition) {
@@ -281,7 +287,6 @@ void WSLCComposeOperation::ReportStreams(const ComposeExecutionResult& result, b
         return;
     }
 
-    // TODO: Report an error for standalone attach when no target is running.
     for (size_t index = 0; index < result.AffectedContainers.size(); ++index)
     {
         m_cancellation.Check();

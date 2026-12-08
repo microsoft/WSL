@@ -41,10 +41,11 @@ ComposeExecutionResult ComposeReconciler::Execute(
     auto discovered = m_session.DiscoverComposeContainers(projectKey);
     cancellation.Check();
 
-    // Document-backed selections are validated against the normalized model before execution. Project-key selections
-    // are validated against discovered service labels; an interrupted Up's cleanup can select services it never created.
-    const bool allowEmptyProject = action == WSLCComposeActionStop && actionOptions.Value.Stop.AllowEmptyProject;
-    if (!desiredProject.has_value() && !services.empty() && !discovered.empty() && !allowEmptyProject)
+    // Document-backed selections are validated against the normalized model before execution. Only Start validates
+    // project-key selections against discovered service labels; other project-key actions select nothing for an
+    // unknown name, so a service removed from the model can still be stopped or removed.
+    const bool projectEmpty = discovered.empty();
+    if (action == WSLCComposeActionStart && !desiredProject.has_value() && !services.empty() && !projectEmpty)
     {
         std::vector<std::string_view> discoveredServices;
         discoveredServices.reserve(discovered.size());
@@ -103,12 +104,25 @@ ComposeExecutionResult ComposeReconciler::Execute(
         break;
 
     case WSLCComposeActionAttach:
+    {
         // Stream handoff follows final observation and release of the project lock.
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), containers.empty());
-        break;
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), containers.empty() && services.empty());
+        auto affectedContainers = ObserveContainers(containers);
+        const bool anyRunning =
+            std::ranges::any_of(affectedContainers, [](const auto& entry) { return entry.State == WslcContainerStateRunning; });
+        THROW_HR_WITH_USER_ERROR_IF(
+            WSLC_E_CONTAINER_NOT_RUNNING,
+            wsl::shared::Localization::MessageWslcComposeServiceNotRunning(services.front().c_str()),
+            !services.empty() && !anyRunning);
+
+        return {
+            .AffectedContainers = std::move(affectedContainers),
+            .Containers = std::move(containers),
+        };
+    }
 
     case WSLCComposeActionStop:
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), containers.empty() && !actionOptions.Value.Stop.AllowEmptyProject);
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), projectEmpty && !actionOptions.Value.Stop.AllowEmptyProject);
         Stop(containers, actionOptions.Value.Stop.TimeoutSeconds, cancellation, progressReporter, primaryError);
         break;
 
