@@ -522,11 +522,11 @@ OpenVmmVirtualMachineBackend::~OpenVmmVirtualMachineBackend() noexcept
     m_job.reset();
     for (const auto& [id, socket] : m_hostSockets)
     {
-        DeleteOwnedFile(socket.Path, m_processToken.get());
+        DeleteOwnedFile(socket.Path, m_processImpersonationToken.get());
     }
     if (m_fileSystemResources.DirectoryCreated)
     {
-        RemoveSocketDirectory(m_fileSystemResources.SocketDirectory, m_processToken.get());
+        RemoveSocketDirectory(m_fileSystemResources.SocketDirectory, m_processImpersonationToken.get());
     }
     if (m_crashDumpStagingDirectory)
     {
@@ -594,6 +594,8 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     const auto executable = wslutil::GetBasePath() / L"openvmm.exe";
 
     m_processToken = CreateProcessToken(Request.Identity.UserToken.get());
+    THROW_IF_WIN32_BOOL_FALSE(DuplicateTokenEx(
+        m_processToken.get(), MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenImpersonation, &m_processImpersonationToken));
     const bool processElevated = security::IsTokenElevated(m_processToken.get());
     const bool elevatedForOwner = processElevated && !security::IsTokenElevated(Request.Identity.UserToken.get());
 
@@ -643,7 +645,7 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         m_fileSystemResources.RpcSocketPath.parent_path(),
         processElevated ? std::wstring{L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"}
                         : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get()),
-        m_processToken.get());
+        m_processImpersonationToken.get());
 
     UniqueConfig config;
     THROW_IF_FAILED(WslOpenVmmCreateConfig(config.put()));
@@ -752,7 +754,7 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         TraceLoggingValue(GetProcessId(m_process.get()), "processId"),
         TraceLoggingValue(m_fileSystemResources.SocketDirectory.c_str(), "socketDirectory"));
     const auto startTimeMs = GetTickCount64();
-    const auto createResult = RunAsToken(m_processToken.get(), [&] {
+    const auto createResult = RunAsToken(m_processImpersonationToken.get(), [&] {
         return WslOpenVmmCreateVm(config.addressof(), m_fileSystemResources.RpcSocketPath.c_str(), c_rpcTimeoutMs, m_vm.put());
     });
     WSL_LOG(
@@ -1003,7 +1005,7 @@ VmGuestListener OpenVmmVirtualMachineBackend::CreateGuestListener(GuestServicePo
         TraceLoggingValue(Port.Value, "port"));
 
     const auto path = GetVsockListenerPath(m_fileSystemResources.VsockPath, Port);
-    auto listener = RunAsToken(m_processToken.get(), [&] {
+    auto listener = RunAsToken(m_processImpersonationToken.get(), [&] {
         VmGuestListener result;
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES);
 
@@ -1017,7 +1019,7 @@ VmGuestListener OpenVmmVirtualMachineBackend::CreateGuestListener(GuestServicePo
             bind(result.Socket.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR);
         auto bindCleanup = wil::scope_exit([&] {
             result.Socket.reset();
-            DeleteOwnedFile(path, m_processToken.get());
+            DeleteOwnedFile(path, m_processImpersonationToken.get());
         });
         result.SocketFile.reset(CreateFileW(
             path.c_str(),
@@ -1054,7 +1056,8 @@ wil::unique_socket OpenVmmVirtualMachineBackend::ConnectGuest(GuestServicePort P
     }
 
     const auto cancellationEvent = ExitHandle ? ExitHandle : m_exitEvent.get();
-    auto socket = RunAsToken(m_processToken.get(), [&] { return GetGuestConnector().Connect(Port.Value, cancellationEvent); });
+    auto socket =
+        RunAsToken(m_processImpersonationToken.get(), [&] { return GetGuestConnector().Connect(Port.Value, cancellationEvent); });
 
     WSL_LOG(
         "OpenVmmConnectGuestEnd",
@@ -1083,8 +1086,8 @@ std::optional<VmHostSocket> OpenVmmVirtualMachineBackend::CreateHostSocket(Guest
         {m_description.Identity, m_nextHostSocketId}, Port, m_fileSystemResources.SocketDirectory / std::format(L"h{:08x}", Port.Value)};
 
     // OpenVMM creates the socket file when it binds the listener, and fails if the file already exists.
-    DeleteOwnedFile(socket.Path, m_processToken.get());
-    auto deleteFile = wil::scope_exit([&] { DeleteOwnedFile(socket.Path, m_processToken.get()); });
+    DeleteOwnedFile(socket.Path, m_processImpersonationToken.get());
+    auto deleteFile = wil::scope_exit([&] { DeleteOwnedFile(socket.Path, m_processImpersonationToken.get()); });
     const auto result = WslOpenVmmVmAddHvSocketListener(m_vm.get(), socket.Path.c_str(), Port.Value);
     WSL_LOG(
         "OpenVmmCreateHostSocketEnd",
@@ -1121,7 +1124,7 @@ void OpenVmmVirtualMachineBackend::CloseHostSocket(VmHostSocketId Socket)
         TraceLoggingValue(socket->second.Port.Value, "port"),
         TraceLoggingHResult(result, "result"));
     THROW_IF_FAILED(result);
-    DeleteOwnedFile(socket->second.Path, m_processToken.get());
+    DeleteOwnedFile(socket->second.Path, m_processImpersonationToken.get());
     m_hostSockets.erase(socket);
 }
 
@@ -1458,7 +1461,7 @@ try
     // is closed once the call completes.
     auto closeRemoteDisk = CloseRemoteHandleOnExit(m_process.get(), remoteDisk);
     const auto instanceId = wsl::shared::string::GuidToString<wchar_t>(InstanceId, wsl::shared::string::GuidToStringFlags::None);
-    const auto result = RunAsToken(m_processToken.get(), [&] {
+    const auto result = RunAsToken(m_processImpersonationToken.get(), [&] {
         return WslOpenVmmVmAttachVirtioBlkHandle(
             m_vm.get(), instanceId.c_str(), Slot, static_cast<UINT64>(reinterpret_cast<ULONG_PTR>(remoteDisk)), ReadOnly);
     });
@@ -1496,7 +1499,7 @@ void OpenVmmVirtualMachineBackend::AddFileSystemShareLocked(const VmFileSystemSh
 
     // OpenVMM duplicates the token while adding the share, so this handle is closed once the call completes.
     auto closeRemoteToken = CloseRemoteHandleOnExit(m_process.get(), remoteToken);
-    const auto result = RunAsToken(m_processToken.get(), [&] {
+    const auto result = RunAsToken(m_processImpersonationToken.get(), [&] {
         return WslOpenVmmVmAddShare(
             m_vm.get(),
             guestAddress.Tag.c_str(),
