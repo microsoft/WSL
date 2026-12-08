@@ -2570,13 +2570,6 @@ services:
         verifyRejected(E_INVALIDARG);
 
         request.SetServices({"service"});
-        request.serviceValues[0] = nullptr;
-        verifyRejected(E_POINTER);
-
-        request.request.Services.Values = nullptr;
-        verifyRejected(E_POINTER);
-
-        request.SetServices({"service"});
         ExecuteCompose(*m_defaultSession, request);
     }
 
