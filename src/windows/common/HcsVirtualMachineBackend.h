@@ -217,6 +217,7 @@ private:
 
     VmConfiguration m_configuration;
     std::wstring m_vmIdString;
+    VmTerminationHandle m_terminationHandle;
     wil::shared_event m_terminatingEvent{wil::EventOptions::ManualReset};
     wil::shared_event m_exitEvent{wil::EventOptions::ManualReset};
     std::atomic<bool> m_exitReported{false};

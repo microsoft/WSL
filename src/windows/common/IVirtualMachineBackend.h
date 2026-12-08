@@ -421,6 +421,43 @@ struct VmNetworkAttachment
     VmNetworkConfiguration EffectiveConfiguration;
 };
 
+// Out-of-lock handle that can forcibly terminate a VM from any point in its lifecycle,
+// including during creation and boot, without taking session or backend locks.
+class VmTerminationHandle
+{
+public:
+    class Target
+    {
+    public:
+        virtual ~Target() noexcept = default;
+        virtual void ForceTerminate() = 0;
+    };
+
+    VmTerminationHandle() = default;
+    static VmTerminationHandle Create();
+
+    explicit operator bool() const noexcept;
+    bool IsTerminated() const noexcept;
+
+    // Forcibly terminates the attached VM, or cancels creation if called before Attach().
+    void ForceTerminate() const;
+
+    // Attaches a backend-owned Target. Returns false (without storing Target) if ForceTerminate()
+    // was already called.
+    bool Attach(std::shared_ptr<Target> Target) const;
+    void Detach() const noexcept;
+
+private:
+    struct State
+    {
+        wil::srwlock Lock;
+        _Guarded_by_(Lock) bool Terminated = false;
+        _Guarded_by_(Lock) std::shared_ptr<Target> AttachedTarget;
+    };
+
+    std::shared_ptr<State> m_state;
+};
+
 struct VmCreateRequest
 {
     VmInstanceId Identity;
@@ -434,6 +471,7 @@ struct VmCreateRequest
     std::vector<VmConsoleRequest> Consoles;
     std::optional<VmCrashCaptureRequest> CrashCapture;
     std::vector<VmNetworkAdapterRequest> NetworkAdapters;
+    VmTerminationHandle TerminationHandle;
 };
 
 struct VmDescription

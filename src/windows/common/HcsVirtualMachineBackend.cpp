@@ -32,6 +32,23 @@ namespace schema = wsl::windows::common::hcs;
 
 constexpr DWORD c_vmTerminateTimeout = 30 * 1000;
 
+class HcsTerminationTarget final : public VmTerminationHandle::Target
+{
+public:
+    explicit HcsTerminationTarget(std::wstring VmId) : m_vmId(std::move(VmId))
+    {
+    }
+
+    void ForceTerminate() override
+    {
+        auto computeSystem = schema::OpenComputeSystem(m_vmId.c_str(), GENERIC_ALL);
+        schema::TerminateComputeSystem(computeSystem.get());
+    }
+
+private:
+    std::wstring m_vmId;
+};
+
 template <typename... Visitors>
 struct Overloaded : Visitors...
 {
@@ -567,7 +584,16 @@ void HcsVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     // to attach them are undone even if creation fails.
     m_attachedDisks = std::move(bootDisks);
     m_nextDiskId = nextDiskId;
+    m_terminationHandle = Request.TerminationHandle;
+    if (m_terminationHandle)
+    {
+        THROW_HR_IF(E_ABORT, !m_terminationHandle.Attach(std::make_shared<HcsTerminationTarget>(id)));
+    }
     m_terminationSystem = schema::CreateComputeSystem(id.c_str(), settings.c_str());
+    if (m_terminationHandle.IsTerminated())
+    {
+        THROW_HR(E_ABORT);
+    }
     m_system = schema::OpenComputeSystem(id.c_str(), GENERIC_ALL);
     m_state = VmState::Created;
     m_runtimeId = wsl::windows::common::hcs::GetRuntimeId(m_system.get());
@@ -757,6 +783,7 @@ void HcsVirtualMachineBackend::Shutdown()
 
     system.reset();
     m_terminationSystem.reset();
+    m_terminationHandle.Detach();
 
     // Closing the system drains exit callbacks. If none arrived, publish completion with
     // the default Unknown reason rather than leaving termination waiters blocked.

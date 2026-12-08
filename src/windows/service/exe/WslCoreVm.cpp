@@ -100,7 +100,11 @@ WslCoreVm::WslCoreVm(_In_ wsl::core::Config&& VmConfig, _In_ InitializeDrvFsCall
 }
 
 std::unique_ptr<WslCoreVm> WslCoreVm::Create(
-    _In_ const wil::shared_handle& UserToken, _In_ wsl::core::Config&& VmConfig, _In_ const GUID& VmId, _In_ InitializeDrvFsCallback InitializeDrvFs)
+    _In_ const wil::shared_handle& UserToken,
+    _In_ wsl::core::Config&& VmConfig,
+    _In_ const GUID& VmId,
+    _In_ InitializeDrvFsCallback InitializeDrvFs,
+    _In_ VmTerminationHandle TerminationHandle)
 {
     THROW_HR_IF(E_INVALIDARG, !InitializeDrvFs);
 
@@ -113,7 +117,7 @@ std::unique_ptr<WslCoreVm> WslCoreVm::Create(
         WSL_LOG_TELEMETRY(
             "CreateVmBegin", PDT_ProductAndServicePerformance, TraceLoggingValue(VmId, "vmId"), CONFIG_TELEMETRY(newInstance->m_vmConfig));
 
-        newInstance->Initialize(VmId, UserToken);
+        newInstance->Initialize(VmId, UserToken, std::move(TerminationHandle));
 
         const auto timeToCreateVmMs = GetTickCount64() - startTimeMs;
         WSL_LOG_TELEMETRY(
@@ -163,7 +167,7 @@ std::unique_ptr<WslCoreVm> WslCoreVm::Create(
     return newInstance;
 }
 
-void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken)
+void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken, VmTerminationHandle TerminationHandle)
 {
     auto signalEarlyTermination = wil::scope_exit([&] { m_terminatingEvent.SetEvent(); });
     const auto backendKind = m_vmConfig.EnableOpenVmm ? BackendKind::OpenVmm : BackendKind::Hcs;
@@ -364,7 +368,7 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
 
     // Create the utility VM through the selected backend. WslCoreVm owns WSL protocol and
     // product policy; the backend owns the platform-specific virtual machine lifetime.
-    auto backendRequest = GenerateBackendRequest(VmId, backendKind);
+    auto backendRequest = GenerateBackendRequest(VmId, backendKind, std::move(TerminationHandle));
     {
         SlowOperationWatcher slowOperation{"CreateVirtualMachineBackend"};
         m_backend = CreateVirtualMachineBackend(backendKind, backendRequest);
@@ -1477,12 +1481,13 @@ PSID WslCoreVm::GetConsolePipeClientSid(BackendKind Backend)
     return Backend == BackendKind::OpenVmm ? &m_userSid.Sid : nullptr;
 }
 
-VmCreateRequest WslCoreVm::GenerateBackendRequest(const GUID& VmId, BackendKind Backend)
+VmCreateRequest WslCoreVm::GenerateBackendRequest(const GUID& VmId, BackendKind Backend, VmTerminationHandle TerminationHandle)
 {
     VmCreateRequest request{};
     request.Identity = {VmId, m_userToken};
     request.Owner = wsl::windows::common::wslutil::c_vmOwner;
     request.EnableTelemetry = m_vmConfig.EnableTelemetry;
+    request.TerminationHandle = std::move(TerminationHandle);
     request.Processor.Count = m_vmConfig.ProcessorCount;
     request.Processor.NestedVirtualization = m_vmConfig.EnableNestedVirtualization ? VmFeatureRequest::Preferred : VmFeatureRequest::Disabled;
     request.Processor.PerfmonPmu = m_vmConfig.EnableHardwarePerformanceCounters ? VmFeatureRequest::Preferred : VmFeatureRequest::Disabled;

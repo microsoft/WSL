@@ -50,6 +50,22 @@ void DestroyConfig(WslOpenVmmConfig* Config) noexcept
 
 using UniqueConfig = wil::unique_any<WslOpenVmmConfig*, decltype(&DestroyConfig), DestroyConfig>;
 
+class OpenVmmTerminationTarget final : public VmTerminationHandle::Target
+{
+public:
+    explicit OpenVmmTerminationTarget(wil::unique_handle Job) : m_job(std::move(Job))
+    {
+    }
+
+    void ForceTerminate() override
+    {
+        THROW_IF_WIN32_BOOL_FALSE(TerminateJobObject(m_job.get(), 1));
+    }
+
+private:
+    wil::unique_handle m_job;
+};
+
 template <typename Fn>
 decltype(auto) RunAsToken(HANDLE Token, Fn&& Operation)
 {
@@ -716,6 +732,14 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     }
 
     m_job = helpers::CreateKillOnCloseJob();
+    m_terminationHandle = Request.TerminationHandle;
+    if (m_terminationHandle)
+    {
+        wil::unique_handle terminationJob;
+        THROW_IF_WIN32_BOOL_FALSE(
+            DuplicateHandle(GetCurrentProcess(), m_job.get(), GetCurrentProcess(), &terminationJob, JOB_OBJECT_TERMINATE, FALSE, 0));
+        THROW_HR_IF(E_ABORT, !m_terminationHandle.Attach(std::make_shared<OpenVmmTerminationTarget>(std::move(terminationJob))));
+    }
     const auto commandLine =
         std::format(L"\"{}\" --rpc \"path={},transport=grpc\"", executable.native(), m_fileSystemResources.RpcSocketPath.native());
 
@@ -743,6 +767,10 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     THROW_IF_WIN32_BOOL_FALSE(SetHandleInformation(logPipeWrite.get(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT));
     process.SetStdHandles(input.get(), output.get(), logPipeWrite.get());
     m_process = process.Start();
+    if (m_terminationHandle.IsTerminated())
+    {
+        THROW_HR(E_ABORT);
+    }
     logPipeWrite.reset();
     m_processLogThread = std::thread(&OpenVmmVirtualMachineBackend::ReadProcessLog, this, std::move(logPipeRead));
     m_processExitWait.reset(CreateThreadpoolWait(&OpenVmmVirtualMachineBackend::OnProcessSignaled, this, nullptr));
@@ -972,6 +1000,13 @@ void OpenVmmVirtualMachineBackend::Terminate() noexcept
             }
         }
 
+        // Explicitly terminate the job before closing it in case a termination target holds a duplicate handle.
+        if (m_job && waitResult != WAIT_OBJECT_0)
+        {
+            LOG_IF_WIN32_BOOL_FALSE(TerminateJobObject(m_job.get(), 1));
+        }
+
+        m_terminationHandle.Detach();
         // The kill-on-close job handles partial initialization and failed or timed-out graceful shutdown.
         m_job.reset();
         if (m_processExitWait)

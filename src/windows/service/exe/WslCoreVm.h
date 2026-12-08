@@ -54,7 +54,11 @@ public:
     using InitializeDrvFsCallback = std::function<LX_INIT_DRVFS_MOUNT(HANDLE)>;
 
     static std::unique_ptr<WslCoreVm> Create(
-        _In_ const wil::shared_handle& UserToken, _In_ wsl::core::Config&& VmConfig, _In_ const GUID& VmId, _In_ InitializeDrvFsCallback InitializeDrvFs);
+        _In_ const wil::shared_handle& UserToken,
+        _In_ wsl::core::Config&& VmConfig,
+        _In_ const GUID& VmId,
+        _In_ InitializeDrvFsCallback InitializeDrvFs,
+        _In_ VmTerminationHandle TerminationHandle = {});
 
     ~WslCoreVm() noexcept;
 
@@ -180,7 +184,7 @@ private:
     _Requires_lock_held_(m_guestDeviceLock)
     std::optional<VmFileSystemShare> FindVirtioFsShare(_In_ PCWSTR Tag, _In_ std::optional<bool> Admin = {}) const;
 
-    VmCreateRequest GenerateBackendRequest(const GUID& VmId, BackendKind Backend);
+    VmCreateRequest GenerateBackendRequest(const GUID& VmId, BackendKind Backend, VmTerminationHandle TerminationHandle);
 
     PSID GetConsolePipeClientSid(BackendKind Backend);
 
@@ -194,7 +198,7 @@ private:
 
     static std::pair<int, LX_MINI_MOUNT_STEP> GetMountResult(_In_ wsl::shared::SocketChannel& Channel);
 
-    void Initialize(const GUID& VmId, const wil::shared_handle& UserToken);
+    void Initialize(const GUID& VmId, const wil::shared_handle& UserToken, VmTerminationHandle TerminationHandle);
 
     void InitializeGuest();
 

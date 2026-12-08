@@ -2299,17 +2299,17 @@ HRESULT LxssUserSessionImpl::Shutdown(_In_ bool PreventNewInstances, ShutdownBeh
         auto resetVmTerminationCallback = wil::scope_exit([&]() { m_suppressVmTerminationCallback.store(false); });
 
         auto forceTerminate = [this]() {
-            auto vmId = m_vmId.load();
-            if (!IsEqualGUID(vmId, GUID_NULL))
+            VmTerminationHandle terminationHandle;
             {
-                auto vmIdStr = wsl::shared::string::GuidToString<wchar_t>(vmId, wsl::shared::string::GuidToStringFlags::Uppercase);
+                auto lock = m_vmTerminationLock.lock_shared();
+                terminationHandle = m_vmTerminationHandle;
+            }
 
+            if (terminationHandle)
+            {
                 m_suppressVmTerminationCallback.store(true);
 
-                auto result = wil::ResultFromException([&]() {
-                    auto computeSystem = wsl::windows::common::hcs::OpenComputeSystem(vmIdStr.c_str(), GENERIC_ALL);
-                    wsl::windows::common::hcs::TerminateComputeSystem(computeSystem.get());
-                });
+                auto result = wil::ResultFromException([&]() { terminationHandle.ForceTerminate(); });
 
                 WSL_LOG("ForceTerminateVm", TraceLoggingValue(result, "Result"));
             }
@@ -3186,7 +3186,15 @@ void LxssUserSessionImpl::_CreateVm()
         GUID vmId{};
         THROW_IF_FAILED(CoCreateGuid(&vmId));
 
-        m_vmId.store(vmId);
+        auto terminationHandle = VmTerminationHandle::Create();
+        {
+            auto lock = m_vmTerminationLock.lock_exclusive();
+            m_vmTerminationHandle = terminationHandle;
+        }
+        auto clearTerminationHandle = wil::scope_exit([this]() {
+            auto lock = m_vmTerminationLock.lock_exclusive();
+            m_vmTerminationHandle = {};
+        });
 
         const auto weakSession = weak_from_this();
         auto initializeDrvFs = [weakSession, vmId](HANDLE userToken) noexcept {
@@ -3194,7 +3202,8 @@ void LxssUserSessionImpl::_CreateVm()
         };
 
         // Create the utility VM and register for callbacks.
-        m_utilityVm = WslCoreVm::Create(m_userToken, std::move(config), vmId, std::move(initializeDrvFs));
+        m_utilityVm = WslCoreVm::Create(m_userToken, std::move(config), vmId, std::move(initializeDrvFs), std::move(terminationHandle));
+        clearTerminationHandle.release();
 
         if (const auto tracker = m_httpProxyStateTracker)
         {
@@ -4296,7 +4305,10 @@ void LxssUserSessionImpl::_VmTerminate()
     }
 
     m_utilityVm.reset();
-    m_vmId.store(GUID_NULL);
+    {
+        auto lock = m_vmTerminationLock.lock_exclusive();
+        m_vmTerminationHandle = {};
+    }
 
     // VM teardown cancels exit callbacks, so complete any remaining waiters after the VM has released its resources.
     for (const auto& termination : m_pidTerminations)

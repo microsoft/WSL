@@ -858,10 +858,11 @@ private:
 
     /// <summary>
     /// The running utility vm for WSL2 distributions.
-    ///
+    /// </summary>
     _Guarded_by_(m_instanceLock) std::unique_ptr<WslCoreVm> m_utilityVm;
 
-    std::atomic<GUID> m_vmId{GUID_NULL};
+    wil::srwlock m_vmTerminationLock;
+    _Guarded_by_(m_vmTerminationLock) VmTerminationHandle m_vmTerminationHandle;
 
     /// <summary>
     /// True when the VM termination callback should not perform session cleanup.

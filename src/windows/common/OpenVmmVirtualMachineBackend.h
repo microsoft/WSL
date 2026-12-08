@@ -156,6 +156,7 @@ private:
     wil::unique_handle m_processImpersonationToken;
     wil::unique_handle m_process;
     wil::unique_handle m_job;
+    VmTerminationHandle m_terminationHandle;
     std::thread m_processLogThread;
     wil::unique_threadpool_wait m_processExitWait;
     SessionFileSystemResources m_fileSystemResources;
