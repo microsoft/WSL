@@ -495,6 +495,7 @@ try
         auto lock = m_devicesLock.lock_exclusive();
         if (!m_devicesShutdown)
         {
+            auto impersonation = wil::CoImpersonateClient();
             wil::unique_handle process(OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, ProcessId));
             LOG_LAST_ERROR_IF_MSG(!process, "Failed to open device host process %u for job assignment", ProcessId);
             if (process)
