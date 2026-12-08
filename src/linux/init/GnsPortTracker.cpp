@@ -295,7 +295,7 @@ void GnsPortTracker::ReconcileAllocatedPorts(const ActivePorts& Ports, Clock::ti
                         it->first.Port,
                         it->first.Protocol,
                         c_deallocate_retry_delay.count());
-                    it->second = Timestamp + c_deallocate_retry_delay;
+                    it->second = Clock::now() + c_deallocate_retry_delay;
                     ++it;
                     continue;
                 }
