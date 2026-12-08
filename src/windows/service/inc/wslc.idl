@@ -392,9 +392,10 @@ typedef struct _WSLCContainerEntry
     // by the caller. Any of them may be null when the container reports no value.
     [string] LPSTR Command;
     [string] LPSTR Status;
-    [string] LPSTR Labels;
     [string] LPSTR Networks;
     [string] LPSTR Mounts;
+    [unique, size_is(LabelsCount)] WSLCLabelInformation* Labels;
+    ULONG LabelsCount;
     WSLCContainerId Id;
     LONGLONG StateChangedAt;
     LONGLONG CreatedAt;

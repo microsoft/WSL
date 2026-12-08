@@ -2796,6 +2796,16 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   <data name="WSLCCLI_ComposeNoStoppedContainers" xml:space="preserve">
     <value>No stopped containers</value>
   </data>
+  <data name="WSLCCLI_ComposePsDesc" xml:space="preserve">
+    <value>List containers in a compose session.</value>
+  </data>
+  <data name="WSLCCLI_ComposePsLongDesc" xml:space="preserve">
+    <value>List the containers in a compose session. Only running containers are shown unless --all is specified.</value>
+    <comment>{Locked="--all "}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="WSLCCLI_ComposeServicesArgDescription" xml:space="preserve">
+    <value>Display services</value>
+  </data>
   <data name="WSLCCLI_ComposeFileArgDescription" xml:space="preserve">
     <value>Compose configuration files</value>
   </data>
@@ -4231,6 +4241,10 @@ On first run, creates the file with all settings commented out at their defaults
   <data name="WSLCCLI_TableHeaderImage" xml:space="preserve">
     <value>IMAGE</value>
     <comment>"Image" means a container image, as in Docker, not a picture or photo.</comment>
+  </data>
+  <data name="WSLCCLI_TableHeaderService" xml:space="preserve">
+    <value>SERVICE</value>
+    <comment>A compose service name.</comment>
   </data>
   <data name="WSLCCLI_TableHeaderCreated" xml:space="preserve">
     <value>CREATED</value>

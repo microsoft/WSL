@@ -14,9 +14,19 @@ inline void FreeContainerEntryStrings(_Inout_ WSLCContainerEntry* Entry)
 {
     CoTaskMemFree(Entry->Command);
     CoTaskMemFree(Entry->Status);
-    CoTaskMemFree(Entry->Labels);
     CoTaskMemFree(Entry->Networks);
     CoTaskMemFree(Entry->Mounts);
+
+    if (Entry->Labels != nullptr)
+    {
+        for (ULONG i = 0; i < Entry->LabelsCount; ++i)
+        {
+            CoTaskMemFree(Entry->Labels[i].Key);
+            CoTaskMemFree(Entry->Labels[i].Value);
+        }
+
+        CoTaskMemFree(Entry->Labels);
+    }
 }
 
 // Owns both the entry array and the per-entry strings. Callers of ListContainers should use this
