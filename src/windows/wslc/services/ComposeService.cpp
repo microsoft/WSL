@@ -586,28 +586,22 @@ int ComposeService::Logs(models::Session& session, const std::vector<models::Con
         io.AddHandle(std::make_unique<common::io::LineBasedReadHandle>(
             stdoutHandle.Release(),
             [prefix, writeLine](const gsl::span<char>& line) { writeLine(GetStdHandle(STD_OUTPUT_HANDLE), prefix, line); },
-            false,
-            true));
+            common::io::LineBasedReadFlags::PreserveEmptyLines));
 
         if (!stderrHandle.Empty()) // This handle is only used for non-tty containers.
         {
             io.AddHandle(std::make_unique<common::io::LineBasedReadHandle>(
                 stderrHandle.Release(),
                 [prefix, writeLine](const gsl::span<char>& line) { writeLine(GetStdHandle(STD_ERROR_HANDLE), prefix, line); },
-                false,
-                true));
+                common::io::LineBasedReadFlags::PreserveEmptyLines));
         }
     }
 
-    if (cancelEvent != nullptr)
-    {
-        io.AddHandle(
-            std::make_unique<common::io::EventHandle>(cancelEvent),
-            common::io::MultiHandleWait::CancelOnCompleted | common::io::MultiHandleWait::NeedNotComplete);
-    }
+    io.AddHandle(
+        std::make_unique<common::io::EventHandle>(cancelEvent),
+        common::io::MultiHandleWait::CancelOnCompleted | common::io::MultiHandleWait::NeedNotComplete);
 
-    io.Run({});
-    return IsCancellationRequested(cancelEvent) ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : 0;
+    return io.Run({}) ? 0 : HRESULT_FROM_WIN32(ERROR_CANCELLED);
 }
 
 } // namespace wsl::windows::wslc::services

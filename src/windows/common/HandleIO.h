@@ -186,14 +186,22 @@ private:
     char AcceptBuffer[2 * sizeof(SOCKADDR_STORAGE)];
 };
 
+enum class LineBasedReadFlags
+{
+    None = 0,
+    Crlf = 1,
+    PreserveEmptyLines = 2, // Empty lines are skipped unless set.
+};
+
+DEFINE_ENUM_FLAG_OPERATORS(LineBasedReadFlags);
+
 class LineBasedReadHandle : public ReadHandle
 {
 public:
     NON_COPYABLE(LineBasedReadHandle);
     NON_MOVABLE(LineBasedReadHandle);
 
-    // Empty lines are skipped unless PreserveEmptyLines is set.
-    LineBasedReadHandle(HandleWrapper&& Handle, std::function<void(const gsl::span<char>& Buffer)>&& OnLine, bool Crlf, bool PreserveEmptyLines = false);
+    LineBasedReadHandle(HandleWrapper&& Handle, std::function<void(const gsl::span<char>& Buffer)>&& OnLine, LineBasedReadFlags Flags = LineBasedReadFlags::None);
     ~LineBasedReadHandle();
 
 private:

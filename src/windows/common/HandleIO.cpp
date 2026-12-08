@@ -548,11 +548,11 @@ HANDLE AcceptHandle::GetHandle() const
 
 // LineBasedReadHandle
 
-LineBasedReadHandle::LineBasedReadHandle(HandleWrapper&& Handle, std::function<void(const gsl::span<char>& Line)>&& OnLine, bool Crlf, bool PreserveEmptyLines) :
+LineBasedReadHandle::LineBasedReadHandle(HandleWrapper&& Handle, std::function<void(const gsl::span<char>& Line)>&& OnLine, LineBasedReadFlags Flags) :
     ReadHandle(std::move(Handle), [this](const gsl::span<char>& Buffer) { OnRead(Buffer); }),
     OnLine(OnLine),
-    Crlf(Crlf),
-    PreserveEmptyLines(PreserveEmptyLines)
+    Crlf(WI_IsFlagSet(Flags, LineBasedReadFlags::Crlf)),
+    PreserveEmptyLines(WI_IsFlagSet(Flags, LineBasedReadFlags::PreserveEmptyLines))
 {
 }
 
