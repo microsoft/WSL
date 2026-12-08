@@ -1164,12 +1164,12 @@ class WSLCCLIExecutionUnitTests
         SCOPED_TEMP_DIRECTORY(directory);
         directory.AddFile(L"compose.yml");
 
-        auto project =
-            ResolveProject({L"compose", L"-p", L"proj", L"attach"}, task::ComposeProjectSelection::NamePreferred, directory.Path());
+        auto project = ResolveProject(
+            {L"compose", L"-p", L"proj", L"attach", L"web"}, task::ComposeProjectSelection::NamePreferred, directory.Path());
         VERIFY_ARE_EQUAL(std::string{"proj"}, std::get<std::string>(project.Value));
 
         project = ResolveProject(
-            {L"compose", L"-p", L"proj", L"-f", L"compose.yml", L"attach"},
+            {L"compose", L"-p", L"proj", L"-f", L"compose.yml", L"attach", L"web"},
             task::ComposeProjectSelection::NamePreferred,
             directory.Path());
         VERIFY_ARE_EQUAL(std::string{"proj"}, std::get<std::string>(project.Value));
@@ -1187,7 +1187,8 @@ class WSLCCLIExecutionUnitTests
         project = ResolveProject({L"compose", L"-p", L"proj", L"up"}, task::ComposeProjectSelection::Files, directory.Path());
         VERIFY_ARE_EQUAL(std::string{"proj"}, ProjectFiles(project).ProjectName.value());
 
-        project = ResolveProject({L"compose", L"-p", L"", L"attach"}, task::ComposeProjectSelection::NamePreferred, directory.Path());
+        project =
+            ResolveProject({L"compose", L"-p", L"", L"attach", L"web"}, task::ComposeProjectSelection::NamePreferred, directory.Path());
         VERIFY_IS_FALSE(ProjectFiles(project).ProjectName.has_value());
     }
 
