@@ -14,6 +14,7 @@ Abstract:
 
 #include "precomp.h"
 #include "filesystem.hpp"
+#include <charconv>
 #include <set>
 
 #define FULL_PATH_PREFIX L"\\\\?\\"
@@ -1303,7 +1304,8 @@ void SkipTarData(HANDLE Archive, uint64_t Size)
     THROW_LAST_ERROR_IF(!SetFilePointerEx(Archive, distance, nullptr, FILE_CURRENT));
 }
 
-// When a key repeats, the last record wins.
+// When a key repeats, the last record wins. A malformed header is rejected so that validation never reads a different
+// record than tar.exe does.
 std::optional<std::string> FindPaxRecord(const std::vector<char>& Data, std::string_view Key)
 {
     std::string_view remaining(Data.data(), Data.size());
@@ -1312,28 +1314,19 @@ std::optional<std::string> FindPaxRecord(const std::vector<char>& Data, std::str
     while (position < remaining.size())
     {
         const auto space = remaining.find(' ', position);
-        if (space == std::string_view::npos)
-        {
-            break;
-        }
+        THROW_HR_IF_MSG(E_FAIL, space == std::string_view::npos, "Archive pax record at offset %zu has no length", position);
 
         const auto lengthField = remaining.substr(position, space - position);
-        if (lengthField.find_first_not_of("0123456789") != std::string_view::npos)
-        {
-            break;
-        }
-
         size_t length = 0;
-        for (const char digit : lengthField)
-        {
-            length = (length * 10) + (digit - '0');
-        }
+        const auto [end, error] = std::from_chars(lengthField.data(), lengthField.data() + lengthField.size(), length);
 
         // The record has to hold at least its own length field, the space, and the trailing newline.
-        if (length <= lengthField.size() + 2 || (position + length) > remaining.size())
-        {
-            break;
-        }
+        THROW_HR_IF_MSG(
+            E_FAIL,
+            error != std::errc{} || end != lengthField.data() + lengthField.size() || length <= lengthField.size() + 2 ||
+                length > remaining.size() - position || remaining[position + length - 1] != '\n',
+            "Archive pax record at offset %zu is malformed",
+            position);
 
         const auto record = remaining.substr(space + 1, (position + length) - space - 2);
         if (record.size() > Key.size() && record.starts_with(Key) && record[Key.size()] == '=')
@@ -1427,7 +1420,7 @@ void ValidateHardLinkTarget(const std::string& Name, const std::string& Target, 
 
         THROW_HR_IF_MSG(
             E_FAIL,
-            index < (components.size() - 1) && Symlinks.contains(path),
+            Symlinks.contains(path),
             "Archive hard link '%hs' targets '%hs' through the link '%hs'",
             Name.c_str(),
             Target.c_str(),

@@ -119,7 +119,13 @@ public:
             content += std::to_string(length) + record;
         }
 
-        AddEntry("PaxHeader", 'x', content, {});
+        return AddPaxHeader(content);
+    }
+
+    // Adds a pax extended header with the given body, which applies to the next entry.
+    TarBuilder& AddPaxHeader(std::string_view Content)
+    {
+        AddEntry("PaxHeader", 'x', Content, {});
         return *this;
     }
 
@@ -232,12 +238,17 @@ void VerifyExtractionThrows(const std::function<void()>& Extraction)
 }
 
 // The message comes from archive validation, so tar.exe never saw the archive and the result does not depend on its version.
+void VerifyRejectedByValidation(const std::function<void()>& Extraction, std::wstring_view MessagePrefix)
+{
+    VERIFY_THROWS_SPECIFIC(Extraction(), wil::ResultException, [&](const wil::ResultException& e) {
+        const auto* message = e.GetFailureInfo().pszMessage;
+        return e.GetErrorCode() == E_FAIL && message != nullptr && std::wstring_view{message}.starts_with(MessagePrefix);
+    });
+}
+
 void VerifyHardLinkRejected(const std::function<void()>& Extraction)
 {
-    VERIFY_THROWS_SPECIFIC(Extraction(), wil::ResultException, [](const wil::ResultException& e) {
-        const auto* message = e.GetFailureInfo().pszMessage;
-        return e.GetErrorCode() == E_FAIL && message != nullptr && std::wstring_view{message}.starts_with(L"Archive hard link");
-    });
+    VerifyRejectedByValidation(Extraction, L"Archive hard link");
 }
 
 } // namespace
@@ -734,6 +745,10 @@ class FilesystemUnitTests
                 .AddFile("link", "overwritten"),
             TarBuilder().AddHardLink("link", ".. /../outside/victim.txt").AddFile("link", "overwritten"),
             TarBuilder().AddSymlink("dir", "../../outside").AddHardLink("link", "DIR/victim.txt").AddFile("link", "overwritten"),
+            TarBuilder()
+                .AddSymlink("pivot", "../../outside/victim.txt")
+                .AddPaxRecord("comment", "x")
+                .AddHardLink("link", "pivot", "written by the guest\n"),
         };
 
         for (const auto& archive : archives)
@@ -742,6 +757,29 @@ class FilesystemUnitTests
         }
 
         VERIFY_ARE_EQUAL(std::string{"original"}, ReadFileContent(outside / L"victim.txt"));
+    }
+
+    TEST_METHOD(ExtractArchiveInto_MalformedPaxHeaderIsRejected)
+    {
+        const StagingDirectory root(std::filesystem::temp_directory_path());
+        const auto destination = root.Path() / L"destination";
+
+        // The second length wraps the parse offset back to the start of the header.
+        const std::string_view headers[] = {
+            "17 path=safe.txt\n18446744073709551599 x\n",
+            "x path=safe.txt\n",
+            "17 path=safe.txt!",
+            "path=safe.txt\n",
+        };
+
+        for (const auto header : headers)
+        {
+            VerifyRejectedByValidation(
+                [&] {
+                    ExtractArchiveInto(destination, std::nullopt, TarBuilder().AddPaxHeader(header).AddFile("file", "content").Writer());
+                },
+                L"Archive pax record");
+        }
     }
 
     TEST_METHOD(ExtractArchiveInto_HardLinkToEarlierEntryIsExtracted)
