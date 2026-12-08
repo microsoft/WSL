@@ -450,18 +450,15 @@ services:
         ps.Verify({.Stderr = L"", .ExitCode = 0});
         VERIFY_ARE_EQUAL(std::vector<std::wstring>{L"second"}, ps.GetStdoutLines());
 
-        ps = RunWslc(std::format(L"compose -p {} ps missing", ProjectName));
-        ps.Verify({.Stdout = L"", .ExitCode = 1});
-        VERIFY_IS_TRUE(ps.StderrContainsSubstring(wsl::shared::Localization::MessageWslcComposeNoSuchService("missing")));
+        // A project-key selection filters by service label, so an unknown service matches nothing.
+        RunWslc(std::format(L"compose -p {} ps --services missing", ProjectName)).Verify({.Stdout = L"", .Stderr = L"", .ExitCode = 0});
 
         RunWslc(std::format(L"compose -p {} stop -t 0 first", ProjectName))
             .Verify({.Stderr = std::format(L"Stopping Container {} (1/1)\r\n", ContainerName), .ExitCode = 0});
         VERIFY_IS_FALSE(InspectContainer(ContainerName).State.Running);
         VERIFY_IS_TRUE(InspectContainer(InactiveContainerName).State.Running);
 
-        auto result = RunWslc(std::format(L"compose -p {} stop missing", ProjectName));
-        result.Verify({.Stdout = L"", .ExitCode = 1});
-        VERIFY_IS_TRUE(result.StderrContainsSubstring(wsl::shared::Localization::MessageWslcComposeNoSuchService("missing")));
+        RunWslc(std::format(L"compose -p {} stop missing", ProjectName)).Verify({.Stdout = L"", .Stderr = L"", .ExitCode = 0});
         VERIFY_IS_TRUE(InspectContainer(InactiveContainerName).State.Running);
     }
 
