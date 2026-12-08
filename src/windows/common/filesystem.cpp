@@ -1329,9 +1329,17 @@ std::optional<std::string> FindPaxRecord(const std::vector<char>& Data, std::str
             position);
 
         const auto record = remaining.substr(space + 1, (position + length) - space - 2);
-        if (record.size() > Key.size() && record.starts_with(Key) && record[Key.size()] == '=')
+        const auto equals = record.find('=');
+        THROW_HR_IF_MSG(E_FAIL, equals == std::string_view::npos || equals == 0, "Archive pax record at offset %zu has no key", position);
+
+        if (record.substr(0, equals) == Key)
         {
-            value = std::string(record.substr(Key.size() + 1));
+            // tar.exe reads the value as a NUL-terminated string, so a NUL would hide the rest from validation.
+            const auto recordValue = record.substr(equals + 1);
+            THROW_HR_IF_MSG(
+                E_FAIL, recordValue.find('\0') != std::string_view::npos, "Archive pax record at offset %zu contains a NUL", position);
+
+            value = std::string(recordValue);
         }
 
         position += length;
@@ -1435,6 +1443,14 @@ ArchiveEntries ValidateArchiveEntries(HANDLE Archive)
     std::optional<std::string> overrideLinkName;
     ArchiveEntries entries;
 
+    // An empty name from metadata leaves the name in the entry's own header in effect.
+    const auto setOverride = [](std::optional<std::string>& Override, std::optional<std::string>&& Value) {
+        if (Value.has_value() && !Value->empty())
+        {
+            Override = std::move(Value);
+        }
+    };
+
     for (;;)
     {
         TarHeader header{};
@@ -1456,30 +1472,22 @@ ArchiveEntries ValidateArchiveEntries(HANDLE Archive)
         if (header.TypeFlag == c_tarTypeLongName)
         {
             const auto data = ReadTarData(Archive, size);
-            overrideName = TarFieldToString(data.data(), data.size());
+            setOverride(overrideName, TarFieldToString(data.data(), data.size()));
             continue;
         }
 
         if (header.TypeFlag == c_tarTypeLongLinkName)
         {
             const auto data = ReadTarData(Archive, size);
-            overrideLinkName = TarFieldToString(data.data(), data.size());
+            setOverride(overrideLinkName, TarFieldToString(data.data(), data.size()));
             continue;
         }
 
         if (header.TypeFlag == c_tarTypePaxExtended || header.TypeFlag == c_tarTypePaxExtendedAlternate)
         {
             const auto data = ReadTarData(Archive, size);
-            if (auto path = FindPaxRecord(data, "path"); path.has_value())
-            {
-                overrideName = std::move(path);
-            }
-
-            if (auto linkPath = FindPaxRecord(data, "linkpath"); linkPath.has_value())
-            {
-                overrideLinkName = std::move(linkPath);
-            }
-
+            setOverride(overrideName, FindPaxRecord(data, "path"));
+            setOverride(overrideLinkName, FindPaxRecord(data, "linkpath"));
             continue;
         }
 
@@ -1506,8 +1514,9 @@ ArchiveEntries ValidateArchiveEntries(HANDLE Archive)
             }
         }
 
+        const bool linkNameFromMetadata = overrideLinkName.has_value();
         std::string linkName;
-        if (overrideLinkName.has_value())
+        if (linkNameFromMetadata)
         {
             linkName = std::move(*overrideLinkName);
             overrideLinkName.reset();
@@ -1547,7 +1556,8 @@ ArchiveEntries ValidateArchiveEntries(HANDLE Archive)
                 components[index].c_str());
         }
 
-        if (header.TypeFlag == c_tarTypeHardLink)
+        // Some tar.exe versions turn any entry other than a symlink into a hard link when metadata gives it a link target.
+        if (header.TypeFlag == c_tarTypeHardLink || (linkNameFromMetadata && header.TypeFlag != c_tarTypeSymlink))
         {
             ValidateHardLinkTarget(name, linkName, symlinks);
         }

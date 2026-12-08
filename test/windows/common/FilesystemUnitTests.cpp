@@ -749,6 +749,9 @@ class FilesystemUnitTests
                 .AddSymlink("pivot", "../../outside/victim.txt")
                 .AddPaxRecord("comment", "x")
                 .AddHardLink("link", "pivot", "written by the guest\n"),
+            TarBuilder().AddPaxRecord("path", "").AddHardLink("report.txt", "../../outside/victim.txt", "written by the guest\n"),
+            TarBuilder().AddPaxRecord("linkpath", "../../outside/victim.txt").AddFile("report.txt", "written by the guest\n"),
+            TarBuilder().AddLongLinkTarget("../../outside/victim.txt").AddFile("report.txt", "written by the guest\n"),
         };
 
         for (const auto& archive : archives)
@@ -764,12 +767,18 @@ class FilesystemUnitTests
         const StagingDirectory root(std::filesystem::temp_directory_path());
         const auto destination = root.Path() / L"destination";
 
+        using namespace std::string_view_literals;
+
         // The second length wraps the parse offset back to the start of the header.
         const std::string_view headers[] = {
             "17 path=safe.txt\n18446744073709551599 x\n",
             "x path=safe.txt\n",
             "17 path=safe.txt!",
             "path=safe.txt\n",
+            "5 xx\n17 path=safe.txt\n",
+            "6 =xx\n17 path=safe.txt\n",
+            "15 path=safe\0x\n"sv,
+            "20 linkpath=pivot\0x\n"sv,
         };
 
         for (const auto header : headers)
