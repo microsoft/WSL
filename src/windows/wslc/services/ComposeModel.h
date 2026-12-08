@@ -34,6 +34,8 @@ struct ComposeProjectFiles
 struct ComposeProject
 {
     std::variant<ComposeProjectFiles, std::string> Value;
+    // Distinct service names that restrict the operation; empty selects every service.
+    std::vector<std::string> Services;
 };
 
 struct ComposeProjectInformation

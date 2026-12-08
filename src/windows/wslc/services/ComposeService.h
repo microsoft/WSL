@@ -33,6 +33,7 @@ struct ComposeService
     static int Attach(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent);
     static void Stop(Terminal& terminal, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent);
     static void Remove(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent);
-    static void ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey);
+    // A nonempty services list restricts the kill to those services' running containers.
+    static void ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey, const std::vector<std::string>& services = {});
 };
 } // namespace wsl::windows::wslc::services

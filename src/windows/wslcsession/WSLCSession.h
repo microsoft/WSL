@@ -437,9 +437,10 @@ private:
     void RecoverExistingNetworks();
     std::vector<common::docker_schema::ContainerInfo> ListDockerContainers(
         bool all, int limit, const std::map<std::string, std::vector<std::string>>& filters, bool size = false);
-    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> DiscoverComposeContainers(std::string_view projectKey);
+    std::vector<ComposeDiscoveredContainer> DiscoverComposeContainers(std::string_view projectKey);
+    // reuseNetwork keeps an existing default network for containers outside spec; otherwise the network is replaced.
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> CreateComposeContainers(
-        const ComposeSpec& spec, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
+        const ComposeSpec& spec, bool reuseNetwork, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
 
     // Creates a managed network. When Network is set it receives the created network as a serialized
     // NetworkListEntry, written only once the network is committed.

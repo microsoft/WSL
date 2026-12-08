@@ -22,6 +22,15 @@ struct ComposeExecutionResult
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> Containers;
 };
 
+struct ComposeDiscoveredContainer
+{
+    std::string Service;
+    Microsoft::WRL::ComPtr<WSLCContainer> Container;
+};
+
+// Throws a localized user error for the first selected service that is not in knownServices.
+void ValidateComposeServiceSelection(const std::vector<std::string>& services, const std::vector<std::string_view>& knownServices);
+
 // Invoked before resource work; Current identifies the resource's ordinal within its operation group.
 using ComposeProgressReporter =
     std::function<void(std::string_view operation, std::string_view resourceKey, ULONGLONG current, ULONGLONG total, std::string_view unit)>;
@@ -32,11 +41,13 @@ public:
     explicit ComposeReconciler(WSLCSession& session) noexcept;
 
     // projectKey is normalized within the owning session; Create and Up require desiredProject.
+    // A nonempty services list restricts the action to those services' containers.
     ComposeExecutionResult Execute(
         WSLCComposeAction action,
         const std::optional<ComposeSpec>& desiredProject,
         std::string_view projectKey,
         const WSLCComposeActionOptions& actionOptions,
+        const std::vector<std::string>& services,
         const ComposeCancellation& cancellation,
         const ComposeProgressReporter& progressReporter,
         std::optional<wsl::windows::common::Error>& primaryError);
@@ -55,11 +66,10 @@ private:
 
     std::shared_ptr<ProjectLock> ResolveProjectLock(std::string_view projectKey);
     static std::vector<WSLCContainerEntry> ObserveContainers(const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers);
-    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> Create(
-        const ComposeSpec& project, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> Up(
         const ComposeSpec& project,
         std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> containers,
+        bool reuseNetwork,
         const ComposeCancellation& cancellation,
         const ComposeProgressReporter& progressReporter);
     static void Start(const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);

@@ -23,6 +23,13 @@ using namespace wsl::shared;
 
 namespace wsl::windows::wslc {
 
+std::vector<Argument> ComposeUpCommand::GetArguments() const
+{
+    return {
+        Argument::Create(ArgType::ComposeServices, {.Limit = Limit::Unlimited}),
+    };
+}
+
 std::wstring ComposeUpCommand::ShortDescription() const
 {
     return Localization::WSLCCLI_ComposeUpDesc();

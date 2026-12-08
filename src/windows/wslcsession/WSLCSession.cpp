@@ -2559,7 +2559,7 @@ try
 }
 CATCH_RETURN();
 
-std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::DiscoverComposeContainers(std::string_view projectKey)
+std::vector<ComposeDiscoveredContainer> WSLCSession::DiscoverComposeContainers(std::string_view projectKey)
 {
     const std::string projectKeyValue{projectKey};
     auto lease = AcquireLease();
@@ -2651,14 +2651,16 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::DiscoverComposeC
         projectKeyValue.c_str(),
         duplicate == composeContainers.end() ? "" : std::format("{}:{}", duplicate->Service, duplicate->ContainerNumber).c_str());
 
-    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> result;
+    std::vector<ComposeDiscoveredContainer> result;
     result.reserve(composeContainers.size());
-    std::ranges::transform(composeContainers, std::back_inserter(result), [](auto& entry) { return std::move(entry.Container); });
+    std::ranges::transform(composeContainers, std::back_inserter(result), [](auto& entry) {
+        return ComposeDiscoveredContainer{.Service = std::move(entry.Service), .Container = std::move(entry.Container)};
+    });
     return result;
 }
 
 std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeContainers(
-    const ComposeSpec& spec, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter)
+    const ComposeSpec& spec, bool reuseNetwork, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter)
 {
     // Record cancellation at checkpoints so cleanup follows the operation's failure cause.
     bool cancellationObserved = false;
@@ -2675,43 +2677,67 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeCon
     // Create a network for the compose session.
     // TODO: open an existing network instead of deleting.
 
-    if (progressReporter)
+    // Containers outside spec stay attached to the existing default network, so it must not be replaced.
+    bool createNetwork = true;
+    if (reuseNetwork)
     {
-        bool networkExists;
+        std::lock_guard networksLock(m_networksLock);
+        if (const auto existing = m_networks.find(networkName); existing != m_networks.end())
         {
-            std::lock_guard networksLock(m_networksLock);
-            networkExists = m_networks.contains(networkName);
-        }
-
-        if (networkExists)
-        {
-            progressReporter("remove", networkName, 1, 1, "network");
-            checkCancelled();
+            const auto& labels = existing->second.Labels;
+            const auto hasLabel = [&](const std::string& key, std::string_view expected) {
+                const auto label = labels.find(key);
+                return label != labels.end() && label->second == expected;
+            };
+            THROW_HR_WITH_USER_ERROR_IF(
+                HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS),
+                Localization::MessageWslcComposeNetworkConflict(networkName),
+                !hasLabel(compose::label::c_project, spec.ProjectName) || !hasLabel(compose::label::c_network, "default") ||
+                    !hasLabel(compose::label::c_metadataVersion, compose::label::c_metadataVersionValue));
+            createNetwork = false;
         }
     }
 
-    auto networkCleanup = DeleteNetworkImpl(networkName.c_str(), spec.ProjectName);
-    THROW_HR_IF_MSG(
-        networkCleanup,
-        FAILED(networkCleanup) && networkCleanup != WSLC_E_NETWORK_NOT_FOUND,
-        "Failed to delete network %hs",
-        networkName.c_str());
-
-    WSLCNetworkOptions networkOptions{};
-    networkOptions.Name = networkName.c_str();
-    const std::array networkLabels{
-        WSLCLabel{.Key = compose::label::c_project, .Value = spec.ProjectName.c_str()},
-        WSLCLabel{.Key = compose::label::c_network, .Value = "default"},
-        WSLCLabel{.Key = compose::label::c_metadataVersion, .Value = compose::label::c_metadataVersionValue},
-    };
-    networkOptions.Labels = networkLabels.data();
-    networkOptions.LabelsCount = static_cast<ULONG>(networkLabels.size());
-    if (progressReporter)
+    if (createNetwork)
     {
-        progressReporter("create", networkName, 1, 1, "network");
+        if (progressReporter)
+        {
+            bool networkExists;
+            {
+                std::lock_guard networksLock(m_networksLock);
+                networkExists = m_networks.contains(networkName);
+            }
+
+            if (networkExists)
+            {
+                progressReporter("remove", networkName, 1, 1, "network");
+                checkCancelled();
+            }
+        }
+
+        auto networkCleanup = DeleteNetworkImpl(networkName.c_str(), spec.ProjectName);
+        THROW_HR_IF_MSG(
+            networkCleanup,
+            FAILED(networkCleanup) && networkCleanup != WSLC_E_NETWORK_NOT_FOUND,
+            "Failed to delete network %hs",
+            networkName.c_str());
+
+        WSLCNetworkOptions networkOptions{};
+        networkOptions.Name = networkName.c_str();
+        const std::array networkLabels{
+            WSLCLabel{.Key = compose::label::c_project, .Value = spec.ProjectName.c_str()},
+            WSLCLabel{.Key = compose::label::c_network, .Value = "default"},
+            WSLCLabel{.Key = compose::label::c_metadataVersion, .Value = compose::label::c_metadataVersionValue},
+        };
+        networkOptions.Labels = networkLabels.data();
+        networkOptions.LabelsCount = static_cast<ULONG>(networkLabels.size());
+        if (progressReporter)
+        {
+            progressReporter("create", networkName, 1, 1, "network");
+        }
+        checkCancelled();
+        THROW_IF_FAILED(CreateNetworkImpl(&networkOptions));
     }
-    checkCancelled();
-    THROW_IF_FAILED(CreateNetworkImpl(&networkOptions));
 
     // Docker Compose can leave partial resources after interruption; labels support rediscovery on the next invocation.
     auto cleanup = wil::scope_exit([&] {
@@ -2725,7 +2751,10 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeCon
             LOG_IF_FAILED(container->DeleteImpl(WSLCDeleteFlagsForce));
         }
 
-        LOG_IF_FAILED(DeleteNetworkImpl(networkName.c_str(), spec.ProjectName));
+        if (createNetwork)
+        {
+            LOG_IF_FAILED(DeleteNetworkImpl(networkName.c_str(), spec.ProjectName));
+        }
     });
 
     checkCancelled();

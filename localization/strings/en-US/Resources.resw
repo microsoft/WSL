@@ -2805,6 +2805,9 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   <data name="WSLCCLI_ComposeProjectNameArgDescription" xml:space="preserve">
     <value>Project name</value>
   </data>
+  <data name="WSLCCLI_ComposeServicesArgDescription" xml:space="preserve">
+    <value>Services to act on (default: all services)</value>
+  </data>
   <data name="WSLCCLI_ComposeStdinFileNotImplementedError" xml:space="preserve">
     <value>Reading a Compose file from standard input is not yet implemented.</value>
   </data>
@@ -2838,6 +2841,10 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   </data>
   <data name="MessageWslcComposeServiceNameInvalid" xml:space="preserve">
     <value>The Compose service name '{0}' must be non-empty and contain only ASCII letters, digits, periods, underscores, or hyphens.</value>
+    <comment>{Locked="{0}"}Service names should not be translated</comment>
+  </data>
+  <data name="MessageWslcComposeNoSuchService" xml:space="preserve">
+    <value>no such service: {0}</value>
     <comment>{Locked="{0}"}Service names should not be translated</comment>
   </data>
   <data name="MessageWslcComposeNetworkConflict" xml:space="preserve">
