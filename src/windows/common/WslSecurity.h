@@ -110,6 +110,14 @@ DWORD GetUserBasicIntegrityLevel(_In_ HANDLE token);
 wil::unique_handle GetUserToken(_In_ TOKEN_TYPE tokenType, _In_ RPC_BINDING_HANDLE handle = nullptr);
 
 /// <summary>
+/// Returns true if the integrity level RID represents an elevated (high or higher, including SYSTEM) token.
+/// </summary>
+constexpr bool IsIntegrityLevelElevated(DWORD integrityLevel) noexcept
+{
+    return integrityLevel >= SECURITY_MANDATORY_HIGH_RID;
+}
+
+/// <summary>
 /// Queries if the provided token is elevated.
 /// </summary>
 bool IsTokenElevated(_In_ HANDLE token);

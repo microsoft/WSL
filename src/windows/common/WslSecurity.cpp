@@ -148,7 +148,7 @@ DWORD wsl::windows::common::security::GetUserBasicIntegrityLevel(_In_ HANDLE tok
 
 bool wsl::windows::common::security::IsTokenElevated(_In_ HANDLE token)
 {
-    return (GetUserBasicIntegrityLevel(token) == SECURITY_MANDATORY_HIGH_RID);
+    return IsIntegrityLevelElevated(GetUserBasicIntegrityLevel(token));
 }
 
 wil::unique_handle wsl::windows::common::security::GetUserToken(_In_ TOKEN_TYPE tokenType, _In_ RPC_BINDING_HANDLE handle)
