@@ -79,15 +79,45 @@ winrt::Windows::Foundation::IAsyncAction Process::StartWaitingForExitAsync()
     CATCH_LOG();
 }
 
-void Process::AttachHandle(WslcProcess handle)
+void Process::StopWaitingForExit()
+{
+    if (m_waitForExitAction)
+    {
+        m_waitForExitAction.Cancel();
+        m_waitForExitAction = nullptr;
+    }
+}
+
+void Process::AttachHandle(unique_wslc_process&& handle)
 {
     if (m_process)
     {
-        throw winrt::hresult_illegal_method_call(L"Process handle has already been attached");
+        StopWaitingForExit();
+        m_retiredProcesses.emplace_back(std::move(m_process));
     }
 
-    m_process.reset(handle);
+    // A handle can't be released from its own IO callback thread, for example when the container is restarted from an
+    // Exited handler. Such handles are kept until a later attempt succeeds.
+    std::erase_if(m_retiredProcesses, [](unique_wslc_process& retired) { return SUCCEEDED(ReleaseHandle(retired)); });
+
+    m_process = std::move(handle);
     StartWaitingForExit();
+}
+
+HRESULT Process::ReleaseHandle(unique_wslc_process& handle) noexcept
+{
+    if (handle)
+    {
+        const auto hr = WslcReleaseProcess(handle.get());
+        if (FAILED(hr))
+        {
+            return hr;
+        }
+
+        std::ignore = handle.release();
+    }
+
+    return S_OK;
 }
 
 WslcProcessCallbacks Process::GetEventCallbacks() const noexcept
@@ -275,19 +305,16 @@ WslcProcess Process::ToHandle()
 
 void Process::Close()
 {
-    if (m_waitForExitAction)
-    {
-        m_waitForExitAction.Cancel();
-    }
+    StopWaitingForExit();
 
     // EnsureStarted() rejects native operations after a successful release clears the process handle.
-    if (m_process)
+    for (auto& retired : m_retiredProcesses)
     {
-        winrt::check_hresult(WslcReleaseProcess(m_process.get()));
-        std::ignore = m_process.release();
+        winrt::check_hresult(ReleaseHandle(retired));
     }
 
-    m_waitForExitAction = nullptr;
+    m_retiredProcesses.clear();
+    winrt::check_hresult(ReleaseHandle(m_process));
 }
 
 void Process::final_release(std::unique_ptr<Process> self) noexcept

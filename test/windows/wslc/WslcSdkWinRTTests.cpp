@@ -3475,4 +3475,98 @@ class WslcSdkWinRtTests
         VERIFY_IS_TRUE(outputReceived.wait(30 * 1000));
         VERIFY_ARE_EQUAL(stateHr.load(), S_OK);
     }
+
+    WSLC_TEST_METHOD(InitProcessRestart)
+    {
+        for (auto outputMode : {WSLCSDK::ProcessOutputMode::Event, WSLCSDK::ProcessOutputMode::Stream})
+        {
+            std::string eventOutput;
+
+            auto procSettings = WSLCSDK::ProcessSettings();
+            procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"echo OUT"}));
+            procSettings.OutputMode(outputMode);
+
+            auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+            containerSettings.InitProcess(procSettings);
+
+            auto container = m_defaultSession.CreateContainer(containerSettings);
+            auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+
+            auto process = container.InitProcess();
+            if (outputMode == WSLCSDK::ProcessOutputMode::Event)
+            {
+                process.OutputReceived([&](winrt::array_view<const uint8_t> data) {
+                    eventOutput.append(reinterpret_cast<const char*>(data.data()), data.size());
+                });
+            }
+
+            for (int run = 1; run <= 2; ++run)
+            {
+                StartContainerAndWaitForInitProcessExit(container);
+
+                if (outputMode == WSLCSDK::ProcessOutputMode::Event)
+                {
+                    VERIFY_ARE_EQUAL(eventOutput, run == 1 ? "OUT\n" : "OUT\nOUT\n");
+                }
+                else
+                {
+                    VERIFY_ARE_EQUAL(GetProcessOutput(process).StandardOutput, L"OUT\n");
+                }
+
+                VERIFY_ARE_EQUAL(process.State(), WSLCSDK::ProcessState::Exited);
+                VERIFY_ARE_EQUAL(process.ExitCode(), 0);
+            }
+        }
+    }
+
+    WSLC_TEST_METHOD(EventModeInitProcessRestartFromExitedHandler)
+    {
+        // The previous run's init process handle can't be released from its own IO callback thread.
+        std::string output;
+        std::atomic<int> exits{0};
+        std::promise<HRESULT> restarted;
+        std::promise<void> secondExit;
+
+        auto procSettings = WSLCSDK::ProcessSettings();
+        procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"echo OUT"}));
+        procSettings.OutputMode(WSLCSDK::ProcessOutputMode::Event);
+
+        auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+        containerSettings.InitProcess(procSettings);
+
+        auto container = m_defaultSession.CreateContainer(containerSettings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+
+        auto process = container.InitProcess();
+        process.OutputReceived([&](winrt::array_view<const uint8_t> data) {
+            output.append(reinterpret_cast<const char*>(data.data()), data.size());
+        });
+
+        auto exitedRevoker = process.Exited(winrt::auto_revoke, [&](int32_t) {
+            if (++exits > 1)
+            {
+                secondExit.set_value();
+                return;
+            }
+
+            try
+            {
+                container.Start();
+                restarted.set_value(S_OK);
+            }
+            catch (const winrt::hresult_error& e)
+            {
+                restarted.set_value(e.code());
+            }
+        });
+
+        container.Start();
+
+        auto restartResult = restarted.get_future();
+        VERIFY_ARE_EQUAL(restartResult.wait_for(2min), std::future_status::ready);
+        VERIFY_ARE_EQUAL(restartResult.get(), S_OK);
+        VERIFY_ARE_EQUAL(secondExit.get_future().wait_for(2min), std::future_status::ready);
+        VERIFY_ARE_EQUAL(output, "OUT\nOUT\n");
+        VERIFY_ARE_EQUAL(process.ExitCode(), 0);
+    }
 };

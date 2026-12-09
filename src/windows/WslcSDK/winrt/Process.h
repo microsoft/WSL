@@ -17,6 +17,8 @@ Abstract:
 
 namespace winrt::Microsoft::WSL::Containers::implementation {
 
+using unique_wslc_process = wil::unique_any<WslcProcess, decltype(&WslcReleaseProcess), &WslcReleaseProcess>;
+
 struct Process : ProcessT<Process>
 {
     Process() = default;
@@ -45,7 +47,8 @@ struct Process : ProcessT<Process>
 
     WslcProcess ToHandle();
     ProcessOutputMode OutputMode();
-    void AttachHandle(WslcProcess handle);
+    // Replaces any handle from a previous container run.
+    void AttachHandle(unique_wslc_process&& handle);
     // Returns the WslcProcessCallbacks struct pointing to the static callbacks with 'this' as context.
     // Only meaningful when OutputMode is Event; the callbacks fire into m_outputReceivedEvent etc.
     WslcProcessCallbacks GetEventCallbacks() const noexcept;
@@ -56,7 +59,9 @@ private:
     void EnsureCanStart() const;
 
     void StartWaitingForExit();
+    void StopWaitingForExit();
     winrt::Windows::Foundation::IAsyncAction StartWaitingForExitAsync();
+    static HRESULT ReleaseHandle(unique_wslc_process& handle) noexcept;
 
     static void CALLBACK OutputCallback(
         WslcProcessIOHandle ioHandle, _In_reads_bytes_(dataBytes) const BYTE* data, _In_ uint32_t dataBytes, _In_opt_ PVOID context) noexcept;
@@ -75,9 +80,11 @@ private:
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessOutputHandler> m_errorReceivedEvent;
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessExitHandler> m_exitedEvent;
 
-    // Releasing the process handle will disconnect the callbacks.
-    // Keep this at the end so that it is released first, ensuring the events aren't destroyed while they may still be signaled.
-    wil::unique_any<WslcProcess, decltype(&WslcReleaseProcess), &WslcReleaseProcess> m_process{nullptr};
+    // Releasing the process handles will disconnect the callbacks.
+    // Keep these at the end so that they are released first, ensuring the events aren't destroyed while they may still be
+    // signaled. Handles from previous container runs that could not be released from within their own IO callback.
+    std::vector<unique_wslc_process> m_retiredProcesses;
+    unique_wslc_process m_process{nullptr};
 };
 
 } // namespace winrt::Microsoft::WSL::Containers::implementation

@@ -48,10 +48,10 @@ Container::Container(WslcContainer handle, winrt::Microsoft::WSL::Containers::Pr
 
     // Best-effort: attach the init process handle if one is available. The container may not
     // have been started yet, or may not have an init process at all.
-    WslcProcess initHandle{};
-    if (SUCCEEDED(WslcGetContainerInitProcess(m_container.get(), &initHandle)) && initHandle)
+    unique_wslc_process initHandle;
+    if (SUCCEEDED(WslcGetContainerInitProcess(m_container.get(), initHandle.put())) && initHandle)
     {
-        m_initProcess->AttachHandle(initHandle);
+        m_initProcess->AttachHandle(std::move(initHandle));
     }
 }
 
@@ -84,12 +84,12 @@ void Container::Start()
 
     if (m_initProcess)
     {
-        WslcProcess initHandle{};
-        hr = WslcGetContainerInitProcess(ToHandle(), &initHandle);
+        unique_wslc_process initHandle;
+        hr = WslcGetContainerInitProcess(ToHandle(), initHandle.put());
         THROW_HR_IF(hr, !m_opened && FAILED(hr));
         if (SUCCEEDED(hr) && initHandle)
         {
-            m_initProcess->AttachHandle(initHandle);
+            m_initProcess->AttachHandle(std::move(initHandle));
         }
     }
 
