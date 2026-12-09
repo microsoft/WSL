@@ -180,7 +180,9 @@ void OpenVmmConsommeNetworking::UpdateDns()
     }
     else
     {
-        dns = networking::HostDnsInfo::GetDnsSettings(networking::DnsSettingsFlags::IncludeVpn | networking::DnsSettingsFlags::IncludeIpv6Servers);
+        auto dnsFlags = networking::DnsSettingsFlags::IncludeVpn;
+        WI_SetFlagIf(dnsFlags, networking::DnsSettingsFlags::IncludeIpv6Servers, m_enableIpv6);
+        dns = networking::HostDnsInfo::GetDnsSettings(dnsFlags);
         MapHostLoopbackDnsServers(dns, m_backend, m_device);
     }
 

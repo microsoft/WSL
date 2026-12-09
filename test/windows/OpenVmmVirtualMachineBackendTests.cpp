@@ -1132,6 +1132,48 @@ class OpenVmmVirtualMachineBackendTests
         VERIFY_ARE_EQUAL(LxGnsMessageNotification, messages.at(1));
         VERIFY_ARE_EQUAL(LxGnsMessageNotification, messages.at(2));
         VERIFY_ARE_EQUAL(LxGnsMessageNotification, messages.at(3));
+
+        // With IPv6 disabled and DNS tunneling off, UpdateDns must omit IPv6 host DNS servers.
+        {
+            auto [ipv4Host, ipv4Guest] = MakeSocketPair();
+            std::string dnsNotificationJson;
+            HRESULT ipv4ReceiverResult = E_FAIL;
+            std::thread ipv4Receiver([&] {
+                ipv4ReceiverResult = wil::ResultFromException([&] {
+                    wsl::shared::SocketChannel channel{std::move(ipv4Guest), "DnsIpv4OnlyTest"};
+                    for (int index = 0; index < 3; ++index)
+                    {
+                        auto transaction = channel.ReceiveTransaction(30000);
+                        gsl::span<gsl::byte> span;
+                        const auto& header = transaction.Receive<MESSAGE_HEADER>(&span);
+                        if (index == 2 && header.MessageType == LxGnsMessageNotification)
+                        {
+                            dnsNotificationJson = std::string(wsl::shared::string::FromSpan(span, offsetof(LX_GNS_NOTIFICATION, Content)));
+                        }
+
+                        std::vector<gsl::byte> buffer(sizeof(LX_GNS_RESULT));
+                        const auto response = gslhelpers::get_struct<LX_GNS_RESULT>(gsl::make_span(buffer));
+                        response->Header.MessageType = LxGnsMessageResult;
+                        response->Header.MessageSize = static_cast<ULONG>(buffer.size());
+                        transaction.Send<LX_GNS_RESULT>(gsl::make_span(buffer));
+                    }
+                });
+            });
+            auto joinIpv4 = wil::scope_exit([&] { ipv4Receiver.join(); });
+            {
+                wsl::core::OpenVmmConsommeNetworking networking{
+                    *backend, adapter, std::nullopt, wsl::core::GnsChannel{std::move(ipv4Host)}, false, false, false};
+                networking.Initialize();
+            }
+            ipv4Receiver.join();
+            joinIpv4.release();
+            VERIFY_ARE_EQUAL(S_OK, ipv4ReceiverResult);
+            VERIFY_IS_FALSE(dnsNotificationJson.empty());
+            const auto parsed = nlohmann::json::parse(dnsNotificationJson);
+            const auto serverList = parsed.at("Settings").at("ServerList").get<std::string>();
+            VERIFY_ARE_EQUAL(std::string::npos, serverList.find(':'));
+        }
+
         backend->Terminate();
     }
 
