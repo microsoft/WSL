@@ -203,6 +203,13 @@ void Container::Close()
     // EnsureNotClosed() rejects native operations after a successful Close().
     if (m_container)
     {
+        // The container only tracks the current run's callbacks. Callbacks from a previous run can still be running if the
+        // container was restarted from one of them.
+        if (m_initProcess)
+        {
+            m_initProcess->ReleaseRetiredHandles();
+        }
+
         winrt::check_hresult(WslcReleaseContainer(m_container.get()));
         std::ignore = m_container.release();
     }

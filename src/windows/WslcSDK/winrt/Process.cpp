@@ -90,18 +90,30 @@ void Process::StopWaitingForExit()
 
 void Process::AttachHandle(unique_wslc_process&& handle)
 {
-    if (m_process)
-    {
-        StopWaitingForExit();
-        m_retiredProcesses.emplace_back(std::move(m_process));
-    }
+    StopWaitingForExit();
 
     // A handle can't be released from its own IO callback thread, for example when the container is restarted from an
     // Exited handler. Such handles are kept until a later attempt succeeds.
     std::erase_if(m_retiredProcesses, [](unique_wslc_process& retired) { return SUCCEEDED(ReleaseHandle(retired)); });
 
+    // Release waits for the previous run's callbacks, so keep its handle attached until then for handlers that query it.
+    if (FAILED(ReleaseHandle(m_process)))
+    {
+        m_retiredProcesses.emplace_back(std::move(m_process));
+    }
+
     m_process = std::move(handle);
     StartWaitingForExit();
+}
+
+void Process::ReleaseRetiredHandles()
+{
+    for (auto& retired : m_retiredProcesses)
+    {
+        winrt::check_hresult(ReleaseHandle(retired));
+    }
+
+    m_retiredProcesses.clear();
 }
 
 HRESULT Process::ReleaseHandle(unique_wslc_process& handle) noexcept
@@ -308,12 +320,7 @@ void Process::Close()
     StopWaitingForExit();
 
     // EnsureStarted() rejects native operations after a successful release clears the process handle.
-    for (auto& retired : m_retiredProcesses)
-    {
-        winrt::check_hresult(ReleaseHandle(retired));
-    }
-
-    m_retiredProcesses.clear();
+    ReleaseRetiredHandles();
     winrt::check_hresult(ReleaseHandle(m_process));
 }
 

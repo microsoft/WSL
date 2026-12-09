@@ -49,6 +49,8 @@ struct Process : ProcessT<Process>
     ProcessOutputMode OutputMode();
     // Replaces any handle from a previous container run.
     void AttachHandle(unique_wslc_process&& handle);
+    // Waits for the callbacks of handles from previous container runs. Fails from one of those callbacks.
+    void ReleaseRetiredHandles();
     // Returns the WslcProcessCallbacks struct pointing to the static callbacks with 'this' as context.
     // Only meaningful when OutputMode is Event; the callbacks fire into m_outputReceivedEvent etc.
     WslcProcessCallbacks GetEventCallbacks() const noexcept;
