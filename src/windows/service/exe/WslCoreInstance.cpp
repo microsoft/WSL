@@ -591,8 +591,12 @@ void WslCoreInstance::Stop()
     m_redirectorConnectionTargets.RemoveAll();
     ClosePlan9Socket();
 
-    // If the instance was terminated, terminate the associated system distro.
-    m_systemDistro.store(nullptr);
+    // If the instance was terminated, stop and release the associated system distro so any
+    // in-flight operations finish before the VM backend is torn down.
+    if (const auto systemDistro = m_systemDistro.exchange(nullptr))
+    {
+        systemDistro->Stop();
+    }
 
     return;
 }
@@ -626,6 +630,7 @@ void WslCoreInstance::RegisterPlan9ConnectionTarget(_In_ HANDLE userToken)
 wil::unique_socket WslCoreInstance::CreateLinuxProcess(_In_ LPCSTR Path, _In_ LPCSTR* Arguments)
 {
     std::lock_guard lock(m_lock);
+    THROW_HR_IF(HCS_E_TERMINATED, !m_initChannel);
 
     return LxssCreateProcess::CreateLinuxProcess(Path, Arguments, m_connectGuest, m_initChannel->GetChannel(), nullptr, m_socketTimeout);
 }
