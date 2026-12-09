@@ -847,6 +847,80 @@ class WSLCComposeTests
         }
     }
 
+    TEST_METHOD(ComposeDefaultNetworkNameMismatchRejectedBeforeMutation)
+    {
+        const std::string projectKey{"compose-network-name-mismatch"};
+        const auto projectPath = std::filesystem::current_path() / projectKey;
+        const auto composePath = projectPath / "compose.yaml";
+        const auto networkName = projectKey + "_renamed";
+        const auto expectedNetworkName = projectKey + "_default";
+        const auto containerName = projectKey + "-service-1";
+        VERIFY_IS_TRUE(std::filesystem::create_directory(projectPath));
+        auto cleanup = wil::scope_exit([&] {
+            wil::com_ptr<IWSLCContainer> container;
+            if (SUCCEEDED(m_defaultSession->OpenContainer(containerName.c_str(), &container)))
+            {
+                LOG_IF_FAILED(container->Delete(WSLCDeleteFlagsForce));
+            }
+
+            for (const auto& name : {networkName, expectedNetworkName})
+            {
+                wil::unique_cotaskmem_ansistring output;
+                if (SUCCEEDED(m_defaultSession->InspectNetwork(name.c_str(), &output)))
+                {
+                    LOG_IF_FAILED(m_defaultSession->DeleteNetwork(name.c_str()));
+                }
+            }
+
+            std::error_code error;
+            std::filesystem::remove_all(projectPath, error);
+        });
+
+        WriteFileContent(composePath, "services:\n  service:\n    image: alpine:latest\n");
+
+        const std::map<std::string, std::string> labelSet{
+            {"com.microsoft.wslc.compose.project", projectKey},
+            {"com.microsoft.wslc.compose.network", "default"},
+            {"com.microsoft.wslc.compose.metadata-version", "1"}};
+        std::vector<WSLCLabel> labels;
+        for (const auto& [key, value] : labelSet)
+        {
+            labels.push_back({key.c_str(), value.c_str()});
+        }
+
+        WSLCNetworkOptions options{};
+        options.Name = networkName.c_str();
+        options.Labels = labels.data();
+        options.LabelsCount = gsl::narrow<ULONG>(labels.size());
+        VERIFY_SUCCEEDED(m_defaultSession->CreateNetwork(&options, nullptr));
+
+        wil::unique_cotaskmem_ansistring originalOutput;
+        VERIFY_SUCCEEDED(m_defaultSession->InspectNetwork(networkName.c_str(), &originalOutput));
+        const auto originalNetwork = wsl::shared::FromJson<wsl::windows::common::wslc_schema::Network>(originalOutput.get());
+        for (const auto action : {WSLCComposeActionCreate, WSLCComposeActionUp})
+        {
+            ComposeRequestStorage request{composePath, action};
+            const auto result = WaitForCompose(*m_defaultSession, request);
+            VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), result.value.Result);
+            VERIFY_ARE_EQUAL(WSLCComposeOperationStatusFailed, result.value.Status);
+            VERIFY_ARE_EQUAL(0u, result.value.AffectedContainersCount);
+            VERIFY_IS_NOT_NULL(result.value.ErrorMessage);
+            VERIFY_ARE_EQUAL(
+                wsl::shared::Localization::MessageWslcComposeNetworkConflict(expectedNetworkName), std::wstring{result.value.ErrorMessage});
+
+            wil::unique_cotaskmem_ansistring output;
+            VERIFY_SUCCEEDED(m_defaultSession->InspectNetwork(networkName.c_str(), &output));
+            const auto network = wsl::shared::FromJson<wsl::windows::common::wslc_schema::Network>(output.get());
+            VERIFY_ARE_EQUAL(originalNetwork.Id, network.Id);
+            VERIFY_IS_TRUE(originalNetwork.Labels == network.Labels);
+
+            wil::unique_cotaskmem_ansistring unexpectedNetwork;
+            VERIFY_ARE_EQUAL(WSLC_E_NETWORK_NOT_FOUND, m_defaultSession->InspectNetwork(expectedNetworkName.c_str(), &unexpectedNetwork));
+            wil::com_ptr<IWSLCContainer> unexpectedContainer;
+            VERIFY_ARE_EQUAL(WSLC_E_CONTAINER_NOT_FOUND, m_defaultSession->OpenContainer(containerName.c_str(), &unexpectedContainer));
+        }
+    }
+
     TEST_METHOD(ComposeCreateRediscoversAnUncachedNetworkOnlyProject)
     {
         WSADATA wsaData{};

@@ -323,16 +323,18 @@ ComposeObservedState ComposeDiscovery::Observe(
             switch (expected.Key.Kind)
             {
             case ComposeResourceKind::Container:
-                if (const auto state = reader.InspectContainer(expected.Name))
+                if (const auto state = reader.InspectContainer(expected.Name);
+                    state && (state->Name == expected.Name || state->Name == "/" + expected.Name))
                 {
                     if (DecodeIdentity(expected.Key.Kind, state->Config.Labels.value_or(ResourceLabels{}), request.ProjectName) !=
-                            expected.Key ||
-                        (state->Name != expected.Name && state->Name != "/" + expected.Name))
+                        expected.Key)
                     {
                         ThrowConflict(expected);
                     }
+
                     expectedContainerIds.insert(state->Id);
                 }
+
                 break;
             case ComposeResourceKind::Network:
                 if (const auto state = reader.InspectNetwork(expected.Name))
@@ -392,6 +394,12 @@ ComposeObservedState ComposeDiscovery::Observe(
                 ValidateObservation(state->Id == entry.Id && !state->Name.empty(), request.ProjectName, entry.Name);
                 const auto key =
                     ComposeResourceIdentity::Parse(ComposeResourceKind::Network, state->Labels, request.ProjectName, state->Name);
+                const auto expected = std::ranges::find(request.ExpectedResources, key, &ComposeExpectedResource::Key);
+                if (expected != request.ExpectedResources.end() && state->Name != expected->Name)
+                {
+                    ThrowConflict(*expected);
+                }
+
                 result.Networks.push_back({key, std::move(*state)});
             }
             if (changed)

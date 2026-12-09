@@ -95,6 +95,15 @@ namespace {
                     return container;
                 }
             }
+
+            for (const auto& container : Containers)
+            {
+                if (container.Id.starts_with(idOrName))
+                {
+                    return container;
+                }
+            }
+
             return std::nullopt;
         }
 
@@ -311,6 +320,23 @@ class WSLCComposeDiscoveryUnitTests
                 VERIFY_ARE_EQUAL(size_t{1}, reader.Containers.size());
                 VERIFY_ARE_EQUAL(size_t{1}, reader.Networks.size());
             }
+        }
+    }
+
+    TEST_METHOD(DesiredContainerNamesIgnoreUnrelatedIdAndPrefixMatches)
+    {
+        const std::string id(64, 'a');
+        for (const auto& name : {id, id.substr(0, 12)})
+        {
+            Reader reader;
+            auto container = Container(id);
+            container.Name = "/unrelated";
+            container.Config.Labels.reset();
+            reader.Containers.emplace_back(std::move(container));
+
+            const auto snapshot =
+                Observe(reader, {.ProjectName = c_project, .ExpectedResources = {{Key(ComposeResourceKind::Container), name}}});
+            VERIFY_IS_TRUE(snapshot.Containers.empty());
         }
     }
 
