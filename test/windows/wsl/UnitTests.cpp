@@ -8855,7 +8855,8 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
             SOCKADDR_UN address{};
             address.sun_family = AF_UNIX;
-            VERIFY_ARE_EQUAL(strcpy_s(address.sun_path, path.string().c_str()), 0);
+            const auto utf8Path = wsl::shared::string::WideToMultiByte(path.native());
+            VERIFY_ARE_EQUAL(strcpy_s(address.sun_path, utf8Path.c_str()), 0);
 
             wil::unique_socket listenSocket{WSASocket(AF_UNIX, SOCK_STREAM, 0, nullptr, 0, WSA_FLAG_OVERLAPPED)};
             THROW_LAST_ERROR_IF(!listenSocket);

@@ -174,6 +174,7 @@ using namespace std::chrono_literals;
     BEGIN_TEST_CLASS(_name) \
         WSL_TEST_CLASS_PROPERTIES \
         TEST_CLASS_PROPERTY(L"TestCategory", L"OpenVMM") \
+        TEST_CLASS_PROPERTY(L"Ignore[not(@OpenVmm=1)]", L"true") \
     END_TEST_CLASS()
 
 //

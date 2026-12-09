@@ -2623,11 +2623,13 @@ std::wstring GetBlockDeviceInWsl(ULONGLONG SizeBytes)
     // Wait for the disk to be attached.
     const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     const auto expectedSize = std::to_wstring(SizeBytes);
+    const std::array<std::wstring_view, 2> prefixes =
+        LxsstuOpenVmmMode() ? std::array<std::wstring_view, 2>{L"vd", L"sd"} : std::array<std::wstring_view, 2>{L"sd", L"vd"};
 
     bool done = false;
     while (true)
     {
-        for (const std::wstring_view prefix : {L"sd", L"vd"})
+        for (const std::wstring_view prefix : prefixes)
         {
             for (wchar_t name = 'a'; name < 'z'; name++)
             {
