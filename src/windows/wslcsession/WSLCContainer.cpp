@@ -1313,7 +1313,12 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
         std::lock_guard processesLock{m_processesLock};
         m_initProcess.Reset();
         m_initProcessControl = nullptr;
-        m_comWrapper->CacheState(m_state, m_initProcess);
+
+        // A delete or rundown while a rejected run is killed can release the wrapper.
+        if (m_comWrapper)
+        {
+            m_comWrapper->CacheState(m_state, m_initProcess);
+        }
     });
 
     // Refuse to start if any referenced named volume is in a failed state.
@@ -1377,13 +1382,40 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
         // The rejected run must not be brought back by the restart policy.
         m_exitRequests.RequestExit();
 
+        // The configured stop signal and timeout may never end the container, so it is killed instead. The pending request
+        // holds off a concurrent start while the locks are released, leaving kill and delete available to other callers.
+        const auto runIteration = m_exitRequests.BeginRequest();
+        UpdateActivityHoldLockHeld();
+        lock.reset();
+        lifecycleLock.reset();
+
+        bool killed = false;
         try
         {
-            m_runtime.Docker().StopContainer(m_id.c_str(), {}, {});
+            m_runtime.Docker().SignalContainer(m_id, WSLCSignalSIGKILL);
+            killed = true;
+        }
+        catch (const DockerHTTPException& e)
+        {
+            // The container may have already exited (409) or been deleted (404) while the locks were released.
+            killed = e.StatusCode() == 404 || e.StatusCode() == 409;
+            if (!killed)
+            {
+                LOG_CAUGHT_EXCEPTION();
+            }
         }
         catch (...)
         {
             LOG_CAUGHT_EXCEPTION();
+        }
+
+        lifecycleLock = m_lifecycleLock.lock_shared();
+        lock = m_lock.lock_exclusive();
+        m_exitRequests.CompleteRequest(runIteration, killed);
+        UpdateActivityHoldLockHeld();
+
+        if (!killed)
+        {
             EMIT_USER_WARNING(wsl::shared::Localization::MessageWslcContainerStopAfterPluginRejectionFailed(
                 wsl::shared::string::MultiByteToWide(m_id)));
         }
