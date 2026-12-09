@@ -415,12 +415,10 @@ try
         {
             result = m_releasePort.value()(it->second.Handle);
 
-            // Keep the reservation handle tracked on transient failures so the guest port tracker can
-            // retry deallocation and Stop() can still release it on teardown. Drop the entry when the
-            // release succeeded or HCN reports the reservation handle is already gone.
-            const bool releaseDone = SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_NOT_FOUND) ||
-                                     result == HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE);
-            if (releaseDone)
+            // Only remove the tracked reservation and decrement the in-use counter when the release
+            // succeeds; otherwise keep the handle so the guest port tracker can retry deallocation
+            // and Stop() can still release it on teardown.
+            if (SUCCEEDED(result))
             {
                 m_reservedPorts.erase(it);
 
@@ -440,7 +438,7 @@ try
                 TraceLoggingValue(Protocol, "Protocol"),
                 TraceLoggingHResult(result, "result"));
 
-            if (!releaseDone)
+            if (FAILED(result))
             {
                 return -LX_EAGAIN;
             }

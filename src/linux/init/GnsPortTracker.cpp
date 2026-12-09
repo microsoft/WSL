@@ -287,7 +287,7 @@ void GnsPortTracker::ReconcileAllocatedPorts(const ActivePorts& Ports, Clock::ti
             if (!it->second.has_value() || it->second.value() < Timestamp)
             {
                 auto result = RequestPort(it->first, false);
-                if (result == -EAGAIN)
+                if (result == EAGAIN)
                 {
                     GNS_LOG_ERROR(
                         "Failed to deallocate port (family {}, port {}, protocol {}), retrying in {}s",
