@@ -204,10 +204,10 @@ void Container::Close()
     if (m_container)
     {
         // The container only tracks the current run's callbacks. Callbacks from a previous run can still be running if the
-        // container was restarted from one of them.
+        // container was restarted from one of them. This fails from any init process callback, before blocking.
         if (m_initProcess)
         {
-            m_initProcess->ReleaseRetiredHandles();
+            m_initProcess->ReleaseRetiredRuns();
         }
 
         winrt::check_hresult(WslcReleaseContainer(m_container.get()));
