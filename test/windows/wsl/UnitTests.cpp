@@ -39,6 +39,8 @@ Abstract:
 #include "retryshared.h"
 #include "RingBuffer.h"
 #include "socket.hpp"
+#include "HcsVirtualMachineBackend.h"
+#include "VirtualMachineBackendTestHelpers.h"
 
 #define LXSST_TEST_USERNAME L"kerneltest"
 
@@ -9236,6 +9238,55 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             exists.pop_back();
         }
         VERIFY_ARE_EQUAL(exists, std::wstring(L"no"));
+    }
+
+    WSL2_TEST_METHOD(RegisterDeviceHostRejectsMismatchedPid)
+    {
+        SKIP_TEST_ARM64();
+
+        struct MockDeviceHost
+            : Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IVmDeviceHost, ICallingProcessInfo>
+        {
+            IFACEMETHOD(OpenCallerProcessHandle)(DWORD DesiredAccess, HANDLE* CallerProcessHandle) override
+            {
+                *CallerProcessHandle = OpenProcess(DesiredAccess, FALSE, GetCurrentProcessId());
+                RETURN_LAST_ERROR_IF(!*CallerProcessHandle);
+                m_callerProcessOpened = true;
+                return S_OK;
+            }
+
+            IFACEMETHOD(GetDeviceInstance)(REFGUID, REFGUID, IUnknown** DeviceInstance) override
+            {
+                *DeviceInstance = nullptr;
+                return E_NOTIMPL;
+            }
+
+            bool m_callerProcessOpened = false;
+        };
+
+        const auto request = VirtualMachineBackendTestHelpers::CreateRunnableRequest();
+        const auto backend = HcsVirtualMachineBackend::Create(request);
+        const auto vmId = wsl::shared::string::GuidToString<wchar_t>(request.Identity.VmId, wsl::shared::string::GuidToStringFlags::None);
+
+        const auto proxy =
+            wil::MakeOrThrow<DeviceHostProxy>(vmId, wsl::windows::common::hcs::GetRuntimeId(backend->GetComputeSystemHandle()));
+
+        const auto host = wil::MakeOrThrow<MockDeviceHost>();
+
+        // CoSwitchCallContext returns borrowed pointers without adding a reference.
+        IUnknown* previousContext = nullptr;
+        VERIFY_SUCCEEDED(CoSwitchCallContext(static_cast<ICallingProcessInfo*>(host.Get()), &previousContext));
+
+        auto restoreContext = wil::scope_exit([&]() {
+            IUnknown* context = nullptr;
+            LOG_IF_FAILED(CoSwitchCallContext(previousContext, &context));
+        });
+
+        // N.B. Using 0 because it cannot be the actual's caller's PID.
+        UINT64 ipcSectionHandle = 0;
+        VERIFY_ARE_EQUAL(E_ACCESSDENIED, proxy->RegisterDeviceHost(host.Get(), 0, &ipcSectionHandle));
+        VERIFY_IS_TRUE(host->m_callerProcessOpened);
+        VERIFY_ARE_EQUAL(UINT64{0}, ipcSectionHandle);
     }
 
     TEST_METHOD(ConsoleState_SetOutputCodePageUtf8)
