@@ -52,6 +52,10 @@ struct ComposeContainerDefinition
 struct ComposeSpec
 {
     std::vector<ComposeContainerDefinition> Containers;
+
+    // Top-level 'name' property; empty when the document does not declare one.
+    std::string DeclaredProjectName;
+
     std::string ProjectName;
 
     // Relative bind mount sources resolve against baseDirectory; path is used for diagnostics.
