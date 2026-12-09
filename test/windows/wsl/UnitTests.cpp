@@ -9407,19 +9407,20 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         const auto token = wil::open_current_access_token(TOKEN_QUERY | TOKEN_DUPLICATE);
         VERIFY_ARE_EQUAL(IsIntegrityLevelElevated(GetUserBasicIntegrityLevel(token.get())), IsTokenElevated(token.get()));
 
-        wil::unique_handle lowIntegrityToken;
-        VERIFY_WIN32_BOOL_SUCCEEDED(
-            ::DuplicateTokenEx(token.get(), TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, nullptr, SecurityImpersonation, TokenImpersonation, &lowIntegrityToken));
+        wil::unique_handle lowToken;
+        constexpr DWORD access = TOKEN_QUERY | TOKEN_ADJUST_DEFAULT;
+        const auto ok = ::DuplicateTokenEx(token.get(), access, nullptr, SecurityImpersonation, TokenImpersonation, &lowToken);
+        VERIFY_WIN32_BOOL_SUCCEEDED(ok);
 
         auto [lowSid, lowSidBuffer] =
             wsl::windows::common::security::CreateSid(SECURITY_MANDATORY_LABEL_AUTHORITY, SECURITY_MANDATORY_LOW_RID);
         TOKEN_MANDATORY_LABEL label{};
         label.Label.Attributes = SE_GROUP_INTEGRITY;
         label.Label.Sid = lowSid;
-        VERIFY_WIN32_BOOL_SUCCEEDED(::SetTokenInformation(lowIntegrityToken.get(), TokenIntegrityLevel, &label, sizeof(label)));
+        VERIFY_WIN32_BOOL_SUCCEEDED(::SetTokenInformation(lowToken.get(), TokenIntegrityLevel, &label, sizeof(label)));
 
-        VERIFY_ARE_EQUAL(static_cast<DWORD>(SECURITY_MANDATORY_LOW_RID), GetUserBasicIntegrityLevel(lowIntegrityToken.get()));
-        VERIFY_IS_FALSE(IsTokenElevated(lowIntegrityToken.get()));
+        VERIFY_ARE_EQUAL(static_cast<DWORD>(SECURITY_MANDATORY_LOW_RID), GetUserBasicIntegrityLevel(lowToken.get()));
+        VERIFY_IS_FALSE(IsTokenElevated(lowToken.get()));
     }
 
     WSL2_TEST_METHOD(SystemdBootTimeout)
