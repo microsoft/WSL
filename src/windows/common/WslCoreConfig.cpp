@@ -585,12 +585,29 @@ void wsl::core::Config::LoadSavedNatSettings(_In_ HANDLE UserToken, bool loadSav
             NatGateway = *savedGateway;
             NatNetwork = *savedNetwork;
         }
+        else if (savedNetwork || savedGateway)
+        {
+            EMIT_USER_WARNING(
+                wsl::shared::Localization::MessageInvalidSavedNatSettings(savedNetwork.value_or(L""), savedGateway.value_or(L"")));
+        }
 
         if (loadSavedNatIpAddress && validSavedConfiguration)
         {
-            auto runAsUser = wil::impersonate_token(UserToken);
-            const auto userKey = wsl::windows::common::registry::OpenLxssUserKey();
-            NatIpAddress = wsl::windows::common::registry::ReadString(userKey.get(), nullptr, c_natIpAddress, L"");
+            std::wstring savedIpAddress;
+            {
+                auto runAsUser = wil::impersonate_token(UserToken);
+                const auto userKey = wsl::windows::common::registry::OpenLxssUserKey();
+                savedIpAddress = wsl::windows::common::registry::ReadString(userKey.get(), nullptr, c_natIpAddress, L"");
+            }
+
+            if (!savedIpAddress.empty() && !wsl::core::networking::ValidateIpv4NatIpAddress(NatNetwork, NatGateway, savedIpAddress))
+            {
+                EMIT_USER_WARNING(wsl::shared::Localization::MessageInvalidSavedNatIpAddress(savedIpAddress, NatNetwork));
+            }
+            else
+            {
+                NatIpAddress = std::move(savedIpAddress);
+            }
         }
     }
     CATCH_LOG()

@@ -65,6 +65,7 @@ static bool IsNatRangeAvailable(const GUID& networkId, const std::wstring& netwo
                 {
                     WSL_LOG(
                         "SavedNetworkRangeOverlapsExistingNetwork",
+                        TraceLoggingValue(networkId, "networkId"),
                         TraceLoggingValue(networkRange.c_str(), "savedNetworkRange"),
                         TraceLoggingValue(prefix.c_str(), "existingNetworkRange"),
                         TraceLoggingValue(id, "existingNetworkId"));
@@ -78,6 +79,7 @@ static bool IsNatRangeAvailable(const GUID& networkId, const std::wstring& netwo
                     {
                         WSL_LOG(
                             "SavedNetworkRangeOverlapsExistingNetwork",
+                            TraceLoggingValue(networkId, "networkId"),
                             TraceLoggingValue(networkRange.c_str(), "savedNetworkRange"),
                             TraceLoggingValue(ipPrefix.c_str(), "existingNetworkRange"),
                             TraceLoggingValue(id, "existingNetworkId"));
@@ -274,7 +276,7 @@ std::pair<wsl::core::networking::EphemeralHcnEndpoint, wsl::shared::hns::HNSEndp
 void NatNetworking::Initialize()
 {
     auto lock = m_lock.lock_exclusive();
-    if (!IsAcceptableNetworkRange(m_config.NatNetwork))
+    if (CheckDockerDefaultSubnetOverlap(m_config.NatNetwork))
     {
         EMIT_USER_WARNING(Localization::MessageNatNetworkDockerCollision(m_config.NatNetwork));
     }
@@ -343,6 +345,7 @@ void NatNetworking::Initialize()
         {
             WSL_LOG(
                 "ConstrainedNetworkEndpointCreationFailed",
+                TraceLoggingValue(m_config.NatNetworkId, "networkId"),
                 TraceLoggingValue(executionStep, "executionStep"),
                 TraceLoggingValue("NAT", "networkingMode"),
                 TraceLoggingValue(m_config.EnableDnsTunneling, "DnsTunnelingEnabled"),
@@ -373,6 +376,7 @@ void NatNetworking::Initialize()
             const auto hr = wil::ResultFromCaughtException();
             WSL_LOG(
                 "NewEndpointCreationFailed",
+                TraceLoggingValue(m_config.NatNetworkId, "networkId"),
                 TraceLoggingValue(executionStep, "executionStep"),
                 TraceLoggingValue("NAT", "networkingMode"),
                 TraceLoggingValue(m_config.EnableDnsTunneling, "DnsTunnelingEnabled"),
@@ -485,6 +489,8 @@ try
 
     WSL_LOG(
         "NatNetworking::RefreshGuestConnection",
+        TraceLoggingValue(m_config.NatNetworkId, "networkId"),
+        TraceLoggingValue(m_endpoint.Id, "endpointId"),
         TraceLoggingValue(wsl::windows::common::stringify::ToString(connectivityHint.ConnectivityLevel), "ConnectivityLevel"),
         TraceLoggingValue(wsl::windows::common::stringify::ToString(connectivityHint.ConnectivityCost), "ConnectivityCost"));
 
@@ -527,6 +533,8 @@ try
 
         WSL_LOG(
             "NatNetworking::UpdateDns",
+            TraceLoggingValue(m_config.NatNetworkId, "networkId"),
+            TraceLoggingValue(m_endpoint.Id, "endpointId"),
             TraceLoggingValue(dnsNotification.Options.c_str(), "options"),
             TraceLoggingValue(dnsNotification.Search.c_str(), "search"),
             TraceLoggingValue(dnsNotification.ServerList.c_str(), "serverList"));
@@ -558,7 +566,10 @@ void NatNetworking::UpdateMtu()
         notification.Settings.NlMtu = m_networkMtu;
 
         WSL_LOG(
-            "NatNetworking::UpdateMtu", TraceLoggingValue(m_endpoint.Id, "endpointId"), TraceLoggingValue(m_networkMtu, "natMtu"));
+            "NatNetworking::UpdateMtu",
+            TraceLoggingValue(m_config.NatNetworkId, "networkId"),
+            TraceLoggingValue(m_endpoint.Id, "endpointId"),
+            TraceLoggingValue(m_networkMtu, "natMtu"));
 
         m_gnsChannel.SendHnsNotification(ToJsonW(notification).c_str(), m_endpoint.Id);
     }
@@ -698,7 +709,6 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetwork(wsl::
     wil::ResultFromException(WI_DIAGNOSTICS_INFO, [&] {
         const auto user = wil::get_token_information<TOKEN_USER>(userToken);
         config.NatNetworkUserSid = wsl::windows::common::wslutil::SidToString(user->User.Sid).get();
-        THROW_HR_IF(E_INVALIDARG, config.NatNetworkUserSid.empty());
 
         // Prevent multiple VMs from creating / deleting each other's networks at the same time.
         static wil::srwlock networkCreationLock;
@@ -741,6 +751,7 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetwork(wsl::
             const auto error = wil::ResultFromCaughtException();
             WSL_LOG(
                 "ConstrainedNetworkCreationFailed",
+                TraceLoggingValue(config.NatNetworkId, "networkId"),
                 TraceLoggingHexUInt32(error, "result"),
                 TraceLoggingValue("NAT", "networkingMode"),
                 TraceLoggingValue(config.EnableDnsTunneling, "DnsTunnelingEnabled"),
@@ -770,6 +781,7 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetworkIntern
     {
         WSL_LOG(
             "NatNetworking::CreateNetwork [DiscardSavedNetworkConstraints]",
+            TraceLoggingValue(config.NatNetworkId, "networkId"),
             TraceLoggingValue(config.NatNetwork.c_str(), "savedNetworkRange"),
             TraceLoggingValue(config.NatGateway.c_str(), "savedGateway"));
         config.ClearNatAddressSettings();
@@ -918,13 +930,14 @@ wsl::windows::common::hcs::unique_hcn_network NatNetworking::CreateNetworkIntern
             }
 
             executionStep = "CheckDockerNetworkCollision";
-            if (IsAcceptableNetworkRange(config.NatNetwork) || allocationAttempt == c_maxAllocationAttempts)
+            if (!CheckDockerDefaultSubnetOverlap(config.NatNetwork) || allocationAttempt == c_maxAllocationAttempts)
             {
                 break;
             }
 
             WSL_LOG(
                 "NatNetworking::CreateNetwork [DockerNetworkCollision]",
+                TraceLoggingValue(config.NatNetworkId, "networkId"),
                 TraceLoggingValue(config.NatNetwork.c_str(), "networkRange"),
                 TraceLoggingValue(allocationAttempt, "allocationAttempt"));
 

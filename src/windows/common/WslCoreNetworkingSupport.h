@@ -451,14 +451,14 @@ inline bool Ipv4NetworkPrefixesOverlap(const std::wstring& firstRange, const std
     return Ipv4NetworkPrefixesOverlap(ParseIpv4NetworkRange(firstRange), ParseIpv4NetworkRange(secondRange));
 }
 
-inline bool IsAcceptableNetworkRange(const std::wstring& networkRange)
+inline bool CheckDockerDefaultSubnetOverlap(const std::wstring& networkRange)
 {
     const auto range = ParseIpv4NetworkRange(networkRange);
 
     // Compare the common prefix to detect overlap with Docker's default 172.17.0.0/16 subnet.
     ULONG mask{};
     THROW_IF_WIN32_ERROR(ConvertLengthToIpv4Mask(std::min<ULONG>(range.PrefixLength, 16), &mask));
-    return (range.Address.s_addr & mask) != (htonl(0xac110000) & mask);
+    return (range.Address.s_addr & mask) == (htonl(0xac110000) & mask);
 }
 
 inline bool ValidateIpv4NatConfiguration(
@@ -490,6 +490,21 @@ inline bool ValidateIpv4NatConfiguration(
     const auto broadcastAddress = networkAddress | ~range.Mask;
     return (gatewayAddress.s_addr & range.Mask) == networkAddress && gatewayAddress.s_addr != networkAddress &&
            gatewayAddress.s_addr != broadcastAddress;
+}
+
+inline bool ValidateIpv4NatIpAddress(const std::wstring& networkRange, const std::wstring& gateway, const std::wstring& ipAddress)
+{
+    IN_ADDR address{};
+    IN_ADDR gatewayAddress{};
+    if (InetPtonW(AF_INET, ipAddress.c_str(), &address) != 1 || InetPtonW(AF_INET, gateway.c_str(), &gatewayAddress) != 1)
+    {
+        return false;
+    }
+
+    const auto range = ParseIpv4NetworkRange(networkRange);
+    const auto networkAddress = range.Address.s_addr;
+    return (address.s_addr & range.Mask) == networkAddress && address.s_addr != networkAddress &&
+           address.s_addr != (networkAddress | ~range.Mask) && address.s_addr != gatewayAddress.s_addr;
 }
 
 inline std::vector<GUID> EnumerateNetworks(std::optional<wsl::shared::hns::NetworkFlags> queryFlags = {})

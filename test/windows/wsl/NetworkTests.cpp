@@ -1823,15 +1823,15 @@ class NetworkTests
     {
         for (const auto* range : {L"172.16.0.0/16", L"172.18.0.0/16", L"10.0.0.0/8"})
         {
-            VERIFY_IS_TRUE(wsl::core::networking::IsAcceptableNetworkRange(range));
+            VERIFY_IS_FALSE(wsl::core::networking::CheckDockerDefaultSubnetOverlap(range));
         }
 
         for (const auto* range : {L"172.17.0.0/16", L"172.17.16.0/20", L"172.16.0.0/12", L"0.0.0.0/0"})
         {
-            VERIFY_IS_FALSE(wsl::core::networking::IsAcceptableNetworkRange(range));
+            VERIFY_IS_TRUE(wsl::core::networking::CheckDockerDefaultSubnetOverlap(range));
         }
 
-        VERIFY_THROWS(wsl::core::networking::IsAcceptableNetworkRange(L"InvalidRange"), wil::ResultException);
+        VERIFY_THROWS(wsl::core::networking::CheckDockerDefaultSubnetOverlap(L"InvalidRange"), wil::ResultException);
 
         VERIFY_IS_TRUE(wsl::core::networking::Ipv4NetworkPrefixesOverlap(L"172.20.0.0/16", L"172.20.16.0/20"));
         VERIFY_IS_TRUE(wsl::core::networking::Ipv4NetworkPrefixesOverlap(L"10.0.0.0/8", L"10.0.0.0/8"));
@@ -1860,6 +1860,20 @@ class NetworkTests
         for (const auto* gateway : {L"InvalidGateway", L"192.168.16.0", L"192.168.31.255", L"192.168.32.1"})
         {
             VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(L"192.168.16.0/20", gateway));
+        }
+
+        VERIFY_IS_TRUE(wsl::core::networking::ValidateIpv4NatIpAddress(L"192.168.16.0/20", L"192.168.16.1", L"192.168.31.254"));
+        for (const auto* address :
+             {L"",
+              L"InvalidAddress",
+              L"fd00::1",
+              L"192.168.15.255",
+              L"192.168.32.1",
+              L"192.168.16.0",
+              L"192.168.31.255",
+              L"192.168.16.1"})
+        {
+            VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatIpAddress(L"192.168.16.0/20", L"192.168.16.1", address));
         }
     }
 
@@ -1903,7 +1917,10 @@ class NetworkTests
         ResetWslNetwork();
         RestartWslService();
 
-        const auto state = GetInterfaceState(L"eth0");
+        const auto state = GetInterfaceState(
+            L"eth0",
+            L"wsl: Saved WSL NAT network settings (range: 'InvalidRange', gateway: '*') are invalid. WSL will try to select a "
+            L"new network range.*");
 
         VERIFY_IS_FALSE(state.V4Addresses.empty());
         VERIFY_IS_TRUE(state.Gateway.has_value());
@@ -1922,7 +1939,10 @@ class NetworkTests
         ResetWslNetwork();
         RestartWslService();
 
-        const auto state = GetInterfaceState(L"eth0");
+        const auto state = GetInterfaceState(
+            L"eth0",
+            L"wsl: Saved WSL NAT network settings (range: '*', gateway: 'InvalidGateway') are invalid. WSL will try to select a "
+            L"new network range.*");
 
         VERIFY_IS_FALSE(state.V4Addresses.empty());
         VERIFY_IS_TRUE(state.Gateway.has_value());
@@ -1943,7 +1963,9 @@ class NetworkTests
         RestartWslService();
 
         const auto state = GetInterfaceState(
-            L"eth0", L"wsl: Failed to create network endpoint with address: 'InvalidAddress', assigned new address: '*.*.*.*'*");
+            L"eth0",
+            L"wsl: Saved WSL NAT IP address 'InvalidAddress' is invalid for the saved network range '*'. WSL will try to assign "
+            L"a new address.*");
         VERIFY_IS_FALSE(state.V4Addresses.empty());
         VERIFY_IS_TRUE(state.Gateway.has_value());
 
