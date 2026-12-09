@@ -906,7 +906,6 @@ class PluginTests
         ValidateLogFile(ExpectedOutput);
     }
 
-    // A rejected container is killed even when its stop signal cannot end it and its stop timeout is unbounded.
     WSL2_TEST_METHOD(WslcContainerRejectedUnboundedStop)
     {
         ConfigurePlugin(PluginTestType::WslcContainerRejected);

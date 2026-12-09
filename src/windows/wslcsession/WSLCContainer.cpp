@@ -1382,8 +1382,6 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
         // The rejected run must not be brought back by the restart policy.
         m_exitRequests.RequestExit();
 
-        // The configured stop signal and timeout may never end the container, so it is killed instead. The pending request
-        // holds off a concurrent start while the locks are released, leaving kill and delete available to other callers.
         const auto runIteration = m_exitRequests.BeginRequest();
         UpdateActivityHoldLockHeld();
         lock.reset();
