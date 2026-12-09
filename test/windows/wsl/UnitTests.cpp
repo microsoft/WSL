@@ -3549,6 +3549,31 @@ EOF
                 wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"--unregister {}", copyName)); });
 
             WslShutdown();
+            {
+                const auto source = exportPath / L"ext4.vhdx";
+                const auto target = exportPath / L"symlink-target.vhdx";
+                const auto size = std::filesystem::file_size(source);
+                std::filesystem::rename(source, target);
+                auto restoreSource = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+                    if (std::filesystem::is_symlink(source))
+                    {
+                        std::filesystem::remove(source);
+                    }
+                    std::filesystem::rename(target, source);
+                });
+                VERIFY_IS_TRUE(CreateSymbolicLinkW(source.c_str(), target.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE));
+                auto [output, _] =
+                    LxsstuLaunchWslAndCaptureOutput(std::format(L"--manage {} --move \"{}\"", copyName, destination.wstring()), -1);
+                VERIFY_ARE_NOT_EQUAL(std::wstring::npos, output.find(L"Wsl/Service/MoveDistro/ERROR_NOT_SUPPORTED"));
+                VERIFY_IS_TRUE(std::filesystem::is_symlink(source));
+                VERIFY_ARE_EQUAL(size, std::filesystem::file_size(target));
+                VERIFY_IS_FALSE(std::filesystem::exists(destination / L"ext4.vhdx"));
+            }
+            {
+                std::ofstream stream(exportPath / L"ext4.vhdx:wsl-test");
+                stream << "metadata";
+                VERIFY_IS_TRUE(stream.good());
+            }
             wsl::windows::common::SubProcess process(
                 nullptr,
                 LxssGenerateWslCommandLine(std::format(L"--manage {} --move \"\\{}\"", copyName, destinationName).c_str()).c_str());
@@ -3556,7 +3581,27 @@ EOF
             VERIFY_ARE_EQUAL(process.Run(), 0L);
 
             VERIFY_IS_TRUE(std::filesystem::exists(destination / L"ext4.vhdx"));
+            VerifyProtectedVhdDacl(destination / L"ext4.vhdx");
+            std::ifstream stream(destination / L"ext4.vhdx:wsl-test");
+            std::string value;
+            std::getline(stream, value);
+            VERIFY_ARE_EQUAL(std::string("metadata"), value);
+            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"-d {} --exec /bin/true", copyName)), 0L);
         }
+    }
+
+    static void VerifyProtectedVhdDacl(const std::filesystem::path& path)
+    {
+        PACL dacl{};
+        wil::unique_hlocal descriptor;
+        THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
+            path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor));
+        SECURITY_DESCRIPTOR_CONTROL control{};
+        DWORD revision{};
+        VERIFY_WIN32_BOOL_SUCCEEDED(GetSecurityDescriptorControl(descriptor.get(), &control, &revision));
+        VERIFY_IS_TRUE(WI_IsFlagSet(control, SE_DACL_PROTECTED));
+        VERIFY_IS_NOT_NULL(dacl);
+        VERIFY_ARE_EQUAL(2, dacl->AceCount);
     }
 
     TEST_METHOD(CreateVhdPermissions)
@@ -8331,6 +8376,8 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             LxsstuLaunchWslAndCaptureOutput(std::format(L"--import {} {} {} --vhd", newDistroName, newDistroName, vhdPath));
         VERIFY_ARE_EQUAL(out, L"The operation completed successfully. \r\n");
         VERIFY_ARE_EQUAL(err, L"");
+
+        VerifyProtectedVhdDacl(std::filesystem::path(newDistroName) / vhdPath);
 
         // Export the newly imported distribution to another .vhd file.
         std::tie(out, err) = LxsstuLaunchWslAndCaptureOutput(std::format(L"--export {} {} --format vhd", newDistroName, exportedVhdPath));

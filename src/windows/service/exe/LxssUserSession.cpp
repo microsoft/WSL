@@ -988,21 +988,8 @@ HRESULT LxssUserSessionImpl::MoveDistribution(_In_ LPCGUID DistroGuid, _In_ LPCW
 
     const std::filesystem::path destPath = destDir / distro.VhdFilePath.filename();
 
-    // Cross-volume MoveFileEx creates a new file using the impersonation token's
-    // default owner. Normalize that owner to the caller's user SID so elevated moves
-    // do not produce a VHD owned by BUILTIN\Administrators.
-    PSID originalVhdOwner = nullptr;
-    wil::unique_hlocal originalSecurityDescriptor;
-    {
-        auto impersonate = wil::impersonate_token(userToken.get());
-        THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
-            distro.VhdFilePath.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &originalVhdOwner, nullptr, nullptr, nullptr, &originalSecurityDescriptor));
-    }
-
-    auto tokenUser = wil::get_token_information<TOKEN_USER>(userToken.get());
-    TOKEN_OWNER tokenOwner{tokenUser->User.Sid};
-    THROW_IF_WIN32_BOOL_FALSE(SetTokenInformation(userToken.get(), TokenOwner, &tokenOwner, sizeof(tokenOwner)));
-
+    wil::unique_hfile source;
+    wil::unique_hfile destination;
     {
         auto impersonate = wil::impersonate_token(userToken.get());
 
@@ -1013,15 +1000,23 @@ HRESULT LxssUserSessionImpl::MoveDistribution(_In_ LPCGUID DistroGuid, _In_ LPCW
             THROW_WIN32(error.value());
         }
 
-        THROW_IF_WIN32_BOOL_FALSE(MoveFileExW(distro.VhdFilePath.c_str(), destPath.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH));
+        if (!MoveFileExW(distro.VhdFilePath.c_str(), destPath.c_str(), MOVEFILE_WRITE_THROUGH))
+        {
+            THROW_LAST_ERROR_IF(GetLastError() != ERROR_NOT_SAME_DEVICE);
+            source.reset(CreateFileW(
+                distro.VhdFilePath.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+            THROW_LAST_ERROR_IF(!source);
+            destination = wsl::core::filesystem::CopyVhd(source.get(), destPath.c_str(), GetUserSid());
+        }
     }
 
     auto revert = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-        TOKEN_OWNER originalOwner{originalVhdOwner};
-        LOG_IF_WIN32_BOOL_FALSE(SetTokenInformation(userToken.get(), TokenOwner, &originalOwner, sizeof(originalOwner)));
-
         auto impersonate = wil::impersonate_token(userToken.get());
-        if (!MoveFileExW(destPath.c_str(), distro.VhdFilePath.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        if (destination)
+        {
+            LOG_IF_FAILED(wil::ResultFromException([&] { wsl::core::filesystem::DeleteVhdFile(destination.get()); }));
+        }
+        else if (!MoveFileExW(destPath.c_str(), distro.VhdFilePath.c_str(), MOVEFILE_WRITE_THROUGH))
         {
             LOG_LAST_ERROR();
             return;
@@ -1033,6 +1028,12 @@ HRESULT LxssUserSessionImpl::MoveDistribution(_In_ LPCGUID DistroGuid, _In_ LPCW
 
     registration.Write(Property::BasePath, Location);
     registration.Write(Property::VhdFileName, destPath.filename().c_str());
+
+    if (source)
+    {
+        FILE_DISPOSITION_INFO disposition{TRUE};
+        THROW_IF_WIN32_BOOL_FALSE(SetFileInformationByHandle(source.get(), FileDispositionInfo, &disposition, sizeof(disposition)));
+    }
 
     revert.release();
     return S_OK;
@@ -1630,13 +1631,7 @@ HRESULT LxssUserSessionImpl::RegisterDistribution(
             if (WI_IsFlagSet(Flags, LXSS_IMPORT_DISTRO_FLAGS_VHD))
             {
                 auto runAsUser = wil::impersonate_token(userToken.get());
-                auto vhdFile = wsl::core::filesystem::CreateFile(
-                    configuration.VhdFilePath.c_str(),
-                    GENERIC_WRITE,
-                    (FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE),
-                    CREATE_NEW,
-                    FILE_ATTRIBUTE_NORMAL,
-                    GetUserSid());
+                auto vhdFile = wsl::core::filesystem::CreateVhdFile(configuration.VhdFilePath.c_str(), GetUserSid());
 
                 deleteFlags = LXSS_DELETE_DISTRO_FLAGS_VHD;
                 wsl::windows::common::relay::InterruptableRelay(FileHandle, vhdFile.get(), clientProcess.get(), LXSS_RELAY_BUFFER_SIZE);
