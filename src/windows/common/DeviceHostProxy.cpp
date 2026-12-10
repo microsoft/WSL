@@ -42,6 +42,7 @@ _Guarded_by_(g_processJobsLock) std::vector<ProcessJob> g_processJobs;
 // device host process for each logon session and token type, so one process can serve several VMs.
 // The process exits by itself when its last VM releases it.
 void AssignDeviceHostProcessToJob(DWORD ProcessId)
+try
 {
     auto lock = g_processJobsLock.lock_exclusive();
     std::erase_if(
@@ -53,25 +54,17 @@ void AssignDeviceHostProcessToJob(DWORD ProcessId)
         return;
     }
 
-    // Each process needs its own job: a process the system has already placed in a job cannot be
-    // assigned to a job that already owns a different process (ERROR_ACCESS_DENIED).
-    wil::unique_handle process(
-        OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, ProcessId));
-    if (!process)
-    {
-        LOG_LAST_ERROR_MSG("Failed to open device host process %u for job assignment", ProcessId);
-        return;
-    }
-
+    // Open the calling process through COM: RegisterDeviceHost() has verified that it is the device
+    // host process. Each process needs its own job: a process the system has already placed in a job
+    // cannot be assigned to a job that already owns a different process (ERROR_ACCESS_DENIED).
+    wil::unique_handle process = wsl::windows::common::wslutil::OpenCallingProcess(
+        PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE);
     wil::unique_handle job = wsl::windows::common::helpers::CreateKillOnCloseJob();
-    if (!AssignProcessToJobObject(job.get(), process.get()))
-    {
-        LOG_LAST_ERROR_MSG("Failed to assign device host process %u to job object", ProcessId);
-        return;
-    }
+    THROW_IF_WIN32_BOOL_FALSE(AssignProcessToJobObject(job.get(), process.get()));
 
     g_processJobs.push_back({std::move(process), std::move(job)});
 }
+CATCH_LOG_MSG("Failed to place device host process %u in a job", ProcessId)
 } // namespace
 
 DeviceHostProxy::DeviceHostProxy(const std::wstring& VmId, const GUID& RuntimeId, bool EnableTelemetry) :
@@ -545,7 +538,6 @@ try
         auto lock = m_devicesLock.lock_exclusive();
         if (!m_devicesShutdown)
         {
-            auto impersonation = wil::CoImpersonateClient();
             AssignDeviceHostProcessToJob(ProcessId);
         }
     }
