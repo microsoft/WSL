@@ -199,26 +199,32 @@ wsl::windows::common::hcs::unique_hcs_operation wsl::windows::common::hcs::Creat
     return operation;
 }
 
-wsl::windows::common::hcs::unique_hcs_system wsl::windows::common::hcs::CreateComputeSystem(_In_ PCWSTR Id, _In_ PCWSTR Configuration)
+std::pair<wsl::windows::common::hcs::shared_hcs_system, wsl::windows::common::hcs::unique_hcs_operation> wsl::windows::common::hcs::BeginCreateComputeSystem(
+    _In_ PCWSTR Id, _In_ PCWSTR Configuration)
 {
     WSL_LOG_DEBUG("HcsCreateComputeSystem", TraceLoggingValue(Id, "id"), TraceLoggingValue(Configuration, "configuration"));
 
     ExecutionContext context(Context::HCS);
 
-    const unique_hcs_operation operation = CreateOperation();
+    unique_hcs_operation operation = CreateOperation();
     unique_hcs_system system{};
     THROW_IF_FAILED(::HcsCreateComputeSystem(Id, Configuration, operation.get(), nullptr, &system));
 
+    return {shared_hcs_system{std::move(system)}, std::move(operation)};
+}
+
+void wsl::windows::common::hcs::WaitForCreateComputeSystem(_In_ HCS_OPERATION Operation, _In_ PCWSTR Id, _In_ PCWSTR Configuration)
+{
+    ExecutionContext context(Context::HCS);
+
     wil::unique_cotaskmem_string resultDocument;
-    const auto result = ::HcsWaitForOperationResult(operation.get(), INFINITE, &resultDocument);
+    const auto result = ::HcsWaitForOperationResult(Operation, INFINITE, &resultDocument);
     if (FAILED(result))
     {
         // N.B. Logging is split into two calls because the configuration and error strings can be quite long.
         LOG_HR_MSG(result, "HcsCreateComputeSystem(%ls, %ls)", Id, Configuration);
         THROW_HR_MSG(result, "HcsCreateComputeSystem failed (error string: %ls)", resultDocument.get());
     }
-
-    return system;
 }
 
 const std::vector<std::string>& wsl::windows::common::hcs::GetProcessorFeatures()

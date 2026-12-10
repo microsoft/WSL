@@ -75,7 +75,9 @@ void AddVhdWithAccess(
     _In_opt_ HANDLE UserToken,
     _Inout_ wsl::windows::common::disk::DiskStateFlags& Flags);
 
-unique_hcs_system CreateComputeSystem(_In_ PCWSTR Id, _In_ PCWSTR Configuration);
+std::pair<shared_hcs_system, unique_hcs_operation> BeginCreateComputeSystem(_In_ PCWSTR Id, _In_ PCWSTR Configuration);
+
+void WaitForCreateComputeSystem(_In_ HCS_OPERATION Operation, _In_ PCWSTR Id, _In_ PCWSTR Configuration);
 
 unique_hcs_operation CreateOperation();
 

@@ -589,10 +589,16 @@ void HcsVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         THROW_HR(E_ABORT);
     }
 
-    m_terminationSystem = schema::CreateComputeSystem(id.c_str(), settings.c_str());
+    auto [system, createOperation] = schema::BeginCreateComputeSystem(id.c_str(), settings.c_str());
+    m_terminationSystem = std::move(system);
     if (m_terminationHandle)
     {
         THROW_HR_IF(E_ABORT, !m_terminationHandle.Attach(std::make_shared<HcsTerminationTarget>(m_terminationSystem)));
+    }
+    schema::WaitForCreateComputeSystem(createOperation.get(), id.c_str(), settings.c_str());
+    if (m_terminationHandle.IsTerminated())
+    {
+        THROW_HR(E_ABORT);
     }
     m_system = schema::OpenComputeSystem(id.c_str(), GENERIC_ALL);
     m_state = VmState::Created;
