@@ -447,63 +447,25 @@ void ComposeService::Stop(Terminal& terminal, models::Session& session, const mo
 
 void ComposeService::ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey, const std::vector<std::string>& services)
 {
-    namespace label = wsl::windows::service::wslc::compose::label;
-
     [[maybe_unused]] auto operation = session.BeginContainerOperation();
-    const std::string metadataVersionFilter = std::format("{}={}", label::c_metadataVersion, label::c_metadataVersionValue);
-    const std::string projectFilter = std::format("{}={}", label::c_project, projectKey);
-
-    // Label filters are conjunctive, so each selected service is listed separately.
-    std::vector<std::optional<std::string>> serviceFilters;
-    if (services.empty())
-    {
-        serviceFilters.emplace_back();
-    }
-    for (const auto& service : services)
-    {
-        serviceFilters.emplace_back(std::format("{}={}", label::c_service, service));
-    }
 
     std::vector<std::pair<std::string, wil::com_ptr<IWSLCContainer>>> running;
-    for (const auto& serviceFilter : serviceFilters)
+    for (const auto& entry : ListContainers(session, projectKey, false, services))
     {
-        std::vector filters{
-            WSLCFilter{.Key = "label", .Value = metadataVersionFilter.c_str()},
-            WSLCFilter{.Key = "label", .Value = projectFilter.c_str()},
-        };
-        if (serviceFilter.has_value())
+        if (entry.State != WslcContainerStateRunning)
         {
-            filters.emplace_back(WSLCFilter{.Key = "label", .Value = serviceFilter->c_str()});
+            continue;
         }
 
-        WSLCListContainersOptions options{};
-        options.Flags = WSLCListContainersFlagsNone;
-        options.Limit = -1;
-        options.Filters = filters.data();
-        options.FiltersCount = static_cast<ULONG>(filters.size());
-
-        wsl::windows::common::wslc::unique_container_entry_array containers;
-        wil::unique_cotaskmem_array_ptr<WSLCContainerPortMapping> ports;
-        THROW_IF_FAILED(session.Get()->ListContainers(
-            &options, &containers, containers.size_address<ULONG>(), &ports, ports.size_address<ULONG>()));
-
-        for (const auto& entry : containers)
+        wil::com_ptr<IWSLCContainer> container;
+        const HRESULT openResult = session.Get()->OpenContainer(entry.Id.c_str(), &container);
+        if (openResult == WSLC_E_CONTAINER_NOT_FOUND)
         {
-            if (entry.State != WslcContainerStateRunning)
-            {
-                continue;
-            }
-
-            wil::com_ptr<IWSLCContainer> container;
-            const HRESULT openResult = session.Get()->OpenContainer(entry.Id, &container);
-            if (openResult == WSLC_E_CONTAINER_NOT_FOUND)
-            {
-                continue;
-            }
-            THROW_IF_FAILED(openResult);
-
-            running.emplace_back(entry.Name, std::move(container));
+            continue;
         }
+        THROW_IF_FAILED(openResult);
+
+        running.emplace_back(entry.Name, std::move(container));
     }
 
     for (size_t index = 0; index < running.size(); ++index)

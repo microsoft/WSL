@@ -60,9 +60,13 @@ is independent of the session process's working directory.
 
 Each document must also supply a nonempty `BaseDirectory`.
 
-`ProjectDirectory` supplies the default project name. `ExplicitProjectName`
-overrides that default. Interpretation normalizes the chosen name and validates
-derived resource names before entering the reconciler.
+The project name is chosen in this order: `ExplicitProjectName`, then the
+document's top-level `name` property, then the `ProjectDirectory` name. The
+top-level `name` must be a YAML string; plain scalars that resolve to null,
+boolean, or numeric values are rejected even when `ExplicitProjectName` is set.
+An empty `name` falls back to the project directory. Interpretation normalizes
+the chosen name and validates derived resource names before entering the
+reconciler.
 
 A project key is the exact normalized project name within the owning WSLC
 session. Key-backed requests validate that name without normalizing it again.
