@@ -989,6 +989,8 @@ STDAPI WslcReleaseContainer(_In_ WslcContainer container)
 try
 {
     // Reject release attempts originating from any of the container's IO threads, since the release waits for all of them.
+    // Copy the callbacks before taking ownership so that a failure leaves the container open.
+    std::vector<std::shared_ptr<IOCallback>> ioCallbacks;
     {
         auto* peek = CheckAndGetInternalType(container);
         auto lock = peek->ioCallbacksLock.lock_shared();
@@ -997,14 +999,11 @@ try
             std::any_of(peek->ioCallbacks.begin(), peek->ioCallbacks.end(), [](const auto& ioCallback) {
                 return ioCallback->IsOnIOCallbackThread();
             }));
+
+        ioCallbacks = peek->ioCallbacks;
     }
 
     auto internalType = CheckAndGetInternalTypeUniquePointer(container);
-    std::vector<std::shared_ptr<IOCallback>> ioCallbacks;
-    {
-        auto lock = internalType->ioCallbacksLock.lock_shared();
-        ioCallbacks = internalType->ioCallbacks;
-    }
 
     if (!ioCallbacks.empty())
     {

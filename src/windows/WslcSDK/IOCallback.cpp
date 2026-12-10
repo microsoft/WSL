@@ -84,6 +84,8 @@ IOCallback::IOCallback(IWSLCCompatProcess* process, const WslcContainerProcessIO
         }
         CATCH_LOG();
     });
+
+    m_threadId = m_thread.get_id();
 }
 
 IOCallback::~IOCallback()
@@ -135,7 +137,7 @@ bool IOCallback::IsFinished() const noexcept
 
 bool IOCallback::IsOnIOCallbackThread() const noexcept
 {
-    return m_thread.get_id() == std::this_thread::get_id();
+    return m_threadId == std::this_thread::get_id();
 }
 
 bool IOCallback::HasIOCallback(const WslcContainerProcessOptionsInternal* options)

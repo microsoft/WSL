@@ -91,7 +91,8 @@ winrt::Windows::Foundation::IAsyncAction Process::StartWaitingForExitAsync(std::
 
 void Process::AttachHandle(WslcProcess handle)
 {
-    auto process = std::make_shared<unique_wslc_process>(handle);
+    unique_wslc_process owned{handle};
+    auto process = std::make_shared<unique_wslc_process>(std::move(owned));
 
     // A query or exit wait of a previous container run can still be using the previous handle, so it is released when the
     // last reference goes away. Init process handles don't own the IO callbacks, so releasing them never waits.

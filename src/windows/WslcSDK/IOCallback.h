@@ -42,6 +42,8 @@ private:
     wil::com_ptr<IWSLCCompatProcess> m_process;
     std::unique_ptr<WslcContainerProcessIOCallbackOptions> m_callbackOptions;
     std::thread m_thread;
+    // Cached separately because join() modifies m_thread while other threads may check for the callback thread.
+    std::thread::id m_threadId;
     wsl::windows::common::io::MultiHandleWait m_io;
     wil::unique_event m_cancelEvent{wil::EventOptions::ManualReset};
     wil::unique_event m_activateEvent{wil::EventOptions::ManualReset};
