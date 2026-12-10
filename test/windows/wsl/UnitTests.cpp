@@ -9832,6 +9832,52 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             return error.GetErrorCode() == E_ACCESSDENIED;
         });
     }
+
+    TEST_METHOD(LinuxMessageLocale)
+    {
+        const auto messageFor = [](std::wstring_view environment) {
+            // With no arguments, wslinfo prints localized usage to stderr, revealing which locale the guest selected.
+            const auto command = std::format(L"--exec env -u LC_ALL -u LC_MESSAGES -u LANGUAGE {} wslinfo", environment);
+            return LxsstuLaunchWslAndCaptureOutput(command, 1).second;
+        };
+
+        constexpr auto english =
+            L"Usage:\n"
+            L"    --networking-mode\n"
+            L"       Display current networking mode.\n\n"
+            L"    --msal-proxy-path\n"
+            L"        Display the path to the MSAL proxy application.\n\n"
+            L"    --vm-id\n"
+            L"        Display the WSL VM ID.\n\n"
+            L"    --version\n"
+            L"        Display the version of the WSL package.\n\n"
+            L"    -n\n"
+            L"        Do not print a newline.\n";
+        constexpr auto french =
+            L"Utilisation\u00a0: \n"
+            L"    --networking-mode\n"
+            L"       Afficher le mode r\u00e9seau actuel.\n\n"
+            L"    --msal-proxy-path\n"
+            L"        Affichez le chemin d\u2019acc\u00e8s \u00e0 l\u2019application proxy MSAL.\n\n"
+            L"    --vm-id\n"
+            L"        Afficher l\u2019ID de machine virtuelle WSL.\n\n"
+            L"    --version\n"
+            L"        Affichez la version du package WSL.\n\n"
+            L"    -n\n"
+            L"        N\u2019imprimez pas de saut de ligne.\n";
+
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=C"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=fr-FR"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=fr_FR.UTF-8"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=fr_FR.UTF-8@euro"));
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=fr_FR.UTF-8 LC_MESSAGES=en_US.UTF-8"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LC_MESSAGES=en_US.UTF-8 LC_ALL=fr_FR.UTF-8"));
+
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=fr_FR@euro:en_US"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=zz_ZZ:fr_FR:en_US"));
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=zz_ZZ:C:fr_FR:en_US"));
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=C LANGUAGE=fr_FR"));
+    }
 };
 
 } // namespace UnitTests
