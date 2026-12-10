@@ -32,6 +32,22 @@ namespace schema = wsl::windows::common::hcs;
 
 constexpr DWORD c_vmTerminateTimeout = 30 * 1000;
 
+class HcsTerminationTarget final : public VmTerminationHandle::Target
+{
+public:
+    explicit HcsTerminationTarget(wsl::windows::common::hcs::shared_hcs_system System) : m_system(std::move(System))
+    {
+    }
+
+    void ForceTerminate() override
+    {
+        schema::TerminateComputeSystem(m_system.get());
+    }
+
+private:
+    wsl::windows::common::hcs::shared_hcs_system m_system;
+};
+
 template <typename... Visitors>
 struct Overloaded : Visitors...
 {
@@ -567,7 +583,23 @@ void HcsVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     // to attach them are undone even if creation fails.
     m_attachedDisks = std::move(bootDisks);
     m_nextDiskId = nextDiskId;
-    m_terminationSystem = schema::CreateComputeSystem(id.c_str(), settings.c_str());
+    m_terminationHandle = Request.TerminationHandle;
+    if (m_terminationHandle && m_terminationHandle.IsTerminated())
+    {
+        THROW_HR(E_ABORT);
+    }
+
+    auto [system, createOperation] = schema::BeginCreateComputeSystem(id.c_str(), settings.c_str());
+    m_terminationSystem = std::move(system);
+    if (m_terminationHandle)
+    {
+        THROW_HR_IF(E_ABORT, !m_terminationHandle.Attach(std::make_shared<HcsTerminationTarget>(m_terminationSystem)));
+    }
+    schema::WaitForCreateComputeSystem(createOperation.get(), id.c_str(), settings.c_str());
+    if (m_terminationHandle.IsTerminated())
+    {
+        THROW_HR(E_ABORT);
+    }
     m_system = schema::OpenComputeSystem(id.c_str(), GENERIC_ALL);
     m_state = VmState::Created;
     m_runtimeId = wsl::windows::common::hcs::GetRuntimeId(m_system.get());
@@ -613,10 +645,14 @@ VmPlatformCapabilities HcsVirtualMachineBackend::QueryCapabilities()
           VmFeature::UserModeNatNetwork,
           VmFeature::TcpPortBinding,
           VmFeature::UdpPortBinding,
-          VmFeature::Ipv6PortBinding})
+          VmFeature::Ipv6PortBinding,
+          VmFeature::NetworkAdapterHotAdd,
+          VmFeature::Plan9FileSystem})
     {
         capabilities.Features.set(static_cast<size_t>(feature));
     }
+
+    capabilities.Features.set(static_cast<size_t>(VmFeature::VirtioConsole), wsl::windows::common::helpers::IsVirtioSerialConsoleSupported());
 
     try
     {
@@ -753,6 +789,7 @@ void HcsVirtualMachineBackend::Shutdown()
 
     system.reset();
     m_terminationSystem.reset();
+    m_terminationHandle.Detach();
 
     // Closing the system drains exit callbacks. If none arrived, publish completion with
     // the default Unknown reason rather than leaving termination waiters blocked.
@@ -1080,8 +1117,8 @@ VmPersistentMemoryDevice HcsVirtualMachineBackend::AddPersistentMemory(const VmP
         THROW_HR_IF(E_BOUNDS, m_nextDeviceId == UINT64_MAX);
         system = m_system.get();
         guestDeviceManager = m_guestDeviceManager;
-        userToken = Request.UserToken ? Request.UserToken->get() : m_configuration.Description.Identity.UserToken.get();
-        THROW_HR_IF_MSG(E_UNEXPECTED, !userToken, "UserToken not set for the persistent memory request");
+        userToken = m_configuration.Description.Identity.UserToken.get();
+        THROW_HR_IF_MSG(E_UNEXPECTED, !userToken, "UserToken not set for the VM");
 
         device.Id = {m_configuration.Description.Identity, m_nextDeviceId++};
         device.Index = m_nextPersistentMemoryIndex;

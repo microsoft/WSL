@@ -217,6 +217,7 @@ private:
 
     VmConfiguration m_configuration;
     std::wstring m_vmIdString;
+    VmTerminationHandle m_terminationHandle;
     wil::shared_event m_terminatingEvent{wil::EventOptions::ManualReset};
     wil::shared_event m_exitEvent{wil::EventOptions::ManualReset};
     std::atomic<bool> m_exitReported{false};
@@ -233,7 +234,7 @@ private:
     // Serializes shutdown without blocking the exit callback's access to m_lock.
     wil::srwlock m_shutdownLock;
     // A separate handle lets shutdown terminate HCS without waiting for m_lock.
-    _Guarded_by_(m_shutdownLock) wsl::windows::common::hcs::unique_hcs_system m_terminationSystem;
+    _Guarded_by_(m_shutdownLock) wsl::windows::common::hcs::shared_hcs_system m_terminationSystem;
     // Closing the system drains callbacks before their event and context are destroyed.
     _Guarded_by_(m_lock) wsl::windows::common::hcs::unique_hcs_system m_system;
     _Guarded_by_(m_lock) std::map<std::uint64_t, AttachedDisk> m_attachedDisks;

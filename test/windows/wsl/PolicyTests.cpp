@@ -111,8 +111,11 @@ class PolicyTest
         ValidateOutput(
             L"--mount DoesNotExist",
             FormatErrorMessage(
-                L"Failed to attach disk 'DoesNotExist' to WSL2: The system cannot find the file specified. ",
-                L"Wsl/Service/AttachDisk/MountDisk/HCS/ERROR_FILE_NOT_FOUND"));
+                LxsstuOpenVmmMode()
+                    ? L"Failed to attach disk 'DoesNotExist' to WSL2: The request is not supported. "
+                    : L"Failed to attach disk 'DoesNotExist' to WSL2: The system cannot find the file specified. ",
+                LxsstuOpenVmmMode() ? L"Wsl/Service/AttachDisk/MountDisk/OpenVmm/ERROR_NOT_SUPPORTED"
+                                    : L"Wsl/Service/AttachDisk/MountDisk/HCS/ERROR_FILE_NOT_FOUND"));
     }
 
     WSL2_TEST_METHOD(MountPolicyDisabled)
@@ -182,6 +185,26 @@ class PolicyTest
     {
         SKIP_TEST_ARM64();
         WINDOWS_11_TEST_ONLY();
+
+        if (LxsstuOpenVmmMode())
+        {
+            WslConfigChange config(LxssGenerateTestConfig({.nestedVirtualization = true}));
+            for (const auto value : {1u, 12u})
+            {
+                auto revert = SetPolicy(c_allowNestedVirtualizationUserSetting, value);
+                WslShutdown();
+                ValidateOutput(
+                    L"echo ok",
+                    FormatErrorMessage(
+                        wsl::shared::Localization::MessageOpenVmmNestedVirtualizationConflict(),
+                        L"Wsl/Service/CreateInstance/CreateVm/ERROR_NOT_SUPPORTED"));
+            }
+
+            auto revert = SetPolicy(c_allowNestedVirtualizationUserSetting, 0);
+            WslShutdown();
+            ValidateWarnings(L"wsl: The .wslconfig setting 'wsl2.nestedVirtualization' is disabled by the computer policy.\r\n");
+            return;
+        }
 
         ValidatePolicy(
             c_allowNestedVirtualizationUserSetting,
@@ -262,6 +285,39 @@ class PolicyTest
 
     WSL2_TEST_METHOD(CustomNetworkingMode)
     {
+        if (LxsstuOpenVmmMode())
+        {
+            // OpenVMM's default networking mode is Consomme and NAT is unsupported, so disabling custom networking mode
+            // overrides NAT back to Consomme with a warning while Consomme and None produce no warnings.
+            WslConfigChange config(LxssGenerateTestConfig({.networkingMode = wsl::core::NetworkingMode::Consomme}));
+
+            {
+                auto revert = SetPolicy(c_allowCustomNetworkingModeUserSetting, 1);
+                WslShutdown();
+
+                ValidateWarnings(L"");
+            }
+
+            {
+                auto revertCustomMode = SetPolicy(c_allowCustomNetworkingModeUserSetting, 0);
+                WslShutdown();
+
+                ValidateWarnings(L"");
+
+                config.Update(LxssGenerateTestConfig({.networkingMode = wsl::core::NetworkingMode::Nat}));
+                ValidateWarnings(L"wsl: The .wslconfig setting 'wsl2.networkingMode' is disabled by the computer policy.\r\n");
+
+                config.Update(LxssGenerateTestConfig({.networkingMode = wsl::core::NetworkingMode::None}));
+                ValidateWarnings(L"");
+
+                auto revertDefault = SetPolicy(c_defaultNetworkingMode, static_cast<DWORD>(wsl::core::NetworkingMode::Consomme));
+                config.Update(LxssGenerateTestConfig({.networkingMode = wsl::core::NetworkingMode::Consomme}));
+                ValidateWarnings(L"");
+            }
+
+            return;
+        }
+
         WslConfigChange config(LxssGenerateTestConfig({.networkingMode = wsl::core::NetworkingMode::Consomme}));
 
         {
@@ -425,7 +481,7 @@ class PolicyTest
         }
     }
 
-    WSL2_TEST_METHOD(DefaultMirroredNetworkingModeOverridesDisabledFirewall)
+    OPENVMM_UNSUPPORTED_WSL2_TEST_METHOD(DefaultMirroredNetworkingModeOverridesDisabledFirewall)
     {
         if (!IsMirroredNetworkingSupported())
         {

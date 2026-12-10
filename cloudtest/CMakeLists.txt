@@ -47,18 +47,26 @@ else()
     set(TEST_PACKAGE_FILE "installer.msix")
 endif()
 
-function(add_test_group image version suffix filter)
+function(add_test_group image version suffix filter backend_argument)
     set(DIR ${OUT}/${image}-${suffix})
     file(MAKE_DIRECTORY ${DIR})
 
+    set(BACKEND_ARGUMENT ${backend_argument})
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/TestMap.xml.in ${DIR}/TestMap.xml)
     configure_file(${CMAKE_CURRENT_SOURCE_DIR}/TestGroup.xml.in ${DIR}/TestGroup.xml)
 endfunction()
 
 foreach(image ${CLOUDTEST_IMAGES})
-    add_test_group("${image}" "1" "wsl1" "not (@TestCategory='WSLC')")
-    add_test_group("${image}" "2" "wsl2" "not (@TestCategory='WSLC')")
+    # OpenVMM backend tests construct OpenVMM VMs directly, so they belong only in the dedicated
+    # OpenVMM pass below, which runs on an image that has the Windows Hypervisor Platform enabled.
+    set(TEST_FILTER "not (@TestCategory='WSLC' or @TestCategory='OpenVMM')")
+
+    add_test_group("${image}" "1" "wsl1" "${TEST_FILTER}" "")
+    add_test_group("${image}" "2" "wsl2" "${TEST_FILTER}" "")
     if (NOT "${image}" IN_LIST CLOUDTEST_SERVER_IMAGES)
-        add_test_group("${image}" "2" "wslc" "@TestCategory='WSLC'")
+        add_test_group("${image}" "2" "wslc" "@TestCategory='WSLC'" "")
     endif()
+
+    # Re-run the WSL2 suite against the OpenVMM backend (which images run it is controlled by .pipelines/test-stage.yml).
+    add_test_group("${image}" "2" "wsl2-openvmm" "not (@TestCategory='WSLC')" "/p:OpenVmm=1")
 endforeach()
