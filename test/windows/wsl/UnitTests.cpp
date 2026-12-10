@@ -2413,12 +2413,26 @@ Usage:
         WslConfigChange configChange(LxssGenerateTestConfig());
 
         // Some cases need a config without the test defaults. When running against OpenVMM, that config still has to
-        // select the OpenVMM backend with the same overrides that LxssGenerateTestConfig() applies.
-        const std::wstring minimalConfig =
-            LxsstuOpenVmmMode() ? L"[experimental]\nopenVmm=true\nvirtioFsAggregateShares=false\n[wsl2]"
-                                  L"\ngpuSupport=false\nguiApplications=false\nnestedVirtualization=false\nvirtiofs=true\n"
-                                  L"hardwarePerformanceCounters=false\n"
-                                : L"[wsl2]\n";
+        // select the OpenVMM backend with the same overrides that LxssGenerateTestConfig() applies. The non-OpenVMM
+        // branch keeps placeholder comments so both branches have identical line numbers.
+        const std::wstring minimalConfig = LxsstuOpenVmmMode() ? L"[experimental]\n"
+                                                                 L"openVmm=true\n"
+                                                                 L"virtioFsAggregateShares=false\n"
+                                                                 L"[wsl2]\n"
+                                                                 L"gpuSupport=false\n"
+                                                                 L"guiApplications=false\n"
+                                                                 L"nestedVirtualization=false\n"
+                                                                 L"virtiofs=true\n"
+                                                                 L"hardwarePerformanceCounters=false\n"
+                                                               : L"[experimental]\n"
+                                                                 L"# openVmm left to its default\n"
+                                                                 L"# virtioFsAggregateShares left to its default\n"
+                                                                 L"[wsl2]\n"
+                                                                 L"# gpuSupport left to its default\n"
+                                                                 L"# guiApplications left to its default\n"
+                                                                 L"# nestedVirtualization left to its default\n"
+                                                                 L"# virtiofs left to its default\n"
+                                                                 L"# hardwarePerformanceCounters left to its default\n";
 
         // .wslconfig line numbers of the first line appended to each prefix.
         const auto firstLine = [](const std::wstring& prefix) { return std::ranges::count(prefix, L'\n') + 1; };

@@ -35,18 +35,17 @@ constexpr DWORD c_vmTerminateTimeout = 30 * 1000;
 class HcsTerminationTarget final : public VmTerminationHandle::Target
 {
 public:
-    explicit HcsTerminationTarget(std::wstring VmId) : m_vmId(std::move(VmId))
+    explicit HcsTerminationTarget(wsl::windows::common::hcs::shared_hcs_system System) : m_system(std::move(System))
     {
     }
 
     void ForceTerminate() override
     {
-        auto computeSystem = schema::OpenComputeSystem(m_vmId.c_str(), GENERIC_ALL);
-        schema::TerminateComputeSystem(computeSystem.get());
+        schema::TerminateComputeSystem(m_system.get());
     }
 
 private:
-    std::wstring m_vmId;
+    wsl::windows::common::hcs::shared_hcs_system m_system;
 };
 
 template <typename... Visitors>
@@ -585,14 +584,15 @@ void HcsVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     m_attachedDisks = std::move(bootDisks);
     m_nextDiskId = nextDiskId;
     m_terminationHandle = Request.TerminationHandle;
-    if (m_terminationHandle)
-    {
-        THROW_HR_IF(E_ABORT, !m_terminationHandle.Attach(std::make_shared<HcsTerminationTarget>(id)));
-    }
-    m_terminationSystem = schema::CreateComputeSystem(id.c_str(), settings.c_str());
-    if (m_terminationHandle.IsTerminated())
+    if (m_terminationHandle && m_terminationHandle.IsTerminated())
     {
         THROW_HR(E_ABORT);
+    }
+
+    m_terminationSystem = schema::CreateComputeSystem(id.c_str(), settings.c_str());
+    if (m_terminationHandle)
+    {
+        THROW_HR_IF(E_ABORT, !m_terminationHandle.Attach(std::make_shared<HcsTerminationTarget>(m_terminationSystem)));
     }
     m_system = schema::OpenComputeSystem(id.c_str(), GENERIC_ALL);
     m_state = VmState::Created;

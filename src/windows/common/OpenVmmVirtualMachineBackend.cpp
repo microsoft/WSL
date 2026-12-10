@@ -69,7 +69,7 @@ private:
 template <typename Fn>
 decltype(auto) RunAsToken(HANDLE Token, Fn&& Operation)
 {
-    const auto runAsToken = wil::impersonate_token(Token);
+    const auto impersonate = wil::impersonate_token(Token);
     return std::forward<Fn>(Operation)();
 }
 
@@ -78,16 +78,16 @@ void CreateDirectoryWithSddl(const std::filesystem::path& Path, const std::wstri
     wil::unique_hlocal_security_descriptor security;
     THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(Sddl.c_str(), SDDL_REVISION_1, &security, nullptr));
     SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.get(), FALSE};
-    wil::unique_token_reverter runAsToken;
+    wil::unique_token_reverter impersonate;
     if (Token)
     {
-        runAsToken = wil::impersonate_token(Token);
+        impersonate = wil::impersonate_token(Token);
     }
 
     THROW_IF_WIN32_BOOL_FALSE(CreateDirectoryW(Path.c_str(), &attributes));
 }
 
-void DeleteOwnedFile(const std::filesystem::path& Path, HANDLE Token) noexcept
+void DeleteOwnedFile(const std::filesystem::path& Path, HANDLE Token)
 {
     if (Path.empty() || !Token)
     {
@@ -95,12 +95,7 @@ void DeleteOwnedFile(const std::filesystem::path& Path, HANDLE Token) noexcept
     }
 
     // Impersonate the OpenVMM process token so SYSTEM never deletes a path inside a user-writable socket directory.
-    wil::unique_token_reverter runAsToken;
-    if (FAILED(LOG_IF_FAILED(wil::impersonate_token_nothrow(Token, runAsToken))))
-    {
-        return;
-    }
-
+    const auto impersonate = wil::impersonate_token(Token);
     if (!DeleteFileW(Path.c_str()))
     {
         const auto error = GetLastError();
@@ -111,29 +106,21 @@ void DeleteOwnedFile(const std::filesystem::path& Path, HANDLE Token) noexcept
     }
 }
 
-void RemoveSocketDirectory(const std::filesystem::path& Path, HANDLE Token) noexcept
+void RemoveSocketDirectory(const std::filesystem::path& Path, HANDLE Token)
 {
     if (Path.empty() || !Token)
     {
         return;
     }
 
-    bool contentsCleared = false;
     {
-        wil::unique_token_reverter runAsToken;
-        if (SUCCEEDED(LOG_IF_FAILED(wil::impersonate_token_nothrow(Token, runAsToken))))
-        {
-            LOG_IF_FAILED(wil::RemoveDirectoryRecursiveNoThrow(Path.c_str(), wil::RemoveDirectoryOptions::KeepRootDirectory));
-            contentsCleared = true;
-        }
+        const auto impersonate = wil::impersonate_token(Token);
+        LOG_IF_FAILED(wil::RemoveDirectoryRecursiveNoThrow(Path.c_str(), wil::RemoveDirectoryOptions::KeepRootDirectory));
     }
 
     // Remove the root directory itself from SystemTemp as SYSTEM; RemoveDirectoryW is non-recursive and
     // SystemTemp prevents the owner from replacing the root directory with a junction.
-    if (contentsCleared)
-    {
-        LOG_IF_WIN32_BOOL_FALSE(RemoveDirectoryW(Path.c_str()));
-    }
+    LOG_IF_WIN32_BOOL_FALSE(RemoveDirectoryW(Path.c_str()));
 }
 
 std::filesystem::path PrepareCrashDumpPath(const VmCrashCaptureRequest& Request, const VmInstanceId& Identity)
@@ -275,17 +262,6 @@ auto CloseRemoteHandleOnExit(HANDLE Process, HANDLE Handle)
     return wil::scope_exit([Process, Handle] {
         LOG_IF_WIN32_BOOL_FALSE(DuplicateHandle(Process, Handle, nullptr, nullptr, 0, FALSE, DUPLICATE_CLOSE_SOURCE));
     });
-}
-
-// Returns whether OpenVMM may still use the value of a handle that was duplicated into it for a call that failed.
-//
-// N.B. wslopenvmm registers the handle with OpenVMM before it sends the call's request. OpenVMM reads the value only while
-//      processing the registration, and makes its own duplicate. A call that timed out may have stopped waiting before
-//      OpenVMM processed the registration, so the handle is then left open until OpenVMM exits, so that its value can't
-//      be reused for another handle first.
-bool OpenVmmMayStillUseHandle(HRESULT Result)
-{
-    return Result == HRESULT_FROM_WIN32(WAIT_TIMEOUT);
 }
 
 // Fails unless Token may open the image of an attached disk for the access the disk needs, so that another requester
@@ -1501,7 +1477,8 @@ try
             m_vm.get(), instanceId.c_str(), Slot, static_cast<UINT64>(reinterpret_cast<ULONG_PTR>(remoteDisk)), ReadOnly);
     });
 
-    if (OpenVmmMayStillUseHandle(result))
+    // A timed-out call may still be registering the handle in OpenVMM, so leave it open until OpenVMM exits.
+    if (result == HRESULT_FROM_WIN32(WAIT_TIMEOUT))
     {
         closeRemoteDisk.release();
     }
@@ -1552,7 +1529,8 @@ void OpenVmmVirtualMachineBackend::AddFileSystemShareLocked(const VmFileSystemSh
         TraceLoggingValue(guestAddress.Tag.c_str(), "tag"),
         TraceLoggingHResult(result, "result"));
 
-    if (OpenVmmMayStillUseHandle(result))
+    // A timed-out call may still be registering the handle in OpenVMM, so leave it open until OpenVMM exits.
+    if (result == HRESULT_FROM_WIN32(WAIT_TIMEOUT))
     {
         closeRemoteToken.release();
     }
