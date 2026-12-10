@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 set(CMAKE_SYSTEM_VERSION 10.0.26100.0)
 
-# N.B. 'Embedded' debug format is required to share PCH accross targets.
+# N.B. 'Embedded' debug format is required to share PCH across targets.
 set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT Embedded)
 
 project(wsl)
