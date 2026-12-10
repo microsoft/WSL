@@ -275,6 +275,7 @@ try
                 dnsRequestLength = ntohs(dnsRequestLength);
                 if (dnsRequestLength == 0)
                 {
+                    GNS_LOG_ERROR("Received 0-length TCP DNS request, closing TCP connection id: {}", context->m_connectionId);
                     return;
                 }
 
