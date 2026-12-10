@@ -85,9 +85,11 @@ The supported document input contains exactly one document.
 | `Attach` | Documents or project key | Return discovered container identities and hand off running containers' output streams when a callback is supplied. |
 | `Stop` | Documents or project key | Stop discovered containers with their configured default signal and the supplied per-container timeout, accepting containers that are already stopped. |
 | `Remove` | Documents or project key | Remove stopped project containers, retaining running containers. |
+| `Down` | Documents or project key | Stop and force-remove project containers, then remove the default network and optionally the images used by services. |
 
 `Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
-`LONG_MAX`. All other actions require `WSLCComposeActionOptionsTypeNone`.
+`LONG_MAX`. `Down` requires `WSLCComposeActionOptionsTypeDown`. All other actions
+require `WSLCComposeActionOptionsTypeNone`.
 `Start`, `Attach`, and explicit `Stop` requests fail with `ERROR_NOT_FOUND` when
 no containers match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an
 empty project succeeds under the same project lock as discovery and stopping.
@@ -95,6 +97,17 @@ Stop attempts the remaining containers after a container stop failure and retain
 the first such failure and its error details. Cancellation can interrupt the loop
 but does not replace an earlier stop failure.
 Progress observer failures do not interrupt execution.
+
+`Down` succeeds when nothing matches. With documents, containers whose service
+is absent from the documents are orphans; they are retained unless
+`RemoveOrphans` is set, and a retained orphan keeps the default network in use.
+A project key has no documents, so every discovered container is removed.
+Containers are stopped with the supplied timeout and force-removed, deleting
+anonymous volumes when `RemoveVolumes` is set. Container failures are retained
+like `Stop`, and any failure ends the operation before network and image removal.
+`RemoveImages` set to `All` removes the images referenced by the documents, or by
+the discovered containers for a project key, retaining images that are in use.
+`Local` selects only images built by the project, so it removes nothing.
 
 Execution holds a per-project lock from discovery through final observation.
 Lock acquisition waits on the project mutex, caller cancellation, session
@@ -124,8 +137,8 @@ Results contain the container's image reference, matching public container
 listing. Read-only wrapper properties remain accessible after deletion, so a
 successful Stop of an auto-remove container reports its `Deleted` state.
 
-The reconciler does not compare configuration hashes, reconcile orphans, or
-provide transactional rollback.
+The reconciler does not compare configuration hashes, reconcile orphans outside
+`Down`, or provide transactional rollback.
 `Up` is destructive, and a failure can leave the project partially or fully
 absent.
 

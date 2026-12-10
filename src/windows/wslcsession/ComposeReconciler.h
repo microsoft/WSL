@@ -73,6 +73,15 @@ private:
         const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
         const ComposeCancellation& cancellation,
         const ComposeProgressReporter& progressReporter);
+    std::vector<WSLCContainerEntry> Down(
+        const std::optional<ComposeSpec>& desiredProject,
+        std::string_view projectKey,
+        const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
+        const std::vector<std::string>& services,
+        const WSLCComposeDownOptions& options,
+        const ComposeCancellation& cancellation,
+        const ComposeProgressReporter& progressReporter,
+        std::optional<wsl::windows::common::Error>& primaryError);
 
     WSLCSession& m_session;
     std::mutex m_projectLocksLock;

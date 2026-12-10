@@ -2116,7 +2116,13 @@ HRESULT WSLCSession::DeleteImage(const WSLCDeleteImageOptions* Options, WSLCDele
 try
 {
     WSLCExecutionContext context(this);
+    return DeleteImageImpl(Options, DeletedImages, Count);
+}
+CATCH_RETURN();
 
+HRESULT WSLCSession::DeleteImageImpl(const WSLCDeleteImageOptions* Options, WSLCDeletedImageInformation** DeletedImages, ULONG* Count)
+try
+{
     RETURN_HR_IF_NULL(E_POINTER, Options);
     RETURN_HR_IF_NULL(E_POINTER, Options->Image);
     RETURN_HR_IF(E_INVALIDARG, strlen(Options->Image) > WSLC_MAX_IMAGE_NAME_LENGTH);
@@ -2559,7 +2565,7 @@ try
 }
 CATCH_RETURN();
 
-std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::DiscoverComposeContainers(std::string_view projectKey)
+std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::DiscoverComposeContainers(std::string_view projectKey, std::vector<std::string>* Services)
 {
     const std::string projectKeyValue{projectKey};
     auto lease = AcquireLease();
@@ -2653,8 +2659,56 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::DiscoverComposeC
 
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> result;
     result.reserve(composeContainers.size());
+    if (Services != nullptr)
+    {
+        Services->clear();
+        Services->reserve(composeContainers.size());
+        std::ranges::transform(composeContainers, std::back_inserter(*Services), &ComposeContainer::Service);
+    }
+
     std::ranges::transform(composeContainers, std::back_inserter(result), [](auto& entry) { return std::move(entry.Container); });
     return result;
+}
+
+bool WSLCSession::HasComposeNetwork(std::string_view projectKey)
+{
+    const auto networkName = ComposeNormalizer::DefaultNetworkName(projectKey);
+    auto lease = AcquireLease();
+    std::lock_guard networksLock(m_networksLock);
+    const auto network = m_networks.find(networkName);
+    if (network == m_networks.end())
+    {
+        return false;
+    }
+
+    const auto& labels = network->second.Labels;
+    const auto hasLabel = [&](const std::string& key, std::string_view expected) {
+        const auto label = labels.find(key);
+        return label != labels.end() && label->second == expected;
+    };
+
+    return hasLabel(compose::label::c_project, projectKey) && hasLabel(compose::label::c_network, "default") &&
+           hasLabel(compose::label::c_metadataVersion, compose::label::c_metadataVersionValue);
+}
+
+bool WSLCSession::HasImage(const std::string& Image)
+{
+    auto lease = AcquireLease();
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_STATE), !m_runtime.HasDocker());
+    try
+    {
+        m_runtime.Docker().InspectImage(Image);
+        return true;
+    }
+    catch (const DockerHTTPException& e)
+    {
+        if (e.StatusCode() != 404)
+        {
+            THROW_DOCKER_USER_ERROR_MSG(e, "Failed to inspect image '%hs'", Image.c_str());
+        }
+    }
+
+    return false;
 }
 
 std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeContainers(

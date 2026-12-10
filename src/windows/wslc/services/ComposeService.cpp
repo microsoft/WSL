@@ -31,6 +31,14 @@ namespace {
 
     constexpr ULONG c_defaultStopTimeoutSeconds = 10;
 
+    WSLCComposeActionOptions StopActionOptions(const WSLCComposeStopOptions& options)
+    {
+        WSLCComposeActionOptions result{};
+        result.Type = WSLCComposeActionOptionsTypeStop;
+        result.Value.Stop = options;
+        return result;
+    }
+
     std::string ReadComposeDocument(const std::filesystem::path& sourcePath)
     {
         std::ifstream stream{sourcePath, std::ios::binary};
@@ -161,7 +169,7 @@ namespace {
         const models::ComposeProject& project,
         WSLCComposeAction action,
         HANDLE cancelEvent,
-        std::optional<WSLCComposeStopOptions> stopOptions = std::nullopt,
+        std::optional<WSLCComposeActionOptions> actionOptions = std::nullopt,
         HANDLE forceCancelEvent = nullptr,
         std::function<void()> forceAction = {})
     {
@@ -180,10 +188,9 @@ namespace {
             request.Project.Value.ProjectKey = std::get<std::string>(project.Value).c_str();
         }
 
-        if (stopOptions.has_value())
+        if (actionOptions.has_value())
         {
-            request.ActionOptions.Type = WSLCComposeActionOptionsTypeStop;
-            request.ActionOptions.Value.Stop = *stopOptions;
+            request.ActionOptions = *actionOptions;
         }
         else
         {
@@ -277,11 +284,12 @@ namespace {
         const models::ComposeProject& project,
         WSLCComposeAction action,
         HANDLE cancelEvent,
-        std::optional<WSLCComposeStopOptions> stopOptions = std::nullopt,
+        std::optional<WSLCComposeActionOptions> actionOptions = std::nullopt,
         HANDLE forceCancelEvent = nullptr,
         std::function<void()> forceAction = {})
     {
-        return VerifyResult(RunOperation(terminal, session, project, action, cancelEvent, stopOptions, forceCancelEvent, std::move(forceAction)));
+        return VerifyResult(
+            RunOperation(terminal, session, project, action, cancelEvent, actionOptions, forceCancelEvent, std::move(forceAction)));
     }
 
     int AttachContainers(const ComposeOperationResult& result, HANDLE cancelEvent)
@@ -389,7 +397,7 @@ int ComposeService::Up(Terminal& terminal, models::Session& session, const model
             stopProject,
             WSLCComposeActionStop,
             nullptr,
-            WSLCComposeStopOptions{.TimeoutSeconds = c_defaultStopTimeoutSeconds, .AllowEmptyProject = TRUE},
+            StopActionOptions(WSLCComposeStopOptions{.TimeoutSeconds = c_defaultStopTimeoutSeconds, .AllowEmptyProject = TRUE}),
             forceCancelEvent,
             [&]() { ForceKill(terminal, session, *projectKey); });
     });
@@ -436,7 +444,24 @@ int ComposeService::Attach(Terminal& terminal, models::Session& session, const m
 
 void ComposeService::Stop(Terminal& terminal, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent)
 {
-    Execute(terminal, session, project, WSLCComposeActionStop, cancelEvent, WSLCComposeStopOptions{.TimeoutSeconds = timeout});
+    Execute(terminal, session, project, WSLCComposeActionStop, cancelEvent, StopActionOptions(WSLCComposeStopOptions{.TimeoutSeconds = timeout}));
+}
+
+void ComposeService::Down(Terminal& terminal, models::Session& session, const models::ComposeProject& project, const WSLCComposeDownOptions& options, HANDLE cancelEvent)
+{
+    WSLCComposeActionOptions actionOptions{};
+    actionOptions.Type = WSLCComposeActionOptionsTypeDown;
+    actionOptions.Value.Down = options;
+    const auto result = Execute(terminal, session, project, WSLCComposeActionDown, cancelEvent, actionOptions);
+
+    // Documents always describe a default network, so only a project selected by name can have nothing to remove.
+    THROW_HR_IF(E_UNEXPECTED, result.callback == nullptr);
+    if (std::holds_alternative<std::string>(project.Value) && !result.callback->RemoveProgressReported())
+    {
+        terminal.Warn(
+            L"{}\n",
+            wsl::shared::Localization::WSLCCLI_ComposeNoResourceToRemove(wsl::shared::string::MultiByteToWide(result.value.ProjectKey)));
+    }
 }
 
 void ComposeService::ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey)

@@ -2,9 +2,31 @@
 
 #include "precomp.h"
 #include "ComposeReconciler.h"
+#include "ComposeNormalizer.h"
 #include "WSLCSession.h"
 
 namespace wsl::windows::service::wslc {
+
+namespace {
+
+    // Retains the first failure and its error details so the remaining containers can still be attempted.
+    void RecordContainerFailure(HRESULT result, HRESULT& firstFailure, std::optional<wsl::windows::common::Error>& primaryError)
+    {
+        if (SUCCEEDED(result) || FAILED(firstFailure))
+        {
+            return;
+        }
+
+        firstFailure = result;
+        const auto* context = wsl::windows::common::ExecutionContext::Current();
+        if (context != nullptr && context->ReportedError().has_value() && context->ReportedError()->Code == result)
+        {
+            // Later operations can update the thread's error context; retain the first failure's details.
+            LOG_IF_FAILED(wil::ResultFromException([&]() { primaryError = context->ReportedError(); }));
+        }
+    }
+
+} // namespace
 
 ComposeReconciler::ComposeReconciler(WSLCSession& session) noexcept : m_session(session)
 {
@@ -26,7 +48,8 @@ ComposeExecutionResult ComposeReconciler::Execute(
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_BUSY), projectLockEntry->Active);
     projectLockEntry->Active = true;
     auto clearActive = wil::scope_exit([&]() { projectLockEntry->Active = false; });
-    auto containers = m_session.DiscoverComposeContainers(projectKey);
+    std::vector<std::string> services;
+    auto containers = m_session.DiscoverComposeContainers(projectKey, &services);
     cancellation.Check();
 
     switch (action)
@@ -63,6 +86,12 @@ ComposeExecutionResult ComposeReconciler::Execute(
     case WSLCComposeActionRemove:
         return {
             .AffectedContainers = Remove(containers, cancellation, progressReporter),
+        };
+
+    case WSLCComposeActionDown:
+        return {
+            .AffectedContainers =
+                Down(desiredProject, projectKey, containers, services, actionOptions.Value.Down, cancellation, progressReporter, primaryError),
         };
 
     case WSLCComposeActionValidate:
@@ -205,15 +234,9 @@ void ComposeReconciler::Stop(
 
             const HRESULT result = container->StopImpl(WSLCSignalNone, static_cast<LONG>(timeout));
             // Docker Compose stop accepts containers that are already stopped.
-            if (FAILED(result) && result != WSLC_E_CONTAINER_NOT_RUNNING && SUCCEEDED(firstFailure))
+            if (result != WSLC_E_CONTAINER_NOT_RUNNING)
             {
-                firstFailure = result;
-                const auto* context = wsl::windows::common::ExecutionContext::Current();
-                if (context != nullptr && context->ReportedError().has_value() && context->ReportedError()->Code == result)
-                {
-                    // Later stops can update the thread's error context; retain the first failure's details.
-                    LOG_IF_FAILED(wil::ResultFromException([&]() { primaryError = context->ReportedError(); }));
-                }
+                RecordContainerFailure(result, firstFailure, primaryError);
             }
         }
     });
@@ -266,6 +289,163 @@ std::vector<WSLCContainerEntry> ComposeReconciler::Remove(
         THROW_IF_FAILED_EXCEPT(deleteResult, RPC_E_DISCONNECTED);
         observed[index].State = WslcContainerStateDeleted;
         result.emplace_back(observed[index]);
+    }
+
+    return result;
+}
+
+std::vector<WSLCContainerEntry> ComposeReconciler::Down(
+    const std::optional<ComposeSpec>& desiredProject,
+    std::string_view projectKey,
+    const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
+    const std::vector<std::string>& services,
+    const WSLCComposeDownOptions& options,
+    const ComposeCancellation& cancellation,
+    const ComposeProgressReporter& progressReporter,
+    std::optional<wsl::windows::common::Error>& primaryError)
+{
+    THROW_HR_IF(E_UNEXPECTED, containers.size() != services.size());
+
+    // Containers whose service is absent from the documents are orphans, retained unless explicitly requested.
+    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> targets;
+    targets.reserve(containers.size());
+    for (size_t index = 0; index < containers.size(); ++index)
+    {
+        if (desiredProject.has_value() && !options.RemoveOrphans &&
+            std::ranges::find(desiredProject->Containers, services[index], &ComposeContainerDefinition::ServiceName) ==
+                desiredProject->Containers.end())
+        {
+            continue;
+        }
+
+        targets.emplace_back(containers[index]);
+    }
+
+    auto observed = ObserveContainers(targets);
+
+    // Image references are collected before the containers that use them are removed.
+    std::vector<std::string> images;
+    switch (options.RemoveImages)
+    {
+    case WSLCComposeImageRemovalAll:
+        if (desiredProject.has_value())
+        {
+            std::ranges::transform(desiredProject->Containers, std::back_inserter(images), &ComposeContainerDefinition::Image);
+        }
+        else
+        {
+            std::ranges::transform(
+                observed, std::back_inserter(images), [](const WSLCContainerEntry& entry) { return std::string{entry.Image}; });
+        }
+
+        std::ranges::sort(images);
+        images.erase(std::ranges::unique(images).begin(), images.end());
+        break;
+
+    case WSLCComposeImageRemovalLocal:
+        // Compose projects do not build images, so no project-local images exist.
+    case WSLCComposeImageRemovalNone:
+        break;
+
+    default:
+        THROW_HR(E_INVALIDARG);
+    }
+
+    const auto deleteFlags = WSLCDeleteFlagsForce | (options.RemoveVolumes ? WSLCDeleteFlagsDeleteVolumes : WSLCDeleteFlagsNone);
+    std::vector<WSLCContainerEntry> result;
+    result.reserve(targets.size());
+
+    // Attempt the remaining containers while retaining the first container failure.
+    HRESULT firstFailure = S_OK;
+    const HRESULT operationResult = wil::ResultFromException([&]() {
+        for (size_t index = 0; index < targets.size(); ++index)
+        {
+            cancellation.Check();
+            const auto& container = targets[index];
+            if (progressReporter)
+            {
+                progressReporter("stop", observed[index].Name, index + 1, targets.size(), "container");
+                cancellation.Check();
+            }
+
+            HRESULT containerResult = container->StopImpl(WSLCSignalNone, options.TimeoutSeconds);
+            if (SUCCEEDED(containerResult) || containerResult == WSLC_E_CONTAINER_NOT_RUNNING)
+            {
+                if (progressReporter)
+                {
+                    progressReporter("remove", observed[index].Name, index + 1, targets.size(), "container");
+                    cancellation.Check();
+                }
+
+                containerResult = container->DeleteImpl(deleteFlags);
+            }
+
+            if (containerResult == RPC_E_DISCONNECTED)
+            {
+                // Auto-remove containers delete themselves when stopped; disconnection alone does not establish deletion.
+                WSLCContainerState state{};
+                if (SUCCEEDED(container->GetStateImpl(&state)) && state == WslcContainerStateDeleted)
+                {
+                    containerResult = S_OK;
+                }
+            }
+
+            if (FAILED(containerResult))
+            {
+                RecordContainerFailure(containerResult, firstFailure, primaryError);
+                continue;
+            }
+
+            observed[index].State = WslcContainerStateDeleted;
+            result.emplace_back(observed[index]);
+        }
+    });
+
+    THROW_IF_FAILED(firstFailure);
+    THROW_IF_FAILED(operationResult);
+
+    cancellation.Check();
+    if (m_session.HasComposeNetwork(projectKey))
+    {
+        const auto networkName = ComposeNormalizer::DefaultNetworkName(projectKey);
+        if (progressReporter)
+        {
+            progressReporter("remove", networkName, 1, 1, "network");
+            cancellation.Check();
+        }
+
+        // Retained orphan containers can keep the network in use, and a concurrent removal leaves nothing to remove.
+        const HRESULT networkResult = m_session.DeleteNetworkImpl(networkName.c_str(), projectKey);
+        THROW_HR_IF(networkResult, FAILED(networkResult) && networkResult != WSLC_E_NETWORK_NOT_FOUND && networkResult != HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION));
+    }
+
+    std::vector<std::string> existingImages;
+    for (const auto& image : images)
+    {
+        cancellation.Check();
+        if (m_session.HasImage(image))
+        {
+            existingImages.emplace_back(image);
+        }
+    }
+
+    for (size_t index = 0; index < existingImages.size(); ++index)
+    {
+        cancellation.Check();
+        const auto& image = existingImages[index];
+        if (progressReporter)
+        {
+            progressReporter("remove", image, index + 1, existingImages.size(), "image");
+            cancellation.Check();
+        }
+
+        WSLCDeleteImageOptions deleteOptions{};
+        deleteOptions.Image = image.c_str();
+        deleteOptions.Flags = WSLCDeleteImageFlagsNone;
+        wil::unique_cotaskmem_array_ptr<WSLCDeletedImageInformation> deletedImages;
+        const HRESULT imageResult = m_session.DeleteImageImpl(&deleteOptions, &deletedImages, deletedImages.size_address<ULONG>());
+        // Images used by other containers are retained, and a concurrent removal leaves nothing to remove.
+        THROW_HR_IF(imageResult, FAILED(imageResult) && imageResult != WSLC_E_IMAGE_NOT_FOUND && imageResult != HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION));
     }
 
     return result;

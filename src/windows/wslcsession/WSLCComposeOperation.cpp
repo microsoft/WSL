@@ -22,6 +22,13 @@ WSLCComposeOperation::Request WSLCComposeOperation::CaptureRequest(const WSLCCom
     case WSLCComposeActionStop:
         THROW_HR_IF(E_INVALIDARG, request.ActionOptions.Type != WSLCComposeActionOptionsTypeStop);
         break;
+    case WSLCComposeActionDown:
+    {
+        THROW_HR_IF(E_INVALIDARG, request.ActionOptions.Type != WSLCComposeActionOptionsTypeDown);
+        const auto removeImages = request.ActionOptions.Value.Down.RemoveImages;
+        THROW_HR_IF(E_INVALIDARG, removeImages != WSLCComposeImageRemovalNone && removeImages != WSLCComposeImageRemovalLocal && removeImages != WSLCComposeImageRemovalAll);
+        break;
+    }
     case WSLCComposeActionValidate:
     case WSLCComposeActionCreate:
     case WSLCComposeActionUp:
@@ -191,6 +198,7 @@ ComposeExecutionResult WSLCComposeOperation::RunOperation(std::string& projectKe
     case WSLCComposeActionStart:
     case WSLCComposeActionStop:
     case WSLCComposeActionRemove:
+    case WSLCComposeActionDown:
         break;
     }
     ReportStatusNoThrow(WSLCComposeStatusSucceeded);

@@ -54,6 +54,7 @@ private:
 
 void AttachCompose(CLIExecutionContext& context);
 void CreateCompose(CLIExecutionContext& context);
+void DownCompose(CLIExecutionContext& context);
 void FormatComposeOutput(CLIExecutionContext& context);
 void FormatComposePsOutput(CLIExecutionContext& context);
 void GetComposeProjects(CLIExecutionContext& context);

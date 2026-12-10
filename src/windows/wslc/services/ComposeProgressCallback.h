@@ -22,6 +22,11 @@ public:
     IFACEMETHOD(OnStreamsReady)(_In_ const WSLCComposeStreams* streams) override;
     void RelayStreams(HANDLE cancelEvent);
 
+    bool RemoveProgressReported() const noexcept
+    {
+        return m_removeProgressReported;
+    }
+
 private:
     Terminal& m_terminal;
     const WSLCComposeAction m_action;

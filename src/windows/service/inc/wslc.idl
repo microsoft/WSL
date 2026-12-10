@@ -621,6 +621,7 @@ typedef enum _WSLCComposeAction
     WSLCComposeActionAttach,
     WSLCComposeActionStop,
     WSLCComposeActionRemove,
+    WSLCComposeActionDown,
 } WSLCComposeAction;
 
 typedef enum _WSLCComposeProjectType
@@ -650,7 +651,7 @@ typedef struct _WSLCComposeDocumentCollection
 
 typedef struct _WSLCComposeProject
 {
-    // Documents supports every action; ProjectKey supports Start, Attach, and Stop.
+    // Documents supports every action; ProjectKey supports Start, Attach, Stop, Remove, and Down.
     // ProjectKey is the exact normalized project name within the owning WSLC session.
     WSLCComposeProjectType Type;
 
@@ -669,6 +670,7 @@ typedef enum _WSLCComposeActionOptionsType
 {
     WSLCComposeActionOptionsTypeNone,
     WSLCComposeActionOptionsTypeStop,
+    WSLCComposeActionOptionsTypeDown,
 } WSLCComposeActionOptionsType;
 
 typedef struct _WSLCComposeStopOptions
@@ -678,9 +680,29 @@ typedef struct _WSLCComposeStopOptions
     BOOL AllowEmptyProject;
 } WSLCComposeStopOptions;
 
+typedef enum _WSLCComposeImageRemoval
+{
+    WSLCComposeImageRemovalNone,
+    // Removes only images built for the project.
+    WSLCComposeImageRemovalLocal,
+    // Removes every image used by the project's services.
+    WSLCComposeImageRemovalAll,
+} WSLCComposeImageRemoval;
+
+typedef struct _WSLCComposeDownOptions
+{
+    // WSLC_STOP_TIMEOUT_DEFAULT uses each container's configured stop timeout.
+    LONG TimeoutSeconds;
+    // Removes containers whose service is absent from the project documents.
+    BOOL RemoveOrphans;
+    // Removes anonymous volumes attached to the removed containers.
+    BOOL RemoveVolumes;
+    WSLCComposeImageRemoval RemoveImages;
+} WSLCComposeDownOptions;
+
 typedef struct _WSLCComposeActionOptions
 {
-    // Stop requires the Stop variant; every other action requires None.
+    // Stop and Down require their matching variants; every other action requires None.
     WSLCComposeActionOptionsType Type;
 
     [switch_type(WSLCComposeActionOptionsType), switch_is(Type)]
@@ -690,6 +712,8 @@ typedef struct _WSLCComposeActionOptions
         ULONG Reserved;
         [case(WSLCComposeActionOptionsTypeStop)]
         WSLCComposeStopOptions Stop;
+        [case(WSLCComposeActionOptionsTypeDown)]
+        WSLCComposeDownOptions Down;
         [default];
     } Value;
 } WSLCComposeActionOptions;

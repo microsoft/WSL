@@ -109,7 +109,7 @@ try
     if (event->Progress != nullptr)
     {
         const auto& progress = *event->Progress;
-        if (m_action == WSLCComposeActionRemove && progress.Operation != nullptr &&
+        if ((m_action == WSLCComposeActionRemove || m_action == WSLCComposeActionDown) && progress.Operation != nullptr &&
             std::string_view{progress.Operation} == "remove")
         {
             m_removeProgressReported = true;

@@ -33,6 +33,7 @@ struct ComposeService
     static int Attach(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent);
     static void Stop(Terminal& terminal, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent);
     static void Remove(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent);
+    static void Down(Terminal& terminal, models::Session& session, const models::ComposeProject& project, const WSLCComposeDownOptions& options, HANDLE cancelEvent);
     static void ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey);
 
     static std::string ResolveProjectKey(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent);

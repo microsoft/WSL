@@ -274,6 +274,18 @@ void StopCompose(CLIExecutionContext& context)
         context.Terminal, session, context.Data.Get<Data::ComposeProject>(), static_cast<ULONG>(timeout), context.CreateCancelEvent());
 }
 
+void DownCompose(CLIExecutionContext& context)
+{
+    WSLCComposeDownOptions options{};
+    options.TimeoutSeconds = context.Args.Contains(ArgType::Timeout) ? context.Args.GetValue<ArgType::Timeout>() : WSLC_STOP_TIMEOUT_DEFAULT;
+    options.RemoveOrphans = context.Args.Contains(ArgType::RemoveOrphans);
+    options.RemoveVolumes = context.Args.Contains(ArgType::Volumes);
+    options.RemoveImages = context.Args.Contains(ArgType::Rmi) ? context.Args.GetValue<ArgType::Rmi>() : WSLCComposeImageRemovalNone;
+
+    auto& session = context.Data.Get<Data::Session>();
+    ComposeService::Down(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), options, context.CreateCancelEvent());
+}
+
 namespace {
 
     TableData FormatComposeServices(const std::vector<ContainerInformation>& containers)
