@@ -1312,13 +1312,14 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
     auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [this]() mutable {
         std::lock_guard processesLock{m_processesLock};
         m_initProcess.Reset();
-        m_initProcessControl = nullptr;
 
-        // A delete or rundown while a rejected run is killed can release the wrapper.
-        if (m_comWrapper)
+        // Release the control so any caller holding the init process observes an exit instead of waiting forever.
+        if (auto* initProcessControl = std::exchange(m_initProcessControl, nullptr))
         {
-            m_comWrapper->CacheState(m_state, m_initProcess);
+            initProcessControl->OnContainerReleased();
         }
+
+        m_comWrapper->CacheState(m_state, m_initProcess);
     });
 
     // Refuse to start if any referenced named volume is in a failed state.
@@ -1382,11 +1383,7 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
         // The rejected run must not be brought back by the restart policy.
         m_exitRequests.RequestExit();
 
-        const auto runIteration = m_exitRequests.BeginRequest();
-        UpdateActivityHoldLockHeld();
-        lock.reset();
-        lifecycleLock.reset();
-
+        // The configured stop signal and timeout might never end the container, and the locks are held here.
         bool killed = false;
         try
         {
@@ -1395,7 +1392,7 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
         }
         catch (const DockerHTTPException& e)
         {
-            // The container may have already exited (409) or been deleted (404) while the locks were released.
+            // The container may have already exited (409) or been removed externally (404).
             killed = e.StatusCode() == 404 || e.StatusCode() == 409;
             if (!killed)
             {
@@ -1406,11 +1403,6 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
         {
             LOG_CAUGHT_EXCEPTION();
         }
-
-        lifecycleLock = m_lifecycleLock.lock_shared();
-        lock = m_lock.lock_exclusive();
-        m_exitRequests.CompleteRequest(runIteration, killed);
-        UpdateActivityHoldLockHeld();
 
         if (!killed)
         {
