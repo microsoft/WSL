@@ -137,7 +137,6 @@ void wsl::core::filesystem::MoveVhd(_In_ LPCWSTR source, _In_ LPCWSTR target, _I
     THROW_LAST_ERROR_IF(!targetFile);
 
     auto cleanup = wil::scope_exit([&]() {
-
         // Reset the attributes in case the source file was read-only.
         FILE_BASIC_INFO info{};
         info.FileAttributes = FILE_ATTRIBUTE_NORMAL;

@@ -1021,8 +1021,7 @@ HRESULT LxssUserSessionImpl::MoveDistribution(_In_ LPCGUID DistroGuid, _In_ LPCW
         LOG_IF_WIN32_BOOL_FALSE(SetTokenInformation(userToken.get(), TokenOwner, &originalOwner, sizeof(originalOwner)));
 
         auto impersonate = wil::impersonate_token(userToken.get());
-        wsl::core::filesystem::MoveVhd(
-            destPath.c_str(), distro.VhdFilePath.c_str(), GetUserSid(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+        wsl::core::filesystem::MoveVhd(destPath.c_str(), distro.VhdFilePath.c_str(), GetUserSid(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 
         LOG_IF_FAILED(wil::ResultFromException(
             WI_DIAGNOSTICS_INFO, [&]() { registration.Write(Property::BasePath, distro.BasePath.c_str()); }));
