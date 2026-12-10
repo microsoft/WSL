@@ -716,6 +716,12 @@ Argumente:
   <data name="MessageCheckingForUpdates" xml:space="preserve">
     <value>Es wird nach Updates gesucht.</value>
   </data>
+  <data name="MessageGitHubRateLimited" xml:space="preserve">
+    <value>Das GitHub-API-Ratenlimit wurde erreicht. Versuchen Sie es später noch einmal.</value>
+  </data>
+  <data name="MessageGitHubRateLimitedFallback" xml:space="preserve">
+    <value>Das GitHub-API-Ratenlimit wurde erreicht. Mit Windows Update wird nach Updates gesucht.</value>
+  </data>
   <data name="MessageDistroOnlyAvailableFromStore" xml:space="preserve">
     <value>Diese Distribution ist nur im Microsoft Store verfügbar.</value>
   </data>
@@ -1179,6 +1185,10 @@ Es wird versucht,...</value>
   <data name="MessageConfigVirtio9pDisabled" xml:space="preserve">
     <value>wsl2.virtio9p ist deaktiviert und fällt mit vsock-Transport auf 9p zurück.</value>
   </data>
+  <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
+    <value>experimental.memoryPageSize=small wird von dieser Windows-Version nicht unterstützt. Es wird auf medium zurückgegriffen.</value>
+    <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
+  </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
     <value>Consomme-Netzwerk wird nicht unterstützt, wenn wsl2.virtio deaktiviert ist; es wird auf networkingMode {} zurückgegriffen.</value>
     <comment>{Locked="wsl2.virtio"}{Locked="Consomme"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1275,6 +1285,10 @@ Anweisungen zur Wiederherstellung finden Sie unter: https://aka.ms/wsldiskmountr
   </data>
   <data name="Settings_AutoMemoryReclaim.Header" xml:space="preserve">
     <value>Automatische Speicherrückbeanspruchung</value>
+  </data>
+  <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
+    <value>Wählen Sie die Größe der Sicherungsseite für den Host der virtuellen Maschine aus. Der Standardwert small behält das vorhandene Speicherverhalten bei. Wenn Sie experimental.memoryPageSize auf medium festlegen, werden 2-MiB-Sicherungsseiten verwendet. Dies kann die Leistung auf Kosten einer erhöhten Hostspeicherauslastung und Zuordnungslatenz verbessern. Der large Wert ist für zukünftige Unterstützung reserviert und wird derzeit nicht akzeptiert.</value>
+    <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
     <value>Gibt automatisch zwischengespeicherten Arbeitsspeicher frei, nachdem die Leerlauf-CPU-Auslastung erkannt wurde. Legen Sie diese Option auf „Schrittweise“ für die langsame Freigabe und auf „Dropcache“ fest, um den zwischengespeicherten Speicher sofort freizugeben.</value>
@@ -2273,6 +2287,9 @@ Verwendung:
   <data name="MessageWslcContainerModeNoPorts" xml:space="preserve">
     <value>Portzuordnungen werden im Containernetzwerkmodus nicht unterstützt. Ports befinden sich im Besitz des Zielcontainers.</value>
   </data>
+  <data name="MessageWslcNetworkingDisabledNoPorts" xml:space="preserve">
+    <value>Portzuordnungen werden nicht unterstützt, wenn das Containernetzwerk deaktiviert ist. Aktivieren Sie den Netzwerkbetrieb, oder entfernen Sie die Portzuordnungen.</value>
+  </data>
   <data name="MessageWslcContainerModeRequiresTarget" xml:space="preserve">
     <value>Der Zielcontainername ist für den Containernetzwerkmodus erforderlich.</value>
   </data>
@@ -2456,10 +2473,6 @@ Verwendung:
   </data>
   <data name="WSLCCLI_CommandHasNoForwardArgumentsError" xml:space="preserve">
      <value>Ungültiges zusätzliches Argument gefunden: „{}“</value>
-     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_ValueMustBeLastInAliasChainError" xml:space="preserve">
-     <value>Aliasoptionen mit einem Wert müssen am Ende der Alias-Kette stehen: '{}'</value>
      <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_CopyrightHeader" xml:space="preserve">
@@ -2857,10 +2870,13 @@ Beispiel: tar -cf - files | wslc container cp - CONTAINER:/path</value>
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>Einen Container starten.</value>
+    <value>Einen oder mehrere angehaltene Container starten.</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>Startet einen Container.</value>
+    <value>Einen oder mehrere angehaltene Container starten.</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>Mehrere Container können nicht gleichzeitig angefügt werden.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>Anzeigen von Statistiken zur Verwendung von Containerressourcen.</value>
@@ -3722,10 +3738,6 @@ Erstellt bei der ersten Ausführung die Datei mit allen Einstellungen, die stand
   <data name="WSLCCLI_InvalidRestartPolicyError" xml:space="preserve">
     <value>Ungültiger {} Wert „{}“. „Erwartet“, „nein“, „immer“, „bei Fehler [:max-wiederholungsversuche]“ oder „sofern nicht gestoppt“.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_UnsupportedRestartPolicyError" xml:space="preserve">
-    <value>Restart policy '{}' is not supported. Supported values are no and always.</value>
-    <comment>{Locked="no"}{Locked="always"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_InvalidProgressTypeError" xml:space="preserve">
     <value>Ungültiger {}-Wert: {} ist kein bekannter Fortschrittstyp. Unterstützte Fortschrittstypen sind: {}.</value>

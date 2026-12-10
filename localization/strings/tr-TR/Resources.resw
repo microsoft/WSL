@@ -710,6 +710,12 @@ Bağımsız değişkenler:
   <data name="MessageCheckingForUpdates" xml:space="preserve">
     <value>Güncelleştirmeler denetleniyor.</value>
   </data>
+  <data name="MessageGitHubRateLimited" xml:space="preserve">
+    <value>GitHub API'si hız sınırına ulaşıldı. Daha sonra yeniden deneyin.</value>
+  </data>
+  <data name="MessageGitHubRateLimitedFallback" xml:space="preserve">
+    <value>GitHub API'si hız sınırına ulaşıldı. Windows Update kullanarak güncelleştirmeler denetleniyor.</value>
+  </data>
   <data name="MessageDistroOnlyAvailableFromStore" xml:space="preserve">
     <value>Bu dağıtım yalnızca Microsoft Store’dan kullanılabilir.</value>
   </data>
@@ -1173,6 +1179,10 @@ Web'den indirme deneniyor...</value>
   <data name="MessageConfigVirtio9pDisabled" xml:space="preserve">
     <value>wsl2.virtio9p devre dışı bırakıldı, vsock aktarımıyla 9p'ye geri dönülüyor.</value>
   </data>
+  <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
+    <value>Windows'un bu sürümünde experimental.memoryPageSize=small desteklenmiyor; medium değerine geri dönülüyor.</value>
+    <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
+  </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
     <value>wsl2.virtio devre dışı bırakıldığında Consomme ağı desteklenmez ve networkingMode {} kullanılır.</value>
     <comment>{Locked="wsl2.virtio"}{Locked="Consomme"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1269,6 +1279,10 @@ Kurtarma yönergelerine bakın: https://aka.ms/wsldiskmountrecovery</value>
   </data>
   <data name="Settings_AutoMemoryReclaim.Header" xml:space="preserve">
     <value>Otomatik bellek geri kazanma</value>
+  </data>
+  <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
+    <value>Sanal makinenin belleğini desteklemek için ana bilgisayarda kullanılacak sayfa boyutunu seçin. Varsayılan small değeri mevcut bellek davranışını korur. experimental.memoryPageSize ayarını medium olarak belirlediğinizde ana bilgisayarda 2 MiB boyutunda bellek sayfaları kullanılır. Bu, ana bilgisayardaki bellek kullanımını ve bellek ayırma gecikmesini artırabilse de performansı iyileştirebilir. large değeri ileride desteklenmek üzere ayrılmıştır ve şu anda kabul edilmez.</value>
+    <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
     <value>Boşta CPU kullanımı algılandıktan sonra önbelleğe alınan belleği otomatik olarak serbest bırakır. Yavaş serbest bırakma için kademeli olarak ve önbelleğe alınan belleğin anında serbest bırakılması için dropcache olarak ayarlayın.</value>
@@ -2267,6 +2281,9 @@ Kullanım:
   <data name="MessageWslcContainerModeNoPorts" xml:space="preserve">
     <value>Bağlantı noktası eşlemeleri kapsayıcı ağ modunda desteklenmez; bağlantı noktalarının sahibi hedef kapsayıcıdır.</value>
   </data>
+  <data name="MessageWslcNetworkingDisabledNoPorts" xml:space="preserve">
+    <value>Kapsayıcı ağı devre dışı bırakıldığında bağlantı noktası eşleme desteklenmez. Ağı etkinleştirin veya bağlantı noktası eşlemelerini kaldırın.</value>
+  </data>
   <data name="MessageWslcContainerModeRequiresTarget" xml:space="preserve">
     <value>Kapsayıcı ağ modu için hedef kapsayıcı adı gereklidir.</value>
   </data>
@@ -2450,10 +2467,6 @@ Kullanım:
   </data>
   <data name="WSLCCLI_CommandHasNoForwardArgumentsError" xml:space="preserve">
      <value>Geçersiz ek bağımsız değişkenle karşılaşıldı: '{}'</value>
-     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_ValueMustBeLastInAliasChainError" xml:space="preserve">
-     <value>Değeri olan diğer ad seçenekleri, diğer ad zincirinin en sonunda olmalıdır: '{}'</value>
      <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_CopyrightHeader" xml:space="preserve">
@@ -2851,10 +2864,13 @@ Bu ürünle ilgili gizlilik bilgileri için lütfen https://aka.ms/privacy sayfa
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>Bir kapsayıcı başlat.</value>
+    <value>Durdurulmuş bir veya daha fazla kapsayıcıyı başlatın.</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>Kapsayıcıyı başlatır.</value>
+    <value>Durdurulmuş bir veya daha fazla kapsayıcıyı başlatın.</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>Aynı anda birden fazla kapsayıcıya bağlanılamaz.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>Kapsayıcı kaynak kullanım istatistiklerini görüntüleyin.</value>
@@ -3716,10 +3732,6 @@ Windows sürümü: {}</value>
   <data name="WSLCCLI_InvalidRestartPolicyError" xml:space="preserve">
     <value>Geçersiz {} değeri '{}'. no, always, on-failure[:max-retries] veya unless-stopped değerlerinden biri beklenir.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_UnsupportedRestartPolicyError" xml:space="preserve">
-    <value>Restart policy '{}' is not supported. Supported values are no and always.</value>
-    <comment>{Locked="no"}{Locked="always"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_InvalidProgressTypeError" xml:space="preserve">
     <value>Geçersiz {} değeri: {} tanınan bir ilerleme türü değil. Desteklenen ilerleme türleri: {}.</value>

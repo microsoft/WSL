@@ -716,6 +716,12 @@ Windows バージョン: {}</value>
   <data name="MessageCheckingForUpdates" xml:space="preserve">
     <value>更新プログラムを確認しています。</value>
   </data>
+  <data name="MessageGitHubRateLimited" xml:space="preserve">
+    <value>GitHub API のレート制限に達しました。後でもう一度お試しください。</value>
+  </data>
+  <data name="MessageGitHubRateLimitedFallback" xml:space="preserve">
+    <value>GitHub API のレート制限に達しました。Windows Update を使用して更新プログラムを確認しています。</value>
+  </data>
   <data name="MessageDistroOnlyAvailableFromStore" xml:space="preserve">
     <value>この配布は、Microsoft Store からのみ使用できます。</value>
   </data>
@@ -1179,6 +1185,10 @@ Web ダウンロード... を試行しています</value>
   <data name="MessageConfigVirtio9pDisabled" xml:space="preserve">
     <value>wsl2.virtio9p は無効です。vsock トランスポートを使用して 9p にフォールバックします。</value>
   </data>
+  <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
+    <value>experimental.memoryPageSize=small は、このバージョンの Windows ではサポートされていません。medium にフォールバックします。</value>
+    <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
+  </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
     <value>wsl2.virtio が無効になっている場合、Consomme ネットワークはサポートされません。networkingMode {} にフォールバックします。</value>
     <comment>{Locked="wsl2.virtio"}{Locked="Consomme"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1275,6 +1285,10 @@ WSL を修復するには任意のキーを押すか、取り消すには CTRL-C
   </data>
   <data name="Settings_AutoMemoryReclaim.Header" xml:space="preserve">
     <value>オート メモリ再利用</value>
+  </data>
+  <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
+    <value>Choose the virtual machine host backing page size. The default small value preserves existing memory behavior. Setting experimental.memoryPageSize to medium uses 2 MiB backing pages and may improve performance at the cost of increased host memory usage and allocation latency. The large value is reserved for future support and is not currently accepted.</value>
+    <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
     <value>アイドル状態の CPU 使用率を検出した後、キャッシュされたメモリを自動的に解放します。低速リリースの場合は gradual に設定し、キャッシュされたメモリの即時解放では dropcache に設定します。</value>
@@ -2273,6 +2287,9 @@ VS Code 自体のコマンド パレットから、より多くの VS Code リ�
   <data name="MessageWslcContainerModeNoPorts" xml:space="preserve">
     <value>ポート マッピングは、コンテナー ネットワーク モードではサポートされていません。ポートはターゲット コンテナーによって所有されます。</value>
   </data>
+  <data name="MessageWslcNetworkingDisabledNoPorts" xml:space="preserve">
+    <value>コンテナー ネットワークが無効になっている場合、ポート マッピングはサポートされません。ネットワークを有効にするか、ポート マッピングを削除してください。</value>
+  </data>
   <data name="MessageWslcContainerModeRequiresTarget" xml:space="preserve">
     <value>コンテナー ネットワーク モードにはターゲット コンテナー名が必要です。</value>
   </data>
@@ -2456,10 +2473,6 @@ VS Code 自体のコマンド パレットから、より多くの VS Code リ�
   </data>
   <data name="WSLCCLI_CommandHasNoForwardArgumentsError" xml:space="preserve">
      <value>無効な余分な引数が見つかりました: '{}'</value>
-     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_ValueMustBeLastInAliasChainError" xml:space="preserve">
-     <value>値を持つエイリアス オプションはエイリアス チェーンの最後に配置する必要があります: '{}'</value>
      <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_CopyrightHeader" xml:space="preserve">
@@ -2857,10 +2870,13 @@ VS Code 自体のコマンド パレットから、より多くの VS Code リ�
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>コンテナーを開始します。</value>
+    <value>停止しているコンテナーを 1 つ以上起動します。</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>コンテナーを開始します。</value>
+    <value>停止しているコンテナーを 1 つ以上起動します。</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>複数のコンテナーを一度にアタッチすることはできません。</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>コンテナーのリソース使用状況の統計を表示します。</value>
@@ -3722,10 +3738,6 @@ Windows バージョン: {}</value>
   <data name="WSLCCLI_InvalidRestartPolicyError" xml:space="preserve">
     <value>無効な {} 値 '{}'。no、always、on-failure[:max-retries]、または unless-stopped が必要です。</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_UnsupportedRestartPolicyError" xml:space="preserve">
-    <value>Restart policy '{}' is not supported. Supported values are no and always.</value>
-    <comment>{Locked="no"}{Locked="always"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_InvalidProgressTypeError" xml:space="preserve">
     <value>無効な {} 値: {} は認識された進行状況の種類ではありません。サポートされている進行状況の種類: {}。</value>

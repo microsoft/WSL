@@ -209,6 +209,11 @@ const std::optional<wsl::windows::common::Error>& ExecutionContext::ReportedErro
     return m_error;
 }
 
+void ExecutionContext::ClearError() noexcept
+{
+    RootContext().m_error.reset();
+}
+
 bool ExecutionContext::ShouldCollectErrorMessage()
 {
     return g_currentContext != nullptr && g_currentContext->CanCollectUserErrorMessage();

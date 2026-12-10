@@ -180,7 +180,7 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
     try
     {
         const auto runAsUser = wil::impersonate_token(m_userToken.get());
-        m_tempPath = wsl::windows::common::filesystem::GetTempFolderPath(m_userToken.get()) / m_machineId;
+        m_tempPath = helpers::GetVmTempPath(m_userToken.get());
 
         wil::CreateDirectoryDeep(m_tempPath.c_str());
         m_tempDirectoryCreated = true;
@@ -231,10 +231,12 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
             auto initRdPath = m_installPath / LXSS_TOOLS_DIRECTORY / LXSS_VM_MODE_INITRD_NAME;
 
             auto targetPath = m_rootFsPath / LXSS_VM_MODE_INITRD_NAME;
-            THROW_IF_WIN32_BOOL_FALSE(CopyFileW(initRdPath.c_str(), targetPath.c_str(), TRUE));
+            THROW_IF_WIN32_BOOL_FALSE(CopyFileW(initRdPath.c_str(), targetPath.c_str(), FALSE));
+            THROW_IF_WIN32_BOOL_FALSE(SetFileAttributesW(targetPath.c_str(), FILE_ATTRIBUTE_TEMPORARY));
 
             targetPath = m_rootFsPath / LXSS_VM_MODE_KERNEL_NAME;
-            THROW_IF_WIN32_BOOL_FALSE(CopyFileW(m_vmConfig.KernelPath.c_str(), targetPath.c_str(), TRUE));
+            THROW_IF_WIN32_BOOL_FALSE(CopyFileW(m_vmConfig.KernelPath.c_str(), targetPath.c_str(), FALSE));
+            THROW_IF_WIN32_BOOL_FALSE(SetFileAttributesW(targetPath.c_str(), FILE_ATTRIBUTE_TEMPORARY));
         }
     }
 
@@ -301,15 +303,19 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
 
             WSL_LOG("DMESG collector created");
 
-            if (m_vmConfig.EnableDebugShell)
-            {
-                m_debugShellPipe = wsl::windows::common::wslutil::GetDebugShellPipeName(&m_userSid.Sid);
-            }
-
             // Initialize the guest telemetry logger.
             m_gnsTelemetryLogger = GuestTelemetryLogger::Create(VmId, m_vmExitEvent);
         }
         CATCH_LOG()
+    }
+
+    if (m_vmConfig.EnableDebugShell)
+    {
+        auto exitLock = m_exitCallbackLock.lock_exclusive();
+
+        m_debugShellKey = registry::OpenOrCreateDebugShellKey();
+        registry::DeleteValue(m_debugShellKey.get(), wslutil::SidToString(&m_userSid.Sid).get());
+        m_debugShellPipe = wslutil::CreateDebugShellPipeName();
     }
 
     if (m_vmConfig.EnableDebugConsole)
@@ -384,6 +390,13 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
     {
         SlowOperationWatcher slowOperation{"HcsStartSystem"};
         m_backend->Start();
+
+        // Only publish the debug shell pipe name once the VM has successfully started.
+        auto exitLock = m_exitCallbackLock.lock_exclusive();
+        if (m_debugShellKey && !m_terminationInformation)
+        {
+            registry::WriteString(m_debugShellKey.get(), nullptr, wslutil::SidToString(&m_userSid.Sid).get(), m_debugShellPipe.c_str());
+        }
     }
     catch (...)
     {
@@ -538,11 +551,12 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
         {
             {
                 // If no user-specified swap vhd file path was specified, use a
-                // path in the temp directory.
+                // fixed path in the user's temp directory.
                 auto runAsUser = wil::impersonate_token(m_userToken.get());
                 if (m_vmConfig.SwapFilePath.empty())
                 {
-                    m_vmConfig.SwapFilePath = m_tempPath / L"swap";
+                    m_vmConfig.SwapFilePath = m_tempPath / L"swap.vhdx";
+                    m_deleteSwapFile = true;
                 }
 
                 // Ensure the swap vhd ends with the vhdx file extension.
@@ -556,7 +570,7 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
                 m_vmConfig.SwapSizeBytes += PAGE_SIZE;
                 auto result = wil::ResultFromException([&]() {
                     wsl::core::filesystem::CreateVhd(m_vmConfig.SwapFilePath.c_str(), m_vmConfig.SwapSizeBytes, &m_userSid.Sid, false, false);
-                    m_swapFileCreated = true;
+                    m_deleteSwapFile = true;
                 });
 
                 if (result == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS))
@@ -779,6 +793,7 @@ WslCoreVm::~WslCoreVm() noexcept
     {
         auto exitLock = m_exitCallbackLock.lock_exclusive();
         m_onExit = nullptr;
+        UnpublishDebugShellPipe();
 
         // Signal that the vm is terminating
         // N.B. This might have already been signaled if the VM exited abnormally.
@@ -863,13 +878,17 @@ WslCoreVm::~WslCoreVm() noexcept
     // compute system, guest device manager, disks, and host-side disk state.
     m_backend.reset();
 
-    // Delete the swap vhd if one was created.
-    if (m_swapFileCreated)
+    // Delete the default swap vhd, or a custom one created by this VM.
+    if (m_deleteSwapFile)
     {
         try
         {
             const auto runAsUser = wil::impersonate_token(m_userToken.get());
-            LOG_IF_WIN32_BOOL_FALSE(DeleteFileW(m_vmConfig.SwapFilePath.c_str()));
+            if (!DeleteFileW(m_vmConfig.SwapFilePath.c_str()))
+            {
+                const auto error = GetLastError();
+                THROW_WIN32_IF(error, error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND);
+            }
         }
         CATCH_LOG()
     }
@@ -1392,8 +1411,7 @@ VmCreateRequest WslCoreVm::GenerateBackendRequest(const GUID& VmId)
     request.Memory.AllowOvercommit = VmFeatureRequest::Required;
     request.Memory.DeferredCommit = VmFeatureRequest::Required;
     request.Memory.ColdDiscard = VmFeatureRequest::Required;
-    const auto backendCapabilities = QueryVirtualMachineBackendCapabilities(BackendKind::Hcs);
-    if (backendCapabilities.Features.test(static_cast<size_t>(VmFeature::SmallPageMemory)))
+    if (m_vmConfig.MemoryPageSize == wsl::core::MemoryPageSize::Small)
     {
         request.Memory.SmallPageBacking = VmFeatureRequest::Required;
         request.Memory.FaultClusterSizeShift = 4;
@@ -2001,6 +2019,17 @@ std::tuple<std::wstring, std::wstring, std::wstring> WslCoreVm::AddVirtioFsShare
     return {address.Tag, childName, share->EffectiveHostPath.native()};
 }
 
+void WslCoreVm::UnpublishDebugShellPipe() noexcept
+try
+{
+    if (m_debugShellKey)
+    {
+        registry::DeleteValue(m_debugShellKey.get(), wslutil::SidToString(&m_userSid.Sid).get());
+        m_debugShellKey.reset();
+    }
+}
+CATCH_LOG()
+
 void WslCoreVm::OnExit(const VmTerminationInformation& Termination)
 {
     // Indicate that the VM has exited and wake any waiting threads. The backend owns and drains the
@@ -2009,6 +2038,7 @@ void WslCoreVm::OnExit(const VmTerminationInformation& Termination)
     {
         auto exitLock = m_exitCallbackLock.lock_exclusive();
         m_terminationInformation = Termination;
+        UnpublishDebugShellPipe();
         m_vmExitEvent.SetEvent();
         if (Termination.Reason == VmTerminationReason::Crashed)
         {

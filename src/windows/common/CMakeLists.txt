@@ -33,6 +33,7 @@ set(SOURCES
     Localization.cpp
     lxssbusclient.cpp
     lxssclient.cpp
+    LxssHttpProxy.cpp
     LxssMessagePort.cpp
     LxssSecurity.cpp
     LxssServerPort.cpp
@@ -69,12 +70,15 @@ set(SOURCES
     WslTelemetry.cpp
     wslutil.cpp
     install.cpp
+    InstallGuard.cpp
+    wslc/WSLCProxy.cpp
     wslc/settings/WSLCUserSettings.cpp
     notifications.cpp)
 
 set(HEADERS
     ../../../generated/Localization.h
     APICompat.h
+    AsyncExecution.h
     ../inc/docker_schema.h
     ../inc/wslc_schema.h
     ../inc/lxssbusclient.h
@@ -133,8 +137,10 @@ set(HEADERS
     wslc/cli/TableData.h
     wslc/cli/TableRenderer.h
     INetworkingEngine.h
+    InstallGuard.h
     interop.hpp
     HandleIO.h
+    LxssHttpProxy.h
     LxssMessagePort.h
     LxssPort.h
     LxssSecurity.h
@@ -152,6 +158,7 @@ set(HEADERS
     Stringify.h
     SubProcess.h
     svccomm.hpp
+    ThreadPool.h
     timestamp.hpp
     VTSupport.h
     WindowsUpdateIntegration.h
@@ -176,6 +183,7 @@ set(HEADERS
     WslTelemetry.h
     wslutil.h
     wslc/EnumVariantMap.h
+    wslc/WSLCProxy.h
     wslc/settings/WSLCUserSettings.h
     wslc/WSLCSessionDefaults.h
     )
@@ -192,7 +200,7 @@ target_include_directories(common PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/../service/
 # PUBLIC propagates them instead of making each consumer restate them.
 # yaml-cpp backs WSLCUserSettings, advapi32 the credential manager APIs used by
 # WinCredStorage, and Crypt32 the data protection APIs used by FileCredStorage.
-target_link_libraries(common PUBLIC ${HCS_LINK_LIBRARIES} ${MSI_LINK_LIBRARIES} VirtDisk.lib configfile yaml-cpp advapi32 Crypt32.lib)
+target_link_libraries(common PUBLIC ${HCS_LINK_LIBRARIES} ${MSI_LINK_LIBRARIES} VirtDisk.lib configfile yaml-cpp advapi32 Crypt32.lib Winhttp.lib)
 
 # WSLCUserSettings.cpp uses yaml-cpp headers.
 # The per-source include path and definition below only apply when the file is

@@ -710,6 +710,12 @@ Windows 版本: {}</value>
   <data name="MessageCheckingForUpdates" xml:space="preserve">
     <value>正在检查更新。</value>
   </data>
+  <data name="MessageGitHubRateLimited" xml:space="preserve">
+    <value>已达到 GitHub API 速率限制。请稍后重试。</value>
+  </data>
+  <data name="MessageGitHubRateLimitedFallback" xml:space="preserve">
+    <value>已达到 GitHub API 速率限制。正在使用 Windows 更新检查更新。</value>
+  </data>
   <data name="MessageDistroOnlyAvailableFromStore" xml:space="preserve">
     <value>此分发仅可从 Microsoft Store 获得。</value>
   </data>
@@ -1173,6 +1179,10 @@ Windows 版本: {}</value>
   <data name="MessageConfigVirtio9pDisabled" xml:space="preserve">
     <value>已禁用 wsl2.virtio9p，使用 vsock 传输回退到 9p。</value>
   </data>
+  <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
+    <value>此版本的 Windows 不支持 experimental.memoryPageSize=small；将回退到 medium。</value>
+    <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
+  </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
     <value>当 wsl2.virtio 被禁用时，不支持 Consomme 网络；将回退到 networkingMode {}。</value>
     <comment>{Locked="wsl2.virtio"}{Locked="Consomme"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1269,6 +1279,10 @@ Windows 版本: {}</value>
   </data>
   <data name="Settings_AutoMemoryReclaim.Header" xml:space="preserve">
     <value>自动内存回收</value>
+  </data>
+  <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
+    <value>选择虚拟机主机的后备页大小。默认的 small 值可保留现有的内存行为。将 experimental.memoryPageSize 设置为 medium 后，将使用 2 MiB 后备页，这可能会提升性能，但会增加主机内存使用量和分配延迟。large 值将预留，用于未来提供支持，目前尚不可用。</value>
+    <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
     <value>检测到空闲 CPU 使用情况后自动释放缓存内存。设为 gradual 缓慢释放；设为 dropcache 迅速释放。</value>
@@ -2267,6 +2281,9 @@ Windows 版本: {}</value>
   <data name="MessageWslcContainerModeNoPorts" xml:space="preserve">
     <value>容器网络模式不支持端口映射；端口由目标容器拥有。</value>
   </data>
+  <data name="MessageWslcNetworkingDisabledNoPorts" xml:space="preserve">
+    <value>禁用容器网络时不支持端口映射。启用网络或删除端口映射。</value>
+  </data>
   <data name="MessageWslcContainerModeRequiresTarget" xml:space="preserve">
     <value>容器网络模式需要目标容器名称。</value>
   </data>
@@ -2450,10 +2467,6 @@ Windows 版本: {}</value>
   </data>
   <data name="WSLCCLI_CommandHasNoForwardArgumentsError" xml:space="preserve">
      <value>遇到无效的额外参数:“{}”</value>
-     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_ValueMustBeLastInAliasChainError" xml:space="preserve">
-     <value>带有值的别名选项必须位于别名链末尾:“{}”</value>
      <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_CopyrightHeader" xml:space="preserve">
@@ -2850,10 +2863,13 @@ Windows 版本: {}</value>
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>启动容器。</value>
+    <value>启动一个或多个停止的容器。</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>启动容器。</value>
+    <value>启动一个或多个停止的容器。</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>无法同时附加多个容器。</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>显示容器资源使用统计信息。</value>
@@ -3715,10 +3731,6 @@ Windows 版本: {}</value>
   <data name="WSLCCLI_InvalidRestartPolicyError" xml:space="preserve">
     <value>无效 {} 值 '{}'。预期为 no、always、on-failure[:max-retries] 或 unless-stopped。</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_UnsupportedRestartPolicyError" xml:space="preserve">
-    <value>Restart policy '{}' is not supported. Supported values are no and always.</value>
-    <comment>{Locked="no"}{Locked="always"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_InvalidProgressTypeError" xml:space="preserve">
     <value>无效的 {} 值: {} 不是可识别的进度类型。支持的进度类型为: {}。</value>
