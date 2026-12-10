@@ -73,6 +73,8 @@ public:
 
     VmDiskAttachment AttachDisk(_In_ PCWSTR Disk, _In_ DiskType Type, _In_ std::optional<ULONG> DeviceId, _In_ bool IsUserDisk, _In_ HANDLE UserToken);
 
+    wil::unique_socket ConnectGuest(_In_ ULONG Port) const;
+
     std::shared_ptr<LxssRunningInstance> CreateInstance(
         _In_ const GUID& InstanceId,
         _In_ const LXSS_DISTRO_CONFIGURATION& Configuration,

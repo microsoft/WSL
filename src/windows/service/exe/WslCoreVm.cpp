@@ -1935,6 +1935,11 @@ WslCoreVm::DiskMountResult WslCoreVm::MountDiskLockHeld(
     return {std::move(targetName), mountResult, step};
 }
 
+wil::unique_socket WslCoreVm::ConnectGuest(_In_ ULONG Port) const
+{
+    return m_backend->ConnectGuest(GuestServicePort{Port}, m_terminatingEvent.get());
+}
+
 wil::unique_socket WslCoreVm::CreateRootNamespaceProcess(_In_ LPCSTR Path, _In_ LPCSTR* Arguments, uint64_t PluginId)
 {
     auto lock = m_lock.lock_exclusive();
