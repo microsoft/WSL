@@ -40,6 +40,9 @@ std::string LinuxName(std::wstring_view Name, bool Modern)
         decoded.push_back(character);
     }
 
+    THROW_LAST_ERROR_IF(
+        WideCharToMultiByte(
+            CP_UTF8, WC_ERR_INVALID_CHARS, decoded.data(), gsl::narrow_cast<int>(decoded.size()), nullptr, 0, nullptr, nullptr) == 0);
     return wsl::windows::common::string::WideToMultiByte(std::wstring_view(decoded));
 }
 

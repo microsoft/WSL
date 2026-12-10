@@ -457,7 +457,8 @@ class Wsl1ExportTests
 
     TEST_METHOD(MalformedEncodingsFailWithoutChangingSource)
     {
-        for (const auto* name : {L"bad#123", L"bad#00G0", L"bad#0000", L"bad#002Fname"})
+        for (const auto* name :
+             {L"bad#123", L"bad#00G0", L"bad#0000", L"bad#002Fname", L"bad#D800", L"bad#D801", L"bad#DC00", L"bad#D800#0041"})
         {
             const filesystem::StagingDirectory root(std::filesystem::temp_directory_path());
             {
@@ -471,7 +472,9 @@ class Wsl1ExportTests
                 SetMetadata(handle.get(), LXSS_DISTRO_VERSION_1, LX_S_IFREG | 0644);
             }
             const auto result = wil::ResultFromException([&] { Export(root.Path(), LXSS_DISTRO_VERSION_1); });
-            VERIFY_IS_TRUE(result == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) || result == HRESULT_FROM_WIN32(ERROR_INVALID_NAME));
+            VERIFY_IS_TRUE(
+                result == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) || result == HRESULT_FROM_WIN32(ERROR_INVALID_NAME) ||
+                result == HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION));
             VERIFY_IS_TRUE(std::filesystem::exists(path));
         }
         {
