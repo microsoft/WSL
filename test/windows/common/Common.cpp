@@ -16,6 +16,7 @@ Abstract:
 
 #include "precomp.h"
 #include "Common.h"
+#include "InstallGuard.h"
 #include "LxssDynamicFunction.h"
 #include "WslCoreNetworkEndpointSettings.h"
 #include <tlhelp32.h>
@@ -1519,6 +1520,7 @@ std::wstring LxssGenerateTestConfig(TestConfigDefaults Default)
     };
 
     std::wstring newConfig =
+        L"[general]\ninstanceIdleTimeout=" + std::to_wstring(Default.instanceIdleTimeout.value_or(2 * 60 * 1000)) + L"\n" +
         L"[wsl2]\n"
         L"crashDumpFolder=" +
         EscapePath(Default.CrashDumpFolder.value_or(g_dumpFolder + L"\\linux-crashes")) + L"\nmaxCrashDumpCount=" +
@@ -2535,6 +2537,21 @@ bool WslShutdown()
     return VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(WSL_SHUTDOWN_ARG));
 }
 
+void VerifyServiceBecomesIdle()
+{
+    VERIFY_NO_THROW([]() {
+        wil::unique_event event;
+        event.open(wsl::windows::common::install::c_serviceBusyEventName, SYNCHRONIZE | READ_CONTROL);
+        THROW_HR_IF(E_ACCESSDENIED, !wsl::windows::common::install::IsServiceBusyEventTrusted(event.get()));
+
+        wsl::shared::retry::RetryWithTimeout<void>(
+            [&]() { THROW_HR_IF(E_PENDING, event.wait(0)); },
+            std::chrono::milliseconds(100),
+            std::chrono::minutes(2),
+            []() { return wil::ResultFromCaughtException() == E_PENDING; });
+    }());
+}
+
 void TerminateDistribution(LPCWSTR DistributionName)
 {
     VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(std::format(L"{} {}", WSL_TERMINATE_ARG, DistributionName)));
@@ -2699,6 +2716,7 @@ $ErrorActionPreference = 'Stop'
 $server = New-Object System.Net.HttpListener
 $server.Prefixes.Add('{}')
 $server.Start()
+[Console]::WriteLine('HTTP Server ready')
 while ($true)
 {{
     $context = $server.GetContext()
@@ -2711,7 +2729,7 @@ while ($true)
         StatusCode,
         Content);
 
-    m_process = LxsstuStartProcess(cmd.data());
+    StartAndWaitForReady(cmd.data());
 }
 
 UniqueWebServer::UniqueWebServer(LPCWSTR Endpoint, const std::filesystem::path& File)
@@ -2722,10 +2740,10 @@ $ErrorActionPreference = 'Stop'
 $server = New-Object System.Net.HttpListener
 $server.Prefixes.Add('{}')
 $server.Start()
+[Console]::WriteLine('HTTP Server ready')
 while ($true)
 {{
     $context = $server.GetContext()
-    $context.Response.StatusCode
     $content = [System.IO.File]::ReadAllBytes('{}')
     $context.Response.ContentLength64 = $content.length
     $context.Response.ContentType = 'application/octet-stream'
@@ -2735,7 +2753,7 @@ while ($true)
         Endpoint,
         File.wstring());
 
-    m_process = LxsstuStartProcess(cmd.data());
+    StartAndWaitForReady(cmd.data());
 }
 
 UniqueWebServer::~UniqueWebServer()
@@ -2744,6 +2762,19 @@ UniqueWebServer::~UniqueWebServer()
     {
         LogError("TerminateProcess failed, %lu", GetLastError());
     }
+}
+
+void UniqueWebServer::StartAndWaitForReady(LPWSTR commandLine)
+{
+    auto [stdoutRead, stdoutWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+    THROW_IF_WIN32_BOOL_FALSE(SetHandleInformation(stdoutWrite.get(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT));
+    m_process = LxsstuStartProcess(commandLine, nullptr, stdoutWrite.get());
+    auto stopOnFailure = wil::scope_exit([this] { LOG_IF_WIN32_BOOL_FALSE(TerminateProcess(m_process.get(), 0)); });
+    stdoutWrite.reset();
+
+    PartialHandleRead output{stdoutRead.get()};
+    output.Expect("HTTP Server ready\r\n");
+    stopOnFailure.release();
 }
 
 DistroFileChange::DistroFileChange(LPCWSTR Path, bool exists, LPCWSTR DistributionName) :

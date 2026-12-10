@@ -63,13 +63,14 @@ WSL_CONF_KEYS = ['automount.cgroups',
                  'time.usewindowstimezone',
                  'user.default']
 
-errors = {}
-warnings = {}
+has_error = False
+manifest_errors = {}
+manifest_warnings = {}
 
 def subset(inner, outer) -> bool:
     for key, value in inner:
         if key not in outer:
-            return True
+            return False
 
         if not node_equals(value, outer[key]):
             return False
@@ -160,9 +161,9 @@ def main(manifest: str, tar: str, compare_with_branch: str, repo_path: str, arm6
 
             report_status_on_pr(manifest)
 
-            sys.exit(1 if errors else 0)
+        sys.exit(1 if has_error else 0)
 
-    except:
+    except Exception:
         if debug:
             import traceback
             traceback.print_exc()
@@ -182,11 +183,11 @@ def report_status_on_pr(manifest: str):
 
         return output
 
-    for line, text in errors.items():
+    for line, text in manifest_errors.items():
         escaped = format_list(text).replace('\n', '%0A')
         print(f'::error file={manifest},line={line}::Error: {escaped}')
 
-    for line, text in warnings.items():
+    for line, text in manifest_warnings.items():
         escaped = format_list(text).replace('\n', '%0A')
         print(f'::warning file={manifest},line={line}::Warning: {escaped}')
 
@@ -562,26 +563,28 @@ def read_url(url: dict, elf_magic):
         warning(url, f'Tar format not supported by WSL1: {tar_format}')
 
 def error(node, message: str):
+    global has_error
+    has_error = True
     if node is None:
         click.secho(f'Error: {message}', fg='red')
     else:
-        global errors
+        global manifest_errors
 
         line = jsoncfg.node_location(node).line
         click.secho(f'Error on line {line}: {message}', fg='red')
 
-        errors[line] = errors.get(line, []) + [message]
+        manifest_errors[line] = manifest_errors.get(line, []) + [message]
 
 def warning(node, message: str):
     if node is None:
         click.secho(f'Warning: {message}', fg='yellow')
     else:
-        global warnings
+        global manifest_warnings
 
         line = jsoncfg.node_location(node).line
         click.secho(f'Warning on line {line}: {message}', fg='yellow')
 
-        warnings[line] = warnings.get(line, []) + [message]
+        manifest_warnings[line] = manifest_warnings.get(line, []) + [message]
 
 if __name__ == "__main__":
     main()

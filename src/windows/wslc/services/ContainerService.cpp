@@ -186,7 +186,7 @@ static wsl::windows::common::RunningWSLCContainer CreateInternal(Terminal& termi
         containerLauncher.SetStopTimeout(options.StopTimeout.value());
     }
 
-    containerLauncher.SetRestartPolicy(options.Restart);
+    containerLauncher.SetRestartPolicy(options.Restart.Policy, options.Restart.MaximumRetryCount);
 
     if (options.ShmSize.has_value())
     {
@@ -963,10 +963,8 @@ void ContainerService::CopyLocalPathToContainer(
     TempFile tarFile(GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS, TempFileFlags::DeleteOnClose | TempFileFlags::InheritHandle);
 
     // Run tar.exe writing to stdout, redirected to our temp file handle.
-    auto tarCmd = std::format(L"tar.exe -c{}f - -C \"{}\" \"{}\"", dereference ? L"h" : L"", parentDir, fileName);
-    SubProcess process(nullptr, tarCmd.c_str());
-    process.SetStdHandles(nullptr, tarFile.Handle.get(), nullptr);
-    auto exitCode = process.Run();
+    auto exitCode = wsl::windows::common::filesystem::RunTar(
+        std::format(L"-c{}f - -C \"{}\" \"{}\"", dereference ? L"h" : L"", parentDir, fileName), nullptr, tarFile.Handle.get());
     THROW_HR_IF_MSG(E_FAIL, exitCode != 0, "tar.exe exited with code %u", exitCode);
 
     // Rewind and get size for upload

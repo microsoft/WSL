@@ -398,6 +398,8 @@ public:
     UniqueWebServer& operator=(UniqueWebServer&&) = delete;
 
 private:
+    void StartAndWaitForReady(LPWSTR commandLine);
+
     wil::unique_handle m_process;
 };
 
@@ -584,6 +586,7 @@ enum class DrvFsMode
 struct TestConfigDefaults
 {
     std::optional<size_t> vmIdleTimeout;
+    std::optional<int> instanceIdleTimeout;
     std::optional<bool> safeMode;
     std::optional<bool> guiApplications;
     std::optional<bool> earlyBootLogging;
@@ -646,6 +649,8 @@ bool IsHyperVFirewallSupported() noexcept;
 bool IsMirroredNetworkingSupported();
 
 bool WslShutdown();
+
+void VerifyServiceBecomesIdle();
 
 void TerminateDistribution(LPCWSTR DistributionName = LXSS_DISTRO_NAME_TEST_L);
 

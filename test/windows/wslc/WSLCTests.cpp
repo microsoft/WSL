@@ -5214,6 +5214,8 @@ sys.exit(1 if queries else 0)
         // Validate error paths.
         VERIFY_ARE_EQUAL(m_defaultSession->FormatVirtualDisk(L"DoesNotExist.vhdx"), E_INVALIDARG);
         VERIFY_ARE_EQUAL(m_defaultSession->FormatVirtualDisk(L"C:\\DoesNotExist.vhdx"), HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
+        ValidateCOMErrorMessage(wsl::shared::Localization::MessageFailedToAttachDisk(
+            L"C:\\DoesNotExist.vhdx", GetSystemErrorString(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))));
     }
 
     // Exercises behavior that all volume drivers must implement identically:
@@ -8019,16 +8021,45 @@ sys.exit(1 if queries else 0)
             ValidateCOMErrorMessage(wsl::shared::Localization::MessageWslcRestartPolicyConflictsWithRm());
         }
 
-        // Policies that need persisted lifecycle state are not supported.
-        for (const auto policy : {WSLCContainerRestartPolicyOnFailure, WSLCContainerRestartPolicyUnlessStopped})
         {
-            WSLCContainerLauncher launcher("debian:latest", "test-restart-policy-unsupported", {"sleep", "99999"});
-            launcher.SetRestartPolicy(policy);
+            WSLCContainerLauncher launcher("debian:latest", "test-restart-policy-inspect-on-failure", {"sleep", "99999"});
+            launcher.SetRestartPolicy(WSLCContainerRestartPolicyOnFailure, 3);
+            auto container = launcher.Create(*m_defaultSession);
+
+            const auto inspect = container.Inspect();
+            VERIFY_ARE_EQUAL(std::string{"on-failure"}, inspect.HostConfig.RestartPolicy.Name);
+            VERIFY_ARE_EQUAL(3, inspect.HostConfig.RestartPolicy.MaximumRetryCount);
+        }
+
+        {
+            WSLCContainerLauncher launcher("debian:latest", "test-restart-policy-inspect-unless-stopped", {"sleep", "99999"});
+            launcher.SetRestartPolicy(WSLCContainerRestartPolicyUnlessStopped);
+            auto container = launcher.Create(*m_defaultSession);
+
+            const auto inspect = container.Inspect();
+            VERIFY_ARE_EQUAL(std::string{"unless-stopped"}, inspect.HostConfig.RestartPolicy.Name);
+            VERIFY_ARE_EQUAL(0, inspect.HostConfig.RestartPolicy.MaximumRetryCount);
+        }
+
+        // A maximum retry count is only valid with the on-failure policy.
+        for (const auto policy : {WSLCContainerRestartPolicyNo, WSLCContainerRestartPolicyAlways, WSLCContainerRestartPolicyUnlessStopped})
+        {
+            WSLCContainerLauncher launcher("debian:latest", "test-restart-policy-invalid-count", {"sleep", "99999"});
+            launcher.SetRestartPolicy(policy, 1);
             auto [hr, container] = launcher.CreateNoThrow(*m_defaultSession);
-            VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), hr);
+            VERIFY_ARE_EQUAL(E_INVALIDARG, hr);
 
             wil::com_ptr<IWSLCContainer> notFound;
-            VERIFY_ARE_EQUAL(WSLC_E_CONTAINER_NOT_FOUND, m_defaultSession->OpenContainer("test-restart-policy-unsupported", &notFound));
+            VERIFY_ARE_EQUAL(WSLC_E_CONTAINER_NOT_FOUND, m_defaultSession->OpenContainer("test-restart-policy-invalid-count", &notFound));
+        }
+
+        for (const auto policy : {WSLCContainerRestartPolicyOnFailure, WSLCContainerRestartPolicyUnlessStopped})
+        {
+            WSLCContainerLauncher launcher("debian:latest", "test-restart-policy-rm-policy", {"sleep", "99999"});
+            launcher.SetRestartPolicy(policy);
+            launcher.SetContainerFlags(WSLCContainerFlagsRm);
+            auto [hr, container] = launcher.CreateNoThrow(*m_defaultSession);
+            VERIFY_ARE_EQUAL(E_INVALIDARG, hr);
         }
 
         // Unknown policy values are rejected.
@@ -8553,6 +8584,148 @@ sys.exit(1 if queries else 0)
         VERIFY_SUCCEEDED(session->TriggerIdleTermination(&wasAlreadyIdle));
         VERIFY_IS_FALSE(wasAlreadyIdle);
         VERIFY_IS_FALSE(IsVmRunning(c_sessionName));
+    }
+
+    WSLC_TEST_METHOD(ContainerRestartPolicyOnFailure)
+    {
+        // A successful exit is not restarted.
+        {
+            WSLCContainerLauncher launcher("debian:latest", "test-restart-on-failure-success", {"sh", "-c", "echo run; exit 0"});
+            launcher.SetRestartPolicy(WSLCContainerRestartPolicyOnFailure);
+            auto container = launcher.Launch(*m_defaultSession, WSLCContainerStartFlagsNone);
+            WaitForContainerRuns(container, 1);
+            WaitForContainerState(container, WslcContainerStateExited);
+            VerifyContainerStaysDown(container);
+            VERIFY_ARE_EQUAL(1u, CountContainerRuns(container));
+            VERIFY_ARE_EQUAL(0u, container.Inspect().RestartCount);
+        }
+
+        // A failing container is restarted until the maximum retry count is reached.
+        {
+            WSLCContainerLauncher launcher("debian:latest", "test-restart-on-failure-max", {"sh", "-c", "echo run; exit 1"});
+            launcher.SetRestartPolicy(WSLCContainerRestartPolicyOnFailure, 2);
+            auto container = launcher.Launch(*m_defaultSession, WSLCContainerStartFlagsNone);
+            WaitForContainerRuns(container, 3);
+            WaitForContainerState(container, WslcContainerStateExited);
+            VerifyContainerStaysDown(container);
+            VERIFY_ARE_EQUAL(3u, CountContainerRuns(container));
+            VERIFY_ARE_EQUAL(2u, container.Inspect().RestartCount);
+
+            // An explicit start resets the retry budget.
+            VERIFY_SUCCEEDED(container.Get().Start(WSLCContainerStartFlagsNone, nullptr, nullptr));
+            WaitForContainerRuns(container, 6);
+            WaitForContainerState(container, WslcContainerStateExited);
+            VerifyContainerStaysDown(container);
+            VERIFY_ARE_EQUAL(6u, CountContainerRuns(container));
+            VERIFY_ARE_EQUAL(2u, container.Inspect().RestartCount);
+        }
+
+        // Without a maximum retry count, a failing container is restarted until it is stopped.
+        {
+            WSLCContainerLauncher launcher("debian:latest", "test-restart-on-failure-unlimited", {"sh", "-c", "echo run; exit 1"});
+            launcher.SetRestartPolicy(WSLCContainerRestartPolicyOnFailure);
+            auto container = launcher.Launch(*m_defaultSession, WSLCContainerStartFlagsNone);
+            WaitForContainerRuns(container, 4);
+            VERIFY_SUCCEEDED(container.Get().Stop(WSLCSignalSIGKILL, 0));
+            VerifyContainerStaysDown(container);
+        }
+    }
+
+    WSLC_TEST_METHOD(ContainerRestartPolicyUnlessStopped)
+    {
+        // Any exit is restarted, including a successful one.
+        WSLCContainerLauncher launcher("debian:latest", "test-restart-unless-stopped", {"sh", "-c", "echo run; exit 0"});
+        launcher.SetRestartPolicy(WSLCContainerRestartPolicyUnlessStopped);
+        auto container = launcher.Launch(*m_defaultSession, WSLCContainerStartFlagsNone);
+        WaitForContainerRuns(container, 3);
+
+        VERIFY_SUCCEEDED(container.Get().Stop(WSLCSignalSIGKILL, 0));
+        VerifyContainerStaysDown(container);
+
+        // An explicit start resumes automatic restarts.
+        const auto runs = CountContainerRuns(container);
+        VERIFY_SUCCEEDED(container.Get().Start(WSLCContainerStartFlagsNone, nullptr, nullptr));
+        WaitForContainerRuns(container, runs + 2);
+        VERIFY_SUCCEEDED(container.Get().Stop(WSLCSignalSIGKILL, 0));
+        VerifyContainerStaysDown(container);
+    }
+
+    // On a session start, unless-stopped containers are started unless they were stopped by the user, and
+    // on-failure containers are started only if their last run failed.
+    WSLC_TEST_METHOD(ContainerRestartPolicySessionStart)
+    {
+        auto restore = ResetTestSession(); // Required to access the storage folder.
+
+        constexpr auto c_sessionName = L"restart-policy-session-start-test";
+        size_t retryRuns = 0;
+
+        {
+            auto session = CreateSession(GetDefaultSessionSettings(c_sessionName, true));
+
+            WSLCContainerLauncher runningLauncher("debian:latest", "test-unless-stopped-session-running", {"sleep", "99999"});
+            runningLauncher.SetRestartPolicy(WSLCContainerRestartPolicyUnlessStopped);
+            auto running = runningLauncher.Launch(*session, WSLCContainerStartFlagsNone);
+            running.SetDeleteOnClose(false);
+
+            WSLCContainerLauncher stoppedLauncher("debian:latest", "test-unless-stopped-session-stopped", {"sleep", "99999"});
+            stoppedLauncher.SetRestartPolicy(WSLCContainerRestartPolicyUnlessStopped);
+            auto stopped = stoppedLauncher.Launch(*session, WSLCContainerStartFlagsNone);
+            stopped.SetDeleteOnClose(false);
+            VERIFY_SUCCEEDED(stopped.Get().Stop(WSLCSignalSIGKILL, 0));
+
+            WSLCContainerLauncher createdLauncher("debian:latest", "test-unless-stopped-session-created", {"sleep", "99999"});
+            createdLauncher.SetRestartPolicy(WSLCContainerRestartPolicyUnlessStopped);
+            auto created = createdLauncher.Create(*session);
+            created.SetDeleteOnClose(false);
+
+            WSLCContainerLauncher successLauncher(
+                "debian:latest", "test-on-failure-session-success", {"sh", "-c", "echo run; exit 0"});
+            successLauncher.SetRestartPolicy(WSLCContainerRestartPolicyOnFailure);
+            auto success = successLauncher.Launch(*session, WSLCContainerStartFlagsNone);
+            success.SetDeleteOnClose(false);
+            WaitForContainerRuns(success, 1);
+            WaitForContainerState(success, WslcContainerStateExited);
+
+            WSLCContainerLauncher failureLauncher(
+                "debian:latest", "test-on-failure-session-failure", {"sh", "-c", "echo run; exit 1"});
+            failureLauncher.SetRestartPolicy(WSLCContainerRestartPolicyOnFailure, 1);
+            auto failure = failureLauncher.Launch(*session, WSLCContainerStartFlagsNone);
+            failure.SetDeleteOnClose(false);
+            WaitForContainerRuns(failure, 2);
+            WaitForContainerState(failure, WslcContainerStateExited);
+            VerifyContainerStaysDown(failure);
+
+            // The session ends while this container is between runs or waiting for its automatic restart.
+            WSLCContainerLauncher retryLauncher(
+                "debian:latest", "test-on-failure-session-retry", {"sh", "-c", "echo run; exit 1"});
+            retryLauncher.SetRestartPolicy(WSLCContainerRestartPolicyOnFailure);
+            auto retry = retryLauncher.Launch(*session, WSLCContainerStartFlagsNone);
+            retry.SetDeleteOnClose(false);
+            retryRuns = WaitForContainerRuns(retry, 2);
+        }
+
+        auto session = CreateSession(GetDefaultSessionSettings(c_sessionName, true));
+
+        auto running = OpenContainer(session.get(), "test-unless-stopped-session-running");
+        auto stopped = OpenContainer(session.get(), "test-unless-stopped-session-stopped");
+        auto created = OpenContainer(session.get(), "test-unless-stopped-session-created");
+        auto success = OpenContainer(session.get(), "test-on-failure-session-success");
+        auto failure = OpenContainer(session.get(), "test-on-failure-session-failure");
+        auto retry = OpenContainer(session.get(), "test-on-failure-session-retry");
+
+        WaitForContainerState(running, WslcContainerStateRunning);
+        VERIFY_ARE_EQUAL(std::string{"unless-stopped"}, running.Inspect().HostConfig.RestartPolicy.Name);
+        VERIFY_ARE_EQUAL(WslcContainerStateCreated, created.State());
+        VERIFY_ARE_EQUAL(1, failure.Inspect().HostConfig.RestartPolicy.MaximumRetryCount);
+
+        // The retry budget of an on-failure container is spent across sessions.
+        VerifyContainerStaysDown(stopped);
+        VerifyContainerStaysDown(success);
+        VerifyContainerStaysDown(failure);
+
+        // An on-failure container whose last run failed resumes its restarts.
+        WaitForContainerRuns(retry, retryRuns + 1);
+        VERIFY_SUCCEEDED(retry.Get().Stop(WSLCSignalSIGKILL, 0));
     }
 
     static std::string ContainerStatePath(const std::string& ContainerId)
@@ -9777,14 +9950,14 @@ sys.exit(1 if queries else 0)
 
         CreateNamedNetwork(networkName);
 
-        // Teardown stops the relay that delivers events, so the create must land before the restart.
-        const auto createEvents = ReadEvents(stream.get(), 1);
-        VERIFY_ARE_EQUAL("create", createEvents[0].Action);
-
+        // Tear down without reading the create first, so teardown must wait for its delivery.
         BOOL wasAlreadyIdle = TRUE;
         VERIFY_SUCCEEDED(m_defaultSession->TriggerIdleTermination(&wasAlreadyIdle));
         VERIFY_IS_FALSE(wasAlreadyIdle);
         VERIFY_IS_FALSE(IsVmRunning(c_testSessionName));
+
+        const auto createEvents = ReadEvents(stream.get(), 1);
+        VERIFY_ARE_EQUAL("create", createEvents[0].Action);
 
         // Listing restarts the VM and recovers the network from dockerd.
         VERIFY_IS_TRUE(NetworkIsListed(networkName));
@@ -9986,14 +10159,14 @@ sys.exit(1 if queries else 0)
 
         CreateNamedVolume(volumeName, "vhd", {}, {{"SizeBytes", "1073741824"}});
 
-        // Teardown stops the relay that delivers events, so the create must land before the restart.
-        const auto createEvents = ReadEvents(stream.get(), 1);
-        VERIFY_ARE_EQUAL("create", createEvents[0].Action);
-
+        // Tear down without reading the create first, so teardown must wait for its delivery.
         BOOL wasAlreadyIdle = TRUE;
         VERIFY_SUCCEEDED(m_defaultSession->TriggerIdleTermination(&wasAlreadyIdle));
         VERIFY_IS_FALSE(wasAlreadyIdle);
         VERIFY_IS_FALSE(IsVmRunning(c_testSessionName));
+
+        const auto createEvents = ReadEvents(stream.get(), 1);
+        VERIFY_ARE_EQUAL("create", createEvents[0].Action);
 
         // Listing restarts the VM and recovers the volume.
         VERIFY_IS_TRUE(ListVolumes().contains(volumeName));
@@ -10270,12 +10443,7 @@ sys.exit(1 if queries else 0)
         WSLCTagImageOptions tagOptions{.Image = "debian:latest", .Repo = repository.c_str(), .Tag = "v1"};
         VERIFY_SUCCEEDED(m_defaultSession->TagImage(&tagOptions));
 
-        // Teardown stops the relay that delivers events, so the tag must land before the restart.
-        const auto tagEvents = ReadImageEventsThroughMarker(stream.get());
-        VERIFY_ARE_EQUAL(static_cast<size_t>(1), tagEvents.size());
-        VERIFY_ARE_EQUAL("tag", tagEvents[0].Action);
-        VERIFY_ARE_EQUAL(image, tagEvents[0].Actor.Attributes.at("name"));
-
+        // Tear down without reading the tag first, so teardown must wait for its delivery.
         BOOL wasAlreadyIdle = TRUE;
         VERIFY_SUCCEEDED(m_defaultSession->TriggerIdleTermination(&wasAlreadyIdle));
         VERIFY_IS_FALSE(wasAlreadyIdle);
@@ -10284,6 +10452,11 @@ sys.exit(1 if queries else 0)
         // Listing restarts the VM.
         ExpectImagePresent(*m_defaultSession, image.c_str());
         VERIFY_IS_TRUE(IsVmRunning(c_testSessionName));
+
+        const auto tagEvents = ReadImageEventsThroughMarker(stream.get());
+        VERIFY_ARE_EQUAL(static_cast<size_t>(1), tagEvents.size());
+        VERIFY_ARE_EQUAL("tag", tagEvents[0].Action);
+        VERIFY_ARE_EQUAL(image, tagEvents[0].Actor.Attributes.at("name"));
 
         DeleteImage(image, WSLCDeleteImageFlagsNoPrune);
         cleanup.release();
@@ -10298,6 +10471,68 @@ sys.exit(1 if queries else 0)
         VERIFY_SUCCEEDED(m_defaultSession->GetEvents(
             tagEvents[0].timeNano / 1'000'000'000, untagEvents[0].timeNano / 1'000'000'000 + 1, &filter, 1, &replayStream));
         VERIFY_ARE_EQUAL((std::vector<std::string>{"tag", "untag"}), EventActions(DrainEventStream(replayStream.get())));
+    }
+
+    WSLC_TEST_METHOD(PendingImageEventsSurviveVmRestart)
+    {
+        // Image events carry the image's labels, so large labels make each event slow to deliver. Force-deleting an image
+        // with many tags emits all of its untag events in one operation, leaving a backlog when teardown starts.
+        constexpr size_t c_labelCount = 64;
+        constexpr size_t c_labelSize = 16 * 1024;
+        constexpr size_t c_tagCount = 24;
+
+        const auto repository = GenerateNetworkEventTestName("wslc-test-image-pending");
+        const auto contextDir = std::filesystem::current_path() / repository;
+
+        std::filesystem::create_directories(contextDir);
+        auto contextCleanup = wil::scope_exit([&]() {
+            std::error_code ec;
+            std::filesystem::remove_all(contextDir, ec);
+        });
+
+        {
+            const std::string value(c_labelSize, 'x');
+            std::ofstream dockerfile(contextDir / "Dockerfile");
+            dockerfile << "FROM hello-world:latest\n";
+            for (size_t index = 0; index < c_labelCount; ++index)
+            {
+                dockerfile << std::format("LABEL {}-{}={}\n", repository, index, value);
+            }
+        }
+
+        const auto image = repository + ":v0";
+        VERIFY_SUCCEEDED(BuildImageFromContext(contextDir, image.c_str()));
+
+        wil::unique_cotaskmem_ansistring inspectOutput;
+        VERIFY_SUCCEEDED(m_defaultSession->InspectImage(image.c_str(), &inspectOutput));
+        const auto imageId = wsl::shared::FromJson<wsl::windows::common::wslc_schema::InspectImage>(inspectOutput.get()).Id;
+        auto imageCleanup = wil::scope_exit([&]() { LOG_IF_FAILED(DeleteImageNoThrow(imageId, WSLCDeleteImageFlagsForce).first); });
+
+        for (size_t index = 1; index <= c_tagCount; ++index)
+        {
+            const auto tag = std::format("v{}", index);
+            WSLCTagImageOptions tagOptions{.Image = image.c_str(), .Repo = repository.c_str(), .Tag = tag.c_str()};
+            VERIFY_SUCCEEDED(m_defaultSession->TagImage(&tagOptions));
+        }
+
+        auto stream = OpenEventStream({{"type", "network"}, {"type", "image"}});
+        ReadImageEventsThroughMarker(stream.get());
+
+        DeleteImage(imageId, WSLCDeleteImageFlagsForce);
+        imageCleanup.release();
+
+        BOOL wasAlreadyIdle = TRUE;
+        VERIFY_SUCCEEDED(m_defaultSession->TriggerIdleTermination(&wasAlreadyIdle));
+        VERIFY_IS_FALSE(wasAlreadyIdle);
+        VERIFY_IS_FALSE(IsVmRunning(c_testSessionName));
+
+        // Listing restarts the VM.
+        ExpectImagePresent(*m_defaultSession, image.c_str(), false);
+        VERIFY_IS_TRUE(IsVmRunning(c_testSessionName));
+
+        std::vector<std::string> expectedActions(c_tagCount + 1, "untag");
+        expectedActions.emplace_back("delete");
+        VERIFY_ARE_EQUAL(expectedActions, EventActions(ReadImageEventsThroughMarker(stream.get())));
     }
 
     WSLC_TEST_METHOD(EventStreamReportsLostEvents)

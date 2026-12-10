@@ -406,6 +406,7 @@ class Plan9Tests
         // This test has proven to be unstable, most likely because another program opens a file inside the distro, which prevents it from terminating.
         SKIP_TEST_UNSTABLE();
 
+        WslConfigChange config(LxssGenerateTestConfig({.instanceIdleTimeout = 10000}));
         auto revertLogging = EnablePlan9Logging();
 
         auto dumpLogs = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
@@ -436,7 +437,7 @@ class Plan9Tests
         VERIFY_ARE_EQUAL(getDistroState(), LxssDistributionStateRunning);
 
         // Validate that the distro does not terminate until the file is closed
-        // Note: Distributions time out after 10 seconds.
+        // The configured idle timeout is 10 seconds.
         std::this_thread::sleep_for(std::chrono::seconds(20));
 
         // Close the file and make sure that the distro terminates
@@ -537,6 +538,27 @@ class Plan9Tests
         const auto replacementContents = LxsstuLaunchWslAndCaptureOutput(std::format(L"cat /data/p9_test/{}", c_fileName));
         VERIFY_ARE_EQUAL(std::format(L"{}", c_replacementData), replacementContents.first);
         VERIFY_ARE_EQUAL(std::format(L"{}", c_originalData).substr(0, c_truncatedSize), originalContents.first);
+    }
+
+    TEST_METHOD(DirectoryAddAccess)
+    {
+        VERIFY_ARE_EQUAL(
+            0u,
+            LxsstuLaunchWsl(L"-u root cd /data/p9_test && mkdir -m 555 read-only && mkdir -m 700 writable && "
+                            L"mkdir -m 600 no-search && chown nobody writable no-search"));
+
+        auto restart = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { TerminateDistribution(); });
+        DistroFileChange config(L"/etc/wsl.conf", false);
+        config.SetContent(L"[user]\ndefault=nobody\n");
+        TerminateDistribution();
+
+        constexpr ACCESS_MASK add = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY;
+        wil::unique_handle handle;
+        IO_STATUS_BLOCK ioStatus{};
+        VERIFY_NT_SUCCESS(CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\read-only", FILE_LIST_DIRECTORY, ioStatus));
+        VERIFY_ARE_EQUAL(STATUS_ACCESS_DENIED, CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\read-only", add, ioStatus));
+        VERIFY_NT_SUCCESS(CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\writable", add, ioStatus));
+        VERIFY_ARE_EQUAL(STATUS_ACCESS_DENIED, CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\no-search", add, ioStatus));
     }
 
     /* Plan9 Test Helper Methods */

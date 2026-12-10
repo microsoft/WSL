@@ -30,6 +30,7 @@ Abstract:
 #include "INetworkingEngine.h"
 #include "SocketChannel.h"
 #include "DeviceHostProxy.h"
+#include "ServiceBusyToken.h"
 
 #define UTILITY_VM_SHUTDOWN_TIMEOUT (30 * 1000)
 #define UTILITY_VM_TERMINATE_TIMEOUT (30 * 1000)
@@ -47,8 +48,8 @@ namespace wrl = Microsoft::WRL;
 /// </summary>
 class WslCoreVm
 {
-    WslCoreVm(const WslCoreVm&) = delete;
-    void operator=(const WslCoreVm&) = delete;
+    NON_COPYABLE(WslCoreVm);
+    NON_MOVABLE(WslCoreVm);
 
 public:
     using InitializeDrvFsCallback = std::function<LX_INIT_DRVFS_MOUNT(HANDLE)>;
@@ -200,6 +201,9 @@ private:
 
     void OnExit(const VmTerminationInformation& Termination);
 
+    _Requires_lock_held_(m_exitCallbackLock)
+    void UnpublishDebugShellPipe() noexcept;
+
     void ReadGuestCapabilities();
 
     _Requires_lock_held_(m_lock)
@@ -217,6 +221,7 @@ private:
 
     static std::string s_GetMountTargetName(_In_ PCWSTR Disk, _In_opt_ PCWSTR Name, _In_ int PartitionIndex);
 
+    wsl::windows::service::ServiceBusyToken m_busyToken;
     wil::srwlock m_guestDeviceLock;
     _Guarded_by_(m_guestDeviceLock) std::future<bool> m_drvfsInitialResult;
     _Guarded_by_(m_guestDeviceLock) wil::unique_handle m_drvfsToken;
@@ -272,6 +277,7 @@ private:
     std::shared_ptr<DmesgCollector> m_dmesgCollector;
     std::shared_ptr<GuestTelemetryLogger> m_gnsTelemetryLogger;
     std::wstring m_debugShellPipe;
+    _Guarded_by_(m_exitCallbackLock) wil::unique_hkey m_debugShellKey;
     std::thread m_drvfsInitialThread;
     std::thread m_distroExitThread;
     std::thread m_virtioFsThread;
