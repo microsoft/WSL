@@ -17,6 +17,7 @@ Abstract:
 #include "LxssUserSession.h"
 #include "LxssInstance.h"
 #include "LxssSecurity.h"
+#include "Wsl1Export.hpp"
 #include "notifications.h"
 #include "WslInstall.h"
 #include "WslCoreInstance.h"
@@ -29,7 +30,6 @@ Abstract:
 #define LXSS_LEGACY_INTEROP_ENABLED L"InteropEnabled"
 
 #define LXSS_BSDTAR_PATH LXSS_TOOLS_MOUNT "/bsdtar"
-#define LXSS_BSDTAR_CREATE_ARGS " -c --one-file-system --xattrs -f - ."
 #define LXSS_BSDTAR_CREATE_ARGS_GZIP " -cz --one-file-system --xattrs -f - ."
 #define LXSS_BSDTAR_CREATE_ARGS_XZIP " -cJ --one-file-system --xattrs -f - ."
 #define LXSS_BSDTAR_EXTRACT_ARGS " -x -p --xattrs --no-acls -f -"
@@ -1139,8 +1139,13 @@ HRESULT LxssUserSessionImpl::ExportDistribution(_In_opt_ LPCGUID DistroGuid, _In
         // Exporting a WSL1 distro is not possible if the VHD flag is specified.
         RETURN_HR_IF(WSL_E_WSL2_NEEDED, WI_IsFlagSet(Flags, LXSS_EXPORT_DISTRO_FLAGS_VHD) && WI_IsFlagClear(configuration.Flags, LXSS_DISTRO_FLAGS_VM_MODE));
 
-        // Exporting a WSL1 distro is not possible if the lxcore driver is not present.
-        RETURN_HR_IF(WSL_E_WSL1_NOT_SUPPORTED, WI_IsFlagClear(configuration.Flags, LXSS_DISTRO_FLAGS_VM_MODE) && !g_lxcoreInitialized);
+        // Compressed WSL1 exports still use bsdtar through the lxcore driver.
+        if (WI_IsFlagClear(configuration.Flags, LXSS_DISTRO_FLAGS_VM_MODE) &&
+            WI_IsAnyFlagSet(Flags, LXSS_EXPORT_DISTRO_FLAGS_GZIP | LXSS_EXPORT_DISTRO_FLAGS_XZIP) && !g_lxcoreInitialized)
+        {
+            THROW_HR_WITH_USER_ERROR(
+                WSL_E_WSL1_NOT_SUPPORTED, wsl::shared::Localization::MessageWsl1CompressedExportUnavailable(configuration.Name));
+        }
 
         // Add the distribution to the list of converting distributions.
         pidTerminations = _ConversionBegin(configuration.DistroId, LxssDistributionStateExporting);
@@ -1223,27 +1228,13 @@ HRESULT LxssUserSessionImpl::ExportDistribution(_In_opt_ LPCGUID DistroGuid, _In
                 THROW_HR_IF(WSL_E_EXPORT_FAILED, (exitCode != 0));
             }
         }
-        else
+        else if (WI_IsAnyFlagSet(Flags, LXSS_EXPORT_DISTRO_FLAGS_GZIP | LXSS_EXPORT_DISTRO_FLAGS_XZIP))
         {
             auto mounts = _CreateSetupMounts(configuration);
 
-            const char* formatArgs = nullptr;
-
-            if (WI_IsFlagSet(Flags, LXSS_EXPORT_DISTRO_FLAGS_GZIP))
-            {
-                THROW_HR_IF(E_INVALIDARG, WI_IsFlagSet(Flags, LXSS_EXPORT_DISTRO_FLAGS_XZIP));
-
-                formatArgs = LXSS_BSDTAR_CREATE_ARGS_GZIP;
-            }
-            else if (WI_IsFlagSet(Flags, LXSS_EXPORT_DISTRO_FLAGS_XZIP))
-            {
-                formatArgs = LXSS_BSDTAR_CREATE_ARGS_XZIP;
-            }
-            else
-            {
-                formatArgs = LXSS_BSDTAR_CREATE_ARGS;
-            }
-
+            const bool useGzip = WI_IsFlagSet(Flags, LXSS_EXPORT_DISTRO_FLAGS_GZIP);
+            THROW_HR_IF(E_INVALIDARG, useGzip && WI_IsFlagSet(Flags, LXSS_EXPORT_DISTRO_FLAGS_XZIP));
+            const auto* formatArgs = useGzip ? LXSS_BSDTAR_CREATE_ARGS_GZIP : LXSS_BSDTAR_CREATE_ARGS_XZIP;
             const auto commandLine = std::format("{} -C {}{}", LXSS_BSDTAR_PATH, LXSS_ROOTFS_MOUNT, formatArgs);
 
             const auto elfContext = _RunElfBinary(
@@ -1258,6 +1249,10 @@ HRESULT LxssUserSessionImpl::ExportDistribution(_In_opt_ LPCGUID DistroGuid, _In
 
             const auto exitStatus = _GetElfExitStatus(elfContext);
             THROW_HR_IF(WSL_E_EXPORT_FAILED, exitStatus != 0);
+        }
+        else
+        {
+            _ExportWsl1RootfsToFile(configuration, FileHandle, clientProcess.get());
         }
 
         result = S_OK;
@@ -2021,13 +2016,17 @@ HRESULT LxssUserSessionImpl::SetVersion(_In_ LPCGUID DistroGuid, _In_ ULONG Vers
         else
         {
             // The legacy distribution does not support VM mode.
-            RETURN_HR_IF(WSL_E_VM_MODE_NOT_SUPPORTED, (configuration.Version == LXSS_DISTRO_VERSION_LEGACY));
+            if (configuration.Version == LXSS_DISTRO_VERSION_LEGACY)
+            {
+                THROW_HR_WITH_USER_ERROR(
+                    WSL_E_VM_MODE_NOT_SUPPORTED, wsl::shared::Localization::MessageWsl1LegacyRecovery(configuration.Name));
+            }
 
             RETURN_HR_IF(WSL_E_VM_MODE_INVALID_STATE, WI_IsFlagSet(configuration.Flags, LXSS_DISTRO_FLAGS_VM_MODE));
         }
 
-        // Conversion is not possible if the lxcore driver is not present.
-        RETURN_HR_IF(WSL_E_WSL1_NOT_SUPPORTED, !g_lxcoreInitialized);
+        // Only conversion to WSL1 needs the lxcore driver.
+        RETURN_HR_IF(WSL_E_WSL1_NOT_SUPPORTED, Version == LXSS_WSL_VERSION_1 && !g_lxcoreInitialized);
 
         // Add the distribution to the list of converting distributions.
         pidTerminations = _ConversionBegin(configuration.DistroId, LxssDistributionStateConverting);
@@ -2062,6 +2061,7 @@ HRESULT LxssUserSessionImpl::SetVersion(_In_ LPCGUID DistroGuid, _In_ ULONG Vers
     try
     {
         ULONG deleteFlags = 0;
+        ULONG successDeleteFlags = 0;
         wil::unique_handle userToken = wsl::windows::common::security::GetUserToken(TokenImpersonation);
         auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
             auto runAsUser = wil::impersonate_token(userToken.get());
@@ -2182,7 +2182,7 @@ HRESULT LxssUserSessionImpl::SetVersion(_In_ LPCGUID DistroGuid, _In_ ULONG Vers
             THROW_HR_IF(WSL_E_IMPORT_FAILED, exitStatus != 0);
 
             // Import from the vhd was successful.
-            deleteFlags = LXSS_DELETE_DISTRO_FLAGS_VHD | LXSS_DELETE_DISTRO_FLAGS_WSLG_SHORTCUTS;
+            successDeleteFlags = LXSS_DELETE_DISTRO_FLAGS_VHD | LXSS_DELETE_DISTRO_FLAGS_WSLG_SHORTCUTS;
             WI_ClearFlag(newFlags, LXSS_DISTRO_FLAGS_VM_MODE);
         }
         else
@@ -2207,53 +2207,48 @@ HRESULT LxssUserSessionImpl::SetVersion(_In_ LPCGUID DistroGuid, _In_ ULONG Vers
 
             // Create a process in the utility VM to expand the tar file from a socket.
             LXSS_VM_MODE_SETUP_CONTEXT vmContext{};
-            bool setVersionDebug{};
             {
                 std::lock_guard lock(m_instanceLock);
                 vmContext = _RunUtilityVmSetup(configuration, LxMiniInitMessageImport, 0, true);
-                setVersionDebug = m_utilityVm->GetConfig().SetVersionDebug;
             }
-
-            auto wsl1Pipe = wsl::windows::common::wslutil::OpenAnonymousPipe(LX_RELAY_BUFFER_SIZE, true, true);
 
             wsl::windows::common::relay::ScopedMultiRelay stdErrRelay(
-                std::vector<HANDLE>{wsl1Pipe.first.get(), reinterpret_cast<HANDLE>(vmContext.errorSocket.get())}, onTarOutput);
+                std::vector<HANDLE>{reinterpret_cast<HANDLE>(vmContext.errorSocket.get())},
+                [&](size_t, const gsl::span<gsl::byte>& Content) { onTarOutput(1, Content); });
 
-            // Add mounts for the rootfs and tools.
-            auto mounts = _CreateSetupMounts(configuration);
-
-            if (setVersionDebug)
-            {
-                commandLine += " -vv --totals";
-            }
-
-            // Run the bsdtar elf binary to create the tar file using the socket as stdout.
-            commandLine += " -C " LXSS_ROOTFS_MOUNT LXSS_BSDTAR_CREATE_ARGS;
-            auto elfContext = _RunElfBinary(
-                commandLine.c_str(),
-                configuration.BasePath.c_str(),
-                clientProcess.get(),
-                nullptr,
-                reinterpret_cast<HANDLE>(vmContext.tarSocket.get()),
-                wsl1Pipe.second.get(),
-                mounts.data(),
-                static_cast<ULONG>(mounts.size()));
-
-            wsl1Pipe.second.reset();
-
-            LONG exitStatus = _GetElfExitStatus(elfContext);
-            THROW_HR_IF(WSL_E_IMPORT_FAILED, exitStatus != 0);
+            _ExportWsl1Rootfs(
+                configuration,
+                [&](std::span<const std::byte> Data) {
+                    wsl::windows::common::socket::Send(
+                        vmContext.tarSocket.get(), gsl::span<const gsl::byte>(Data.data(), Data.size()), clientProcess.get());
+                },
+                clientProcess.get());
 
             // Close the socket now that all data has been written.
             vmContext.tarSocket.reset();
 
             // Wait for the utility VM to finish expanding the tar and ensure that
             // the export was successful.
-            auto* channel = dynamic_cast<WslCoreInstance::WslCorePort*>(vmContext.instance->GetInitPort().get());
+            auto& channel = dynamic_cast<WslCoreInstance::WslCorePort*>(vmContext.instance->GetInitPort().get())->GetChannel();
+            auto exitEvents = channel.GetExitEvents();
+            if (clientProcess)
+            {
+                exitEvents.push_back(clientProcess.get());
+            }
+
+            auto previousExitEvents = channel.SetExitEvents(std::move(exitEvents));
+            auto restoreExitEvents = wil::scope_exit([&] { channel.SetExitEvents(std::move(previousExitEvents)); });
 
             gsl::span<gsl::byte> span;
-            const auto& message = channel->GetChannel().ReceiveMessage<LX_MINI_INIT_IMPORT_RESULT>(&span);
+            const auto& message = channel.ReceiveMessage<LX_MINI_INIT_IMPORT_RESULT>(&span);
             THROW_HR_IF(E_FAIL, (message.Result != 0));
+
+            if (clientProcess)
+            {
+                const auto waitResult = WaitForSingleObject(clientProcess.get(), 0);
+                THROW_LAST_ERROR_IF(waitResult == WAIT_FAILED);
+                THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_CANCELLED), waitResult == WAIT_OBJECT_0);
+            }
 
             if (message.FlavorIndex > 0)
             {
@@ -2268,12 +2263,13 @@ HRESULT LxssUserSessionImpl::SetVersion(_In_ LPCGUID DistroGuid, _In_ ULONG Vers
             }
 
             // Operation was successful.
-            deleteFlags = LXSS_DELETE_DISTRO_FLAGS_ROOTFS;
+            successDeleteFlags = LXSS_DELETE_DISTRO_FLAGS_ROOTFS;
             WI_SetFlag(newFlags, LXSS_DISTRO_FLAGS_VM_MODE);
         }
 
         // Record the new distribution state.
         registration.Write(Property::Flags, newFlags);
+        deleteFlags = successDeleteFlags;
 
         result = S_OK;
     }
@@ -3469,6 +3465,66 @@ void LxssUserSessionImpl::_EnsureNotLocked(_In_ LPCGUID DistroGuid, const std::s
         location.function_name(),
         location.file_name(),
         location.line());
+}
+
+void LxssUserSessionImpl::_ExportWsl1Rootfs(
+    _In_ const LXSS_DISTRO_CONFIGURATION& Configuration, _In_ const std::function<void(std::span<const std::byte>)>& Write, _In_opt_ HANDLE ClientProcess)
+{
+    const auto userToken = wsl::windows::common::security::GetUserToken(TokenImpersonation);
+    auto runAsUser = wil::impersonate_token(userToken.get());
+    Wsl1Export::ExportRootfs(Configuration.BasePath / LXSS_ROOTFS_DIRECTORY, Configuration.Version, Write, ClientProcess);
+}
+
+void LxssUserSessionImpl::_ExportWsl1RootfsToFile(_In_ const LXSS_DISTRO_CONFIGURATION& Configuration, _In_ HANDLE FileHandle, _In_opt_ HANDLE ClientProcess)
+{
+    wil::unique_handle exportingThread;
+    THROW_IF_WIN32_BOOL_FALSE(
+        DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &exportingThread, THREAD_TERMINATE, FALSE, 0));
+    const wil::unique_event completed(wil::EventOptions::ManualReset);
+    std::thread cancellationThread;
+    auto stopCancellation = wil::scope_exit([&] {
+        completed.SetEvent();
+        if (cancellationThread.joinable())
+        {
+            cancellationThread.join();
+        }
+    });
+
+    if (ClientProcess != nullptr)
+    {
+        cancellationThread = std::thread([&] {
+            const HANDLE events[]{completed.get(), ClientProcess};
+            if (WaitForMultipleObjects(ARRAYSIZE(events), events, FALSE, INFINITE) == WAIT_OBJECT_0 + 1)
+            {
+                // Synchronous output handles can block in WriteFile before overlapped waiting begins.
+                // Retry cancellation to cover the race with a synchronous operation starting.
+                do
+                {
+                    LOG_LAST_ERROR_IF(!CancelSynchronousIo(exportingThread.get()) && GetLastError() != ERROR_NOT_FOUND);
+                } while (WaitForSingleObject(completed.get(), 10) == WAIT_TIMEOUT);
+            }
+        });
+    }
+
+    const wil::unique_event writeEvent(wil::EventOptions::ManualReset);
+    OVERLAPPED overlapped{};
+    overlapped.hEvent = writeEvent.get();
+    overlapped.Offset = MAXDWORD;
+    overlapped.OffsetHigh = MAXDWORD;
+    std::vector<HANDLE> exitHandles;
+    if (ClientProcess != nullptr)
+    {
+        exitHandles.push_back(ClientProcess);
+    }
+
+    _ExportWsl1Rootfs(
+        Configuration,
+        [&](std::span<const std::byte> Data) {
+            const auto written = wsl::windows::common::relay::InterruptableWrite(
+                FileHandle, gsl::span<const gsl::byte>(Data.data(), Data.size()), exitHandles, &overlapped);
+            THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_WRITE_FAULT), written != Data.size());
+        },
+        ClientProcess);
 }
 
 _Requires_exclusive_lock_held_(m_instanceLock)

@@ -126,7 +126,8 @@ class UnitTests
 
         // Validate that the file is a valid tar
         {
-            auto [out, err] = LxsstuLaunchWslAndCaptureOutput(std::format(L"bash -c 'tar tf {} | grep -iF /root/.bashrc'", tarPath));
+            auto [out, err] = LxsstuLaunchWslAndCaptureOutput(
+                std::format(L"bash -c 'tar --warning=no-unknown-keyword -tf {} | grep -iF /root/.bashrc'", tarPath));
             VERIFY_ARE_EQUAL(out, L"./root/.bashrc\n");
             VERIFY_ARE_EQUAL(err, L"");
         }
@@ -179,6 +180,56 @@ class UnitTests
 
         VerifyInvalidUsage(std::format(L"--export {} {} --format tar.gz --format tar.xz", LXSS_DISTRO_NAME_TEST_L, tarPath));
         VerifyInvalidUsage(std::format(L"--export {} {} --format tar.xz --vhd", LXSS_DISTRO_NAME_TEST_L, tarPath));
+    }
+
+    WSL1_TEST_METHOD(ExportWsl1CancelsBlockedSynchronousOutput)
+    {
+        constexpr DWORD pipeSize = 4096;
+        auto [readPipe, writePipe] = wsl::windows::common::wslutil::OpenAnonymousPipe(pipeSize, false, false);
+        VERIFY_IS_TRUE(SetHandleInformation(writePipe.get(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT));
+
+        const auto commandLine = LxssGenerateWslCommandLine(std::format(L"--export {} -", LXSS_DISTRO_NAME_TEST_L).c_str());
+        wsl::windows::common::SubProcess exporter(nullptr, commandLine.c_str());
+        exporter.SetStdHandles(nullptr, writePipe.get(), nullptr);
+        auto process = exporter.Start();
+        writePipe.reset();
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
+            readPipe.reset();
+            if (WaitForSingleObject(process.get(), 0) == WAIT_TIMEOUT)
+            {
+                LOG_IF_WIN32_BOOL_FALSE(TerminateProcess(process.get(), ERROR_CANCELLED));
+            }
+        });
+
+        wsl::shared::retry::RetryWithTimeout<void>(
+            [&] {
+                DWORD available{};
+                THROW_IF_WIN32_BOOL_FALSE(PeekNamedPipe(readPipe.get(), nullptr, 0, nullptr, &available, nullptr));
+                THROW_HR_IF(E_ABORT, available < pipeSize);
+            },
+            std::chrono::milliseconds(10),
+            std::chrono::seconds(10));
+
+        wsl::windows::common::SvcComm service;
+        auto getState = [&] {
+            for (const auto& entry : service.EnumerateDistributions())
+            {
+                if (std::wstring_view(entry.DistroName) == LXSS_DISTRO_NAME_TEST_L)
+                {
+                    return entry.State;
+                }
+            }
+
+            THROW_HR(E_UNEXPECTED);
+        };
+
+        VERIFY_ARE_EQUAL(LxssDistributionStateExporting, getState());
+        VERIFY_IS_TRUE(TerminateProcess(process.get(), ERROR_CANCELLED));
+        VERIFY_ARE_EQUAL(WAIT_OBJECT_0, WaitForSingleObject(process.get(), 5000));
+
+        // Keep the reader open: closing it would unblock the exporter independently of cancellation.
+        wsl::shared::retry::RetryWithTimeout<void>(
+            [&] { THROW_HR_IF(E_ABORT, getState() != LxssDistributionStateInstalled); }, std::chrono::milliseconds(10), std::chrono::seconds(10));
     }
 
     WSL2_TEST_METHOD(SystemdSafeMode)
@@ -1786,6 +1837,69 @@ class UnitTests
         VerifyInvalidUsage(L"--manage --move .");
     }
 
+    WSL2_TEST_METHOD(Wsl1UnavailableGuidance)
+    {
+        WINDOWS_11_TEST_ONLY();
+        if (wsl::windows::common::helpers::IsWslOptionalComponentPresent())
+        {
+            LogSkipped("Requires the WSL1 optional component to be absent.");
+            return;
+        }
+
+        const auto lxssKey = wsl::windows::common::registry::OpenLxssUserKey();
+        GUID distroId{};
+        VERIFY_SUCCEEDED(CoCreateGuid(&distroId));
+        const auto distroKeyName = wsl::shared::string::GuidToString<wchar_t>(distroId);
+        const auto distroKey = wsl::windows::common::registry::CreateKey(lxssKey.get(), distroKeyName.c_str());
+        auto cleanup = wil::scope_exit_log(
+            WI_DIAGNOSTICS_INFO, [&] { wsl::windows::common::registry::DeleteKey(lxssKey.get(), distroKeyName.c_str()); });
+
+        const wsl::windows::common::filesystem::StagingDirectory basePath(std::filesystem::temp_directory_path());
+        wsl::windows::common::registry::WriteString(distroKey.get(), nullptr, L"BasePath", basePath.Path().c_str());
+        wsl::windows::common::registry::WriteString(distroKey.get(), nullptr, L"DistributionName", L"WSL1 Recovery Test");
+        wsl::windows::common::registry::WriteDword(distroKey.get(), nullptr, L"State", LxssDistributionStateInstalled);
+        wsl::windows::common::registry::WriteDword(distroKey.get(), nullptr, L"Flags", 0);
+
+        for (ULONG version : {LXSS_DISTRO_VERSION_LEGACY, LXSS_DISTRO_VERSION_1, LXSS_DISTRO_VERSION_2})
+        {
+            wsl::windows::common::registry::WriteDword(distroKey.get(), nullptr, L"Version", version);
+            const auto recovery =
+                version == LXSS_DISTRO_VERSION_LEGACY
+                    ? L"This legacy distribution cannot be converted in place. Export it, then import the archive "
+                      L"as a new WSL2 distribution using a new distribution name and installation directory. For example:\r\n"
+                      L"wsl.exe --export \"WSL1 Recovery Test\" \"distribution.tar\"\r\n"
+                      L"wsl.exe --import \"RecoveredDistro\" \".\\RecoveredDistro\" \"distribution.tar\" --version 2"
+                    : L"Please run 'wsl.exe --set-version \"WSL1 Recovery Test\" 2' to upgrade to WSL2.";
+            ValidateErrorMessage(
+                std::format(L"--distribution-id {}", distroKeyName),
+                std::wstring(L"WSL1 is unavailable on this system. Use WSL2 instead.\r\n") + recovery,
+                L"Wsl/Service/CreateInstance/WSL_E_WSL1_NOT_SUPPORTED");
+
+            if (version == LXSS_DISTRO_VERSION_LEGACY)
+            {
+                const auto [output, error] = LxsstuLaunchWslAndCaptureOutput(L"--set-version \"WSL1 Recovery Test\" 2", -1);
+                VERIFY_ARE_EQUAL(
+                    L"For information on key differences with WSL 2 please visit https://aka.ms/wsl2\r\n" +
+                        FormatErrorMessage(recovery, L"Wsl/Service/WSL_E_VM_MODE_NOT_SUPPORTED"),
+                    output);
+                VERIFY_ARE_EQUAL(L"", error);
+            }
+
+            for (const auto* format : {L"tar.gz", L"tar.xz"})
+            {
+                ValidateErrorMessage(
+                    std::format(L"--export \"WSL1 Recovery Test\" \"{}\\export.tar\" --format {}", basePath.Path().c_str(), format),
+                    L"Compressed export is unavailable for this WSL1 distribution.\r\n"
+                    L"Export an uncompressed tar archive instead:\r\n"
+                    L"wsl.exe --export \"WSL1 Recovery Test\" \"distribution.tar\"",
+                    L"Wsl/Service/WSL_E_WSL1_NOT_SUPPORTED");
+            }
+        }
+
+        ValidateErrorMessage(
+            L"--set-default-version 1", L"WSL1 is unavailable on this system. Use WSL2 instead.", L"Wsl/WSL_E_WSL1_NOT_SUPPORTED");
+    }
+
     TEST_METHOD(CommandLineParsing)
     {
         VerifyOutput(L"echo -n \\\"", L"\"");
@@ -3130,7 +3244,7 @@ Usage:
             wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(L"--set-version test_distro " + originalVersion); });
 
         // Convert the test distribution to the target version and back to the original.
-        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--set-version test_distro " + targetVersion), 0u);
+        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--set-version \"test_distro\" " + targetVersion), 0u);
         ValidateDistributionShortcut(LXSS_DISTRO_NAME_TEST_L, nullptr);
         ValidateDistributionTerminalProfile(LXSS_DISTRO_NAME_TEST_L, true);
 

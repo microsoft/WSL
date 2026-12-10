@@ -12,7 +12,9 @@ add_compile_definitions(INLINE_TEST_METHOD_MARKUP)
 
 add_library(wsltests SHARED ${SOURCES} ${HEADERS})
 
-target_sources(wsltests PRIVATE HcsVirtualMachineBackendTests.cpp)
+target_sources(wsltests PRIVATE
+    HcsVirtualMachineBackendTests.cpp
+    ${CMAKE_SOURCE_DIR}/src/windows/service/exe/Wsl1Export.cpp)
 add_dependencies(wsltests initramfs)
 
 add_custom_command(
@@ -29,10 +31,13 @@ target_include_directories(wsltests PRIVATE
     ${CMAKE_BINARY_DIR}/src/windows/WslcSDK/winrt/${TARGET_PLATFORM}/${CMAKE_BUILD_TYPE})
 set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/wsl/NetworkTests.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
     ${CMAKE_SOURCE_DIR}/src/windows/service/exe)
+set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/wsl/Wsl1ExportTests.cpp APPEND PROPERTY INCLUDE_DIRECTORIES
+    ${CMAKE_SOURCE_DIR}/src/windows/service/exe)
 target_link_directories(wsltests PRIVATE ${BIN})
 target_precompile_headers(wsltests REUSE_FROM common)
 target_link_libraries(wsltests
                       common
+                      archive_static
                       wslclib
                       wslcsdk
                       ${TAEF_LINK_LIBRARIES}
