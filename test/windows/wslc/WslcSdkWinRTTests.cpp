@@ -249,7 +249,6 @@ class WslcSdkWinRtTests
 
     void VerifyUnloadFromCallback(bool releaseContainer)
     {
-        constexpr DWORD c_completionTimeoutMs = 2 * 60 * 1000;
         const auto clientPath = std::filesystem::path(wil::GetModuleFileNameW<std::wstring>(wil::GetModuleInstanceHandle())).parent_path() /
                                 L"wslcsdkunload.exe";
         const auto ownerKind = releaseContainer ? L"container" : L"process";
@@ -281,7 +280,7 @@ class WslcSdkWinRtTests
 
         wsl::windows::common::SubProcess client(clientPath.c_str(), commandLine.c_str());
         client.SetJobObject(job.get());
-        const auto result = client.RunAndCaptureOutput(c_completionTimeoutMs);
+        const auto result = client.RunAndCaptureOutput();
         LogInfo("SDK unload client (%ls): %ls%ls", ownerKind, result.Stdout.c_str(), result.Stderr.c_str());
         VERIFY_ARE_EQUAL(0u, result.ExitCode);
     }

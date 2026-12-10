@@ -70,6 +70,7 @@ set(SOURCES
     WslTelemetry.cpp
     wslutil.cpp
     install.cpp
+    InstallGuard.cpp
     wslc/WSLCProxy.cpp
     wslc/settings/WSLCUserSettings.cpp
     notifications.cpp)
@@ -77,6 +78,7 @@ set(SOURCES
 set(HEADERS
     ../../../generated/Localization.h
     APICompat.h
+    AsyncExecution.h
     ../inc/docker_schema.h
     ../inc/wslc_schema.h
     ../inc/lxssbusclient.h
@@ -135,6 +137,7 @@ set(HEADERS
     wslc/cli/TableData.h
     wslc/cli/TableRenderer.h
     INetworkingEngine.h
+    InstallGuard.h
     interop.hpp
     HandleIO.h
     LxssHttpProxy.h
@@ -155,6 +158,7 @@ set(HEADERS
     Stringify.h
     SubProcess.h
     svccomm.hpp
+    ThreadPool.h
     timestamp.hpp
     VTSupport.h
     WindowsUpdateIntegration.h

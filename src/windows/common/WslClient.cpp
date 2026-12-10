@@ -1479,20 +1479,27 @@ int RunDebugShell()
     ExecutionContext context(Context::DebugShell);
 
     auto token = wil::open_current_access_token();
-    auto tokenInfo = wil::get_token_information<TOKEN_USER>(token.get());
-    auto pipePath = wsl::windows::common::wslutil::GetDebugShellPipeName(tokenInfo->User.Sid);
-    wil::unique_hfile pipe{CreateFileW(pipePath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr)};
-
-    if (!pipe)
+    wil::unique_hfile pipe;
+    try
     {
-        auto error = GetLastError();
-        if (error == ERROR_ACCESS_DENIED && !wsl::windows::common::security::IsTokenElevated(token.get()))
+        auto tokenInfo = wil::get_token_information<TOKEN_USER>(token.get());
+        auto pipePath = wsl::windows::common::wslutil::GetDebugShellPipeName(tokenInfo->User.Sid);
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), pipePath.empty());
+
+        pipe.reset(CreateFileW(
+            pipePath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr));
+        THROW_LAST_ERROR_IF(!pipe);
+    }
+    catch (...)
+    {
+        const auto hr = wil::ResultFromCaughtException();
+        if (hr == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED) && !wsl::windows::common::security::IsTokenElevated(token.get()))
         {
             wsl::windows::common::wslutil::PrintMessage(wsl::shared::Localization::MessageAdministratorAccessRequiredForDebugShell());
             return 1;
         }
         else if (
-            error == ERROR_FILE_NOT_FOUND &&
+            hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) &&
             !wsl::windows::policies::IsFeatureAllowed(wsl::windows::policies::OpenPoliciesKey().get(), wsl::windows::policies::c_allowDebugShellUserSetting))
         {
             wsl::windows::common::wslutil::PrintMessage(wsl::shared::Localization::MessageDebugShellDisabled());
@@ -1500,7 +1507,7 @@ int RunDebugShell()
         }
         else
         {
-            THROW_WIN32(error);
+            throw;
         }
     }
 

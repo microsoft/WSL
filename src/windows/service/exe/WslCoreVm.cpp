@@ -303,15 +303,19 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
 
             WSL_LOG("DMESG collector created");
 
-            if (m_vmConfig.EnableDebugShell)
-            {
-                m_debugShellPipe = wsl::windows::common::wslutil::GetDebugShellPipeName(&m_userSid.Sid);
-            }
-
             // Initialize the guest telemetry logger.
             m_gnsTelemetryLogger = GuestTelemetryLogger::Create(VmId, m_vmExitEvent);
         }
         CATCH_LOG()
+    }
+
+    if (m_vmConfig.EnableDebugShell)
+    {
+        auto exitLock = m_exitCallbackLock.lock_exclusive();
+
+        m_debugShellKey = registry::OpenOrCreateDebugShellKey();
+        registry::DeleteValue(m_debugShellKey.get(), wslutil::SidToString(&m_userSid.Sid).get());
+        m_debugShellPipe = wslutil::CreateDebugShellPipeName();
     }
 
     if (m_vmConfig.EnableDebugConsole)
@@ -386,6 +390,13 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
     {
         SlowOperationWatcher slowOperation{"HcsStartSystem"};
         m_backend->Start();
+
+        // Only publish the debug shell pipe name once the VM has successfully started.
+        auto exitLock = m_exitCallbackLock.lock_exclusive();
+        if (m_debugShellKey && !m_terminationInformation)
+        {
+            registry::WriteString(m_debugShellKey.get(), nullptr, wslutil::SidToString(&m_userSid.Sid).get(), m_debugShellPipe.c_str());
+        }
     }
     catch (...)
     {
@@ -782,6 +793,7 @@ WslCoreVm::~WslCoreVm() noexcept
     {
         auto exitLock = m_exitCallbackLock.lock_exclusive();
         m_onExit = nullptr;
+        UnpublishDebugShellPipe();
 
         // Signal that the vm is terminating
         // N.B. This might have already been signaled if the VM exited abnormally.
@@ -1399,8 +1411,7 @@ VmCreateRequest WslCoreVm::GenerateBackendRequest(const GUID& VmId)
     request.Memory.AllowOvercommit = VmFeatureRequest::Required;
     request.Memory.DeferredCommit = VmFeatureRequest::Required;
     request.Memory.ColdDiscard = VmFeatureRequest::Required;
-    const auto backendCapabilities = QueryVirtualMachineBackendCapabilities(BackendKind::Hcs);
-    if (backendCapabilities.Features.test(static_cast<size_t>(VmFeature::SmallPageMemory)))
+    if (m_vmConfig.MemoryPageSize == wsl::core::MemoryPageSize::Small)
     {
         request.Memory.SmallPageBacking = VmFeatureRequest::Required;
         request.Memory.FaultClusterSizeShift = 4;
@@ -2008,6 +2019,17 @@ std::tuple<std::wstring, std::wstring, std::wstring> WslCoreVm::AddVirtioFsShare
     return {address.Tag, childName, share->EffectiveHostPath.native()};
 }
 
+void WslCoreVm::UnpublishDebugShellPipe() noexcept
+try
+{
+    if (m_debugShellKey)
+    {
+        registry::DeleteValue(m_debugShellKey.get(), wslutil::SidToString(&m_userSid.Sid).get());
+        m_debugShellKey.reset();
+    }
+}
+CATCH_LOG()
+
 void WslCoreVm::OnExit(const VmTerminationInformation& Termination)
 {
     // Indicate that the VM has exited and wake any waiting threads. The backend owns and drains the
@@ -2016,6 +2038,7 @@ void WslCoreVm::OnExit(const VmTerminationInformation& Termination)
     {
         auto exitLock = m_exitCallbackLock.lock_exclusive();
         m_terminationInformation = Termination;
+        UnpublishDebugShellPipe();
         m_vmExitEvent.SetEvent();
         if (Termination.Reason == VmTerminationReason::Crashed)
         {

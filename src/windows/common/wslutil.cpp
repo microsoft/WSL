@@ -379,9 +379,8 @@ std::regex BuildImageReferenceRegex()
     return std::regex("^" + capture(namePat) + optional(":" + capture(tag)) + optional("@" + capture(digest)) + "$");
 }
 
-void ThrowIfGitHubRateLimited(const winrt::Windows::Web::Http::HttpResponseMessage& response)
+void ThrowIfGitHubRateLimited(winrt::Windows::Web::Http::HttpStatusCode statusCode)
 {
-    const auto statusCode = response.StatusCode();
     if (statusCode != winrt::Windows::Web::Http::HttpStatusCode::Forbidden && statusCode != winrt::Windows::Web::Http::HttpStatusCode::TooManyRequests)
     {
         return;
@@ -390,6 +389,11 @@ void ThrowIfGitHubRateLimited(const winrt::Windows::Web::Http::HttpResponseMessa
     WSL_LOG("GitHubRateLimited", TraceLoggingValue(static_cast<uint32_t>(statusCode), "statusCode"));
 
     THROW_HR_WITH_USER_ERROR(WSL_E_GITHUB_RATE_LIMITED, Localization::MessageGitHubRateLimited());
+}
+
+void ThrowIfGitHubRateLimited(const winrt::Windows::Web::Http::HttpResponseMessage& response)
+{
+    ThrowIfGitHubRateLimited(response.StatusCode());
 }
 
 } // namespace
@@ -555,6 +559,24 @@ std::wstring wsl::windows::common::wslutil::DownloadFileImpl(
     deleteFileOnFailure.release();
 
     return filePath;
+}
+
+std::wstring wsl::windows::common::wslutil::DownloadGitHubReleaseAsset(const GitHubReleaseAsset& Asset, bool reportProgress)
+{
+    try
+    {
+        return DownloadFile(Asset.url, Asset.name, reportProgress);
+    }
+    catch (...)
+    {
+        const auto result = wil::ResultFromCaughtException();
+        if (FAILED(result) && HRESULT_FACILITY(result) == FACILITY_HTTP)
+        {
+            ThrowIfGitHubRateLimited(static_cast<winrt::Windows::Web::Http::HttpStatusCode>(HRESULT_CODE(result)));
+        }
+
+        throw;
+    }
 }
 
 [[nodiscard]] HANDLE wsl::windows::common::wslutil::DuplicateHandle(_In_ HANDLE Handle, _In_ std::optional<DWORD> DesiredAccess, _In_ BOOL InheritHandle)
@@ -735,7 +757,23 @@ std::optional<COMErrorInfo> wsl::windows::common::wslutil::GetCOMErrorInfo()
 
 std::wstring wsl::windows::common::wslutil::GetDebugShellPipeName(_In_ PSID Sid)
 {
-    return ConstructPipePath(std::wstring(L"wsl_debugshell_") + SidToString(Sid).get());
+    const auto parent = registry::OpenLxssMachineKey();
+    const auto [key, hr] = registry::OpenKeyNoThrow(parent.get(), registry::c_debugShellKey, KEY_QUERY_VALUE);
+    if (hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+    {
+        return {};
+    }
+
+    THROW_IF_FAILED(hr);
+    return registry::ReadString(key.get(), nullptr, SidToString(Sid).get(), L"");
+}
+
+std::wstring wsl::windows::common::wslutil::CreateDebugShellPipeName()
+{
+    GUID random{};
+    THROW_IF_NTSTATUS_FAILED(BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&random), sizeof(random), BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+
+    return ConstructPipePath(L"wsl_debugshell_" + wsl::shared::string::GuidToString<wchar_t>(random));
 }
 
 DWORD

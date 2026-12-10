@@ -23,6 +23,7 @@ Abstract:
 #include "wslservice.h"
 #include "registry.hpp"
 #include "helpers.hpp"
+#include "hcs.hpp"
 #include "lxinitshared.h"
 #include "svccomm.hpp"
 #include "relay.hpp"
@@ -38,6 +39,8 @@ Abstract:
 #include "retryshared.h"
 #include "RingBuffer.h"
 #include "socket.hpp"
+#include "HcsVirtualMachineBackend.h"
+#include "VirtualMachineBackendTestHelpers.h"
 
 #define LXSST_TEST_USERNAME L"kerneltest"
 
@@ -274,6 +277,10 @@ class UnitTests
 
         // Validate that console-getty.service is masked (tty devices are shared at VM level across distros).
         std::tie(out, err) = LxsstuLaunchWslAndCaptureOutput(L"systemctl show -p LoadState console-getty.service");
+        VERIFY_ARE_EQUAL(out, L"LoadState=masked\n");
+
+        // Validate that systemd-timesyncd.service is masked.
+        std::tie(out, err) = LxsstuLaunchWslAndCaptureOutput(L"systemctl show -p LoadState systemd-timesyncd.service");
         VERIFY_ARE_EQUAL(out, L"LoadState=masked\n");
     }
 
@@ -1570,6 +1577,12 @@ class UnitTests
         THROW_LAST_ERROR_IF(!SetEnvironmentVariable(L"WSLENV", L"Empty/u"));
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"[ -z ${Empty+x} ]"), (DWORD)1);
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"[ -z ${SanityCheck+x} ]"), (DWORD)0);
+
+        const ScopedEnvVariable inherited(L"WSLENV_CASE_TEST", L"inherited");
+        VerifyOutput(L"-e env WSLENV=wslenv_case_test/w wslenv_case_test= cmd.exe /d /c set WSLENV_CASE_TEST", L"", 1);
+        VerifyOutput(
+            L"-e env WSLENV=wslenv_case_test/w wslenv_case_test=updated cmd.exe /d /c set WSLENV_CASE_TEST",
+            L"WSLENV_CASE_TEST=updated\r\n");
     }
 
     static void ValidateErrorMessage(
@@ -2719,6 +2732,29 @@ Usage:
         auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"nproc --all");
         VERIFY_ARE_EQUAL(L"1\n", output);
         VERIFY_ARE_EQUAL(L"", warnings);
+    }
+
+    WSL2_TEST_METHOD(MemoryPageSize)
+    {
+        const bool smallPagesSupported = wsl::windows::common::hcs::IsSmallPageMemorySupported();
+
+        for (const auto& setting :
+             {L"", L"memoryPageSize=small", L"memoryPageSize=medium", L"memoryPageSize=large", L"memoryPageSize=invalid"})
+        {
+            WslConfigChange config(LxssGenerateTestConfig() + L"\n[experimental]\n" + setting);
+            const auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"cat /proc/cmdline");
+            const int expectedOrder = std::wstring_view(setting) == L"memoryPageSize=medium" || !smallPagesSupported ? 9 : 5;
+            VERIFY_IS_TRUE(output.find(std::format(L"page_reporting.page_reporting_order={}", expectedOrder)) != std::wstring::npos);
+            if (std::wstring_view(setting) == L"memoryPageSize=large" || std::wstring_view(setting) == L"memoryPageSize=invalid" ||
+                (std::wstring_view(setting) == L"memoryPageSize=small" && !smallPagesSupported))
+            {
+                VERIFY_IS_TRUE(warnings.find(L"memoryPageSize") != std::wstring::npos);
+            }
+            else
+            {
+                VERIFY_ARE_EQUAL(L"", warnings);
+            }
+        }
     }
 
     WSL2_TEST_METHOD(DmesgCollection)
@@ -9318,6 +9354,55 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_ARE_EQUAL(exists, std::wstring(L"no"));
     }
 
+    WSL2_TEST_METHOD(RegisterDeviceHostRejectsMismatchedPid)
+    {
+        SKIP_TEST_ARM64();
+
+        struct MockDeviceHost
+            : Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IVmDeviceHost, ICallingProcessInfo>
+        {
+            IFACEMETHOD(OpenCallerProcessHandle)(DWORD DesiredAccess, HANDLE* CallerProcessHandle) override
+            {
+                *CallerProcessHandle = OpenProcess(DesiredAccess, FALSE, GetCurrentProcessId());
+                RETURN_LAST_ERROR_IF(!*CallerProcessHandle);
+                m_callerProcessOpened = true;
+                return S_OK;
+            }
+
+            IFACEMETHOD(GetDeviceInstance)(REFGUID, REFGUID, IUnknown** DeviceInstance) override
+            {
+                *DeviceInstance = nullptr;
+                return E_NOTIMPL;
+            }
+
+            bool m_callerProcessOpened = false;
+        };
+
+        const auto request = VirtualMachineBackendTestHelpers::CreateRunnableRequest();
+        const auto backend = HcsVirtualMachineBackend::Create(request);
+        const auto vmId = wsl::shared::string::GuidToString<wchar_t>(request.Identity.VmId, wsl::shared::string::GuidToStringFlags::None);
+
+        const auto proxy =
+            wil::MakeOrThrow<DeviceHostProxy>(vmId, wsl::windows::common::hcs::GetRuntimeId(backend->GetComputeSystemHandle()));
+
+        const auto host = wil::MakeOrThrow<MockDeviceHost>();
+
+        // CoSwitchCallContext returns borrowed pointers without adding a reference.
+        IUnknown* previousContext = nullptr;
+        VERIFY_SUCCEEDED(CoSwitchCallContext(static_cast<ICallingProcessInfo*>(host.Get()), &previousContext));
+
+        auto restoreContext = wil::scope_exit([&]() {
+            IUnknown* context = nullptr;
+            LOG_IF_FAILED(CoSwitchCallContext(previousContext, &context));
+        });
+
+        // N.B. Using 0 because it cannot be the actual's caller's PID.
+        UINT64 ipcSectionHandle = 0;
+        VERIFY_ARE_EQUAL(E_ACCESSDENIED, proxy->RegisterDeviceHost(host.Get(), 0, &ipcSectionHandle));
+        VERIFY_IS_TRUE(host->m_callerProcessOpened);
+        VERIFY_ARE_EQUAL(UINT64{0}, ipcSectionHandle);
+    }
+
     TEST_METHOD(ConsoleState_SetOutputCodePageUtf8)
     {
         // 437 (OEM-US) and 850 (OEM Multilingual) are built-in Windows code pages that are always
@@ -9470,6 +9555,39 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         }
     }
 
+    TEST_METHOD(TokenIntegrityLevelElevation)
+    {
+        using wsl::windows::common::security::GetUserBasicIntegrityLevel;
+        using wsl::windows::common::security::IsIntegrityLevelElevated;
+        using wsl::windows::common::security::IsTokenElevated;
+
+        VERIFY_IS_FALSE(IsIntegrityLevelElevated(SECURITY_MANDATORY_UNTRUSTED_RID));
+        VERIFY_IS_FALSE(IsIntegrityLevelElevated(SECURITY_MANDATORY_LOW_RID));
+        VERIFY_IS_FALSE(IsIntegrityLevelElevated(SECURITY_MANDATORY_MEDIUM_RID));
+        VERIFY_IS_FALSE(IsIntegrityLevelElevated(SECURITY_MANDATORY_MEDIUM_PLUS_RID));
+        VERIFY_IS_TRUE(IsIntegrityLevelElevated(SECURITY_MANDATORY_HIGH_RID));
+        VERIFY_IS_TRUE(IsIntegrityLevelElevated(SECURITY_MANDATORY_SYSTEM_RID));
+        VERIFY_IS_TRUE(IsIntegrityLevelElevated(SECURITY_MANDATORY_PROTECTED_PROCESS_RID));
+
+        const auto token = wil::open_current_access_token(TOKEN_QUERY | TOKEN_DUPLICATE);
+        VERIFY_ARE_EQUAL(IsIntegrityLevelElevated(GetUserBasicIntegrityLevel(token.get())), IsTokenElevated(token.get()));
+
+        wil::unique_handle lowToken;
+        constexpr DWORD access = TOKEN_QUERY | TOKEN_ADJUST_DEFAULT;
+        const auto ok = ::DuplicateTokenEx(token.get(), access, nullptr, SecurityImpersonation, TokenImpersonation, &lowToken);
+        VERIFY_WIN32_BOOL_SUCCEEDED(ok);
+
+        auto [lowSid, lowSidBuffer] =
+            wsl::windows::common::security::CreateSid(SECURITY_MANDATORY_LABEL_AUTHORITY, SECURITY_MANDATORY_LOW_RID);
+        TOKEN_MANDATORY_LABEL label{};
+        label.Label.Attributes = SE_GROUP_INTEGRITY;
+        label.Label.Sid = lowSid;
+        VERIFY_WIN32_BOOL_SUCCEEDED(::SetTokenInformation(lowToken.get(), TokenIntegrityLevel, &label, sizeof(label)));
+
+        VERIFY_ARE_EQUAL(static_cast<DWORD>(SECURITY_MANDATORY_LOW_RID), GetUserBasicIntegrityLevel(lowToken.get()));
+        VERIFY_IS_FALSE(IsTokenElevated(lowToken.get()));
+    }
+
     WSL2_TEST_METHOD(SystemdBootTimeout)
     {
         auto cleanupVm = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { WslShutdown(); });
@@ -9503,17 +9621,66 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_ARE_EQUAL(cgroup, L"0::/non-systemd\n");
     }
 
+    TEST_METHOD(ImportResultTerminalProfileBounds)
+    {
+        wsl::shared::MessageWriter<LX_MINI_INIT_IMPORT_RESULT> message;
+        const std::string profile = R"({"profiles":[]})";
+        message->TerminalProfileSize = static_cast<unsigned int>(profile.size());
+        const auto profileSpan = message.InsertBuffer(message->TerminalProfileIndex, profile.size());
+        std::memcpy(profileSpan.data(), profile.data(), profile.size());
+
+        const auto span = message.Span();
+        const auto readProfile = [&]() {
+            return wsl::shared::string::FromSpan(span, message->TerminalProfileIndex, message->TerminalProfileSize);
+        };
+
+        VERIFY_ARE_EQUAL(profile, std::string{readProfile()});
+
+        const auto profileIndex = message->TerminalProfileIndex;
+        const auto verifyRejected = [&](unsigned int index, unsigned int size) {
+            message->TerminalProfileIndex = index;
+            message->TerminalProfileSize = size;
+            VERIFY_THROWS_SPECIFIC(readProfile(), wil::ResultException, [](const wil::ResultException& e) {
+                return e.GetErrorCode() == E_INVALIDARG;
+            });
+        };
+
+        verifyRejected(static_cast<unsigned int>(span.size() + 1), 0);
+        verifyRejected(static_cast<unsigned int>(span.size()), 1);
+        verifyRejected(profileIndex, static_cast<unsigned int>(span.size() - profileIndex + 1));
+        verifyRejected(std::numeric_limits<unsigned int>::max(), 2);
+        verifyRejected(profileIndex, std::numeric_limits<unsigned int>::max());
+
+        message->TerminalProfileIndex = static_cast<unsigned int>(span.size());
+        message->TerminalProfileSize = 0;
+        VERIFY_IS_TRUE(readProfile().empty());
+    }
+
     TEST_METHOD(WriteInstallLog)
     {
         const auto directory = std::filesystem::current_path() / L"install-log-test";
         VERIFY_IS_TRUE(std::filesystem::create_directory(directory));
         auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(directory); });
 
-        const auto verifyRejected = [](const std::filesystem::path& path) {
+        wil::unique_mutex mutex{wsl::windows::common::install::c_installLogMutexName};
+
+        // Windows mutexes are recursive, so try to lock it in a separate thread to verify that it's not locked.
+        const auto verifyReleased = [&]() {
+            const auto acquired = std::async(std::launch::async, [&]() {
+                                      auto lock = mutex.acquire(nullptr, 1000);
+                                      return static_cast<bool>(lock);
+                                  }).get();
+
+            VERIFY_IS_TRUE(acquired);
+        };
+
+        const auto verifyRejected = [&](const std::filesystem::path& path) {
             VERIFY_THROWS_SPECIFIC(
                 wsl::windows::common::install::WriteInstallLogImpl(path.wstring(), "must not be written"),
                 wil::ResultException,
                 [](const wil::ResultException& e) { return e.GetErrorCode() == E_ACCESSDENIED; });
+
+            verifyReleased();
         };
 
         verifyRejected(directory);
@@ -9522,6 +9689,8 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         const auto target = directory / L"target.txt";
         const auto link = directory / L"log.txt";
         wsl::windows::common::install::WriteInstallLogImpl(target.wstring(), "original content");
+        verifyReleased();
+
         const auto original = ReadFileContent(target.wstring());
         VERIFY_IS_TRUE(original.ends_with(L": original content\n"));
 
@@ -9533,6 +9702,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_WIN32_BOOL_SUCCEEDED(CreateHardLinkW(link.c_str(), target.c_str(), nullptr));
         verifyRejected(link);
         VERIFY_ARE_EQUAL(original, ReadFileContent(target.wstring()));
+        VERIFY_IS_TRUE(std::filesystem::remove(link));
     }
 
     TEST_METHOD(RingBufferDelimitedStrings)
@@ -9724,5 +9894,104 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             cleanup.release();
         }
     }
+
+    WSL2_TEST_METHOD(DebugShellPipeSecurity)
+    {
+        namespace registry = wsl::windows::common::registry;
+        namespace wslutil = wsl::windows::common::wslutil;
+
+        WslKeepAlive keepAlive;
+
+        const auto token = wil::open_current_access_token();
+        VERIFY_IS_TRUE(wsl::windows::common::security::IsTokenElevated(token.get()));
+
+        const auto tokenInfo = wil::get_token_information<TOKEN_USER>(token.get());
+        const auto parent = registry::OpenLxssMachineKey();
+        const auto pipeName = wslutil::GetDebugShellPipeName(tokenInfo->User.Sid);
+        {
+            const auto key = registry::OpenKey(parent.get(), registry::c_debugShellKey, KEY_READ);
+            VERIFY_IS_TRUE(registry::IsKeyVolatile(key.get()));
+            VERIFY_IS_FALSE(pipeName.empty());
+        }
+
+        keepAlive.Reset();
+        WslShutdown();
+        VERIFY_IS_TRUE(wslutil::GetDebugShellPipeName(tokenInfo->User.Sid).empty());
+
+        keepAlive.Set();
+        const auto restartedPipeName = wslutil::GetDebugShellPipeName(tokenInfo->User.Sid);
+        VERIFY_IS_FALSE(restartedPipeName.empty());
+        VERIFY_ARE_NOT_EQUAL(pipeName, restartedPipeName);
+
+        const auto nonElevatedToken = GetNonElevatedToken(TokenImpersonation);
+        VERIFY_IS_FALSE(wsl::windows::common::security::IsTokenElevated(nonElevatedToken.get()));
+
+        wil::unique_handle primaryToken;
+        VERIFY_WIN32_BOOL_SUCCEEDED(
+            DuplicateTokenEx(nonElevatedToken.get(), TOKEN_ALL_ACCESS, nullptr, SecurityImpersonation, TokenPrimary, &primaryToken));
+
+        // Validate that launching the debug shell with a non-elevated token fails and that the registry key is not accessible.
+        const auto [output, error] = LxsstuLaunchWslAndCaptureOutput(L"--debug-shell", 1, nullptr, primaryToken.get());
+        VERIFY_ARE_EQUAL(wsl::shared::Localization::MessageAdministratorAccessRequiredForDebugShell() + L"\r\n", output);
+        VERIFY_IS_TRUE(error.empty());
+
+        const auto impersonate = wil::impersonate_token(nonElevatedToken.get());
+        for (const REGSAM access : std::array<REGSAM, 6>{KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE, KEY_CREATE_SUB_KEY, WRITE_DAC, DELETE})
+        {
+            wil::unique_hkey key;
+            VERIFY_ARE_EQUAL(static_cast<LSTATUS>(ERROR_ACCESS_DENIED), RegOpenKeyExW(parent.get(), registry::c_debugShellKey, 0, access, &key));
+        }
+
+        VERIFY_THROWS_SPECIFIC(wslutil::GetDebugShellPipeName(tokenInfo->User.Sid), wil::ResultException, [](const wil::ResultException& error) {
+            return error.GetErrorCode() == E_ACCESSDENIED;
+        });
+    }
+
+    TEST_METHOD(LinuxMessageLocale)
+    {
+        const auto messageFor = [](std::wstring_view environment) {
+            // With no arguments, wslinfo prints localized usage to stderr, revealing which locale the guest selected.
+            const auto command = std::format(L"--exec env -u LC_ALL -u LC_MESSAGES -u LANGUAGE {} wslinfo", environment);
+            return LxsstuLaunchWslAndCaptureOutput(command, 1).second;
+        };
+
+        constexpr auto english =
+            L"Usage:\n"
+            L"    --networking-mode\n"
+            L"       Display current networking mode.\n\n"
+            L"    --msal-proxy-path\n"
+            L"        Display the path to the MSAL proxy application.\n\n"
+            L"    --vm-id\n"
+            L"        Display the WSL VM ID.\n\n"
+            L"    --version\n"
+            L"        Display the version of the WSL package.\n\n"
+            L"    -n\n"
+            L"        Do not print a newline.\n";
+        constexpr auto french =
+            L"Utilisation\u00a0: \n"
+            L"    --networking-mode\n"
+            L"       Afficher le mode r\u00e9seau actuel.\n\n"
+            L"    --msal-proxy-path\n"
+            L"        Affichez le chemin d\u2019acc\u00e8s \u00e0 l\u2019application proxy MSAL.\n\n"
+            L"    --vm-id\n"
+            L"        Afficher l\u2019ID de machine virtuelle WSL.\n\n"
+            L"    --version\n"
+            L"        Affichez la version du package WSL.\n\n"
+            L"    -n\n"
+            L"        N\u2019imprimez pas de saut de ligne.\n";
+
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=C"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=fr-FR"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=fr_FR.UTF-8"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=fr_FR.UTF-8@euro"));
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=fr_FR.UTF-8 LC_MESSAGES=en_US.UTF-8"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LC_MESSAGES=en_US.UTF-8 LC_ALL=fr_FR.UTF-8"));
+
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=fr_FR@euro:en_US"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=zz_ZZ:fr_FR:en_US"));
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=zz_ZZ:C:fr_FR:en_US"));
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=C LANGUAGE=fr_FR"));
+    }
 };
+
 } // namespace UnitTests
