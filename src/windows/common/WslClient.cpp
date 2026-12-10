@@ -1008,8 +1008,7 @@ int Mount(_In_ std::wstring_view commandLine)
 
         if (mountResult.Result != 0)
         {
-            wsl::windows::common::wslutil::PrintMessage(
-                Localization::MessageDiskMountFailed(strerror(-mountResult.Result), WSL_UNMOUNT_ARG, disk), stdout);
+            wsl::windows::common::wslutil::PrintMessage(Localization::MessageDiskMountFailed(-mountResult.Result, WSL_UNMOUNT_ARG, disk), stdout);
             return 1;
         }
         else
@@ -1224,7 +1223,7 @@ int Unmount(_In_ const std::wstring& arg)
 
     if (value.first != 0)
     {
-        wsl::windows::common::wslutil::PrintMessage(Localization::MessageDetachFailed(strerror(-value.first), WSL_SHUTDOWN_ARG), stdout);
+        wsl::windows::common::wslutil::PrintMessage(Localization::MessageDetachFailed(-value.first, WSL_SHUTDOWN_ARG), stdout);
         return -1;
     }
 
