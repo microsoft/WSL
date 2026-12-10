@@ -54,7 +54,14 @@ void Process::StartWaitingForExit(std::shared_ptr<unique_wslc_process> process)
         return;
     }
 
-    m_waitForExitAction = StartWaitingForExitAsync(std::move(process));
+    auto action = StartWaitingForExitAsync(process);
+
+    // The Exited handler can restart the container before the wait is published, so only publish the current run's wait.
+    auto lock = m_lock.lock_exclusive();
+    if (m_process == process)
+    {
+        m_waitForExitAction = std::move(action);
+    }
 }
 
 winrt::Windows::Foundation::IAsyncAction Process::StartWaitingForExitAsync(std::shared_ptr<unique_wslc_process> process)
@@ -84,15 +91,10 @@ winrt::Windows::Foundation::IAsyncAction Process::StartWaitingForExitAsync(std::
 
 void Process::AttachHandle(WslcProcess handle)
 {
-    SetProcess(unique_wslc_process{handle});
-}
+    auto process = std::make_shared<unique_wslc_process>(handle);
 
-void Process::SetProcess(unique_wslc_process&& handle)
-{
-    auto process = std::make_shared<unique_wslc_process>(std::move(handle));
-
-    // A callback or exit wait of a previous container run can still be using the previous handle, so it is released when
-    // the last reference goes away. Init process handles don't own the IO callbacks, so releasing them never waits.
+    // A query or exit wait of a previous container run can still be using the previous handle, so it is released when the
+    // last reference goes away. Init process handles don't own the IO callbacks, so releasing them never waits.
     std::shared_ptr<unique_wslc_process> previous;
     {
         auto lock = m_lock.lock_exclusive();
@@ -129,21 +131,33 @@ void Process::Start()
         winrt::check_hresult(WslcSetProcessSettingsCallbacks(&settings, &callbacks, this));
     }
 
-    unique_wslc_process process;
+    // The handle is written before the IO callbacks are activated, so publish its storage first for the callbacks to use.
+    auto process = std::make_shared<unique_wslc_process>();
+    {
+        auto lock = m_lock.lock_exclusive();
+        m_process = process;
+    }
+
     wil::unique_cotaskmem_string errorMessage;
-    auto hr = WslcCreateContainerProcess(GetHandle(m_container), &settings, process.put(), errorMessage.put());
+    auto hr = WslcCreateContainerProcess(GetHandle(m_container), &settings, process->put(), errorMessage.put());
+    if (FAILED(hr))
+    {
+        auto lock = m_lock.lock_exclusive();
+        m_process.reset();
+    }
+
     THROW_MSG_IF_FAILED(hr, errorMessage);
 
     m_container = nullptr;
     m_settings = nullptr;
 
-    SetProcess(std::move(process));
+    StartWaitingForExit(std::move(process));
 }
 
 std::shared_ptr<unique_wslc_process> Process::GetProcess() const
 {
     auto lock = m_lock.lock_shared();
-    if (!m_process)
+    if (!m_process || !*m_process)
     {
         throw winrt::hresult_illegal_method_call(L"Process has not been started");
     }
@@ -291,31 +305,30 @@ WslcProcess Process::ToHandle()
 
 void Process::Close()
 {
-    if (m_waitForExitAction)
-    {
-        m_waitForExitAction.Cancel();
-    }
-
     std::shared_ptr<unique_wslc_process> process;
+    winrt::Windows::Foundation::IAsyncAction waitForExitAction;
     {
         auto lock = m_lock.lock_shared();
         process = m_process;
+        waitForExitAction = m_waitForExitAction;
+    }
+
+    if (waitForExitAction)
+    {
+        waitForExitAction.Cancel();
     }
 
     // Release Event mode handles here, so that Close() waits for the IO callbacks of processes that own them. Other handles
     // can still be used by the exit wait, which releases them when it completes.
-    if (process && m_outputMode == ProcessOutputMode::Event)
+    if (process && *process && m_outputMode == ProcessOutputMode::Event)
     {
         winrt::check_hresult(WslcReleaseProcess(process->get()));
         std::ignore = process->release();
     }
 
     // GetProcess() rejects native operations after a successful release clears the process handle.
-    {
-        auto lock = m_lock.lock_exclusive();
-        m_process.reset();
-    }
-
+    auto lock = m_lock.lock_exclusive();
+    m_process.reset();
     m_waitForExitAction = nullptr;
 }
 

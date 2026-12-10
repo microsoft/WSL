@@ -55,7 +55,6 @@ struct Process : ProcessT<Process>
 
 private:
     std::shared_ptr<unique_wslc_process> GetProcess() const;
-    void SetProcess(unique_wslc_process&& handle);
     void EnsureNotStarted() const;
     void EnsureCanStart() const;
 
@@ -72,14 +71,14 @@ private:
 
     winrt::Microsoft::WSL::Containers::ProcessOutputMode m_outputMode{winrt::Microsoft::WSL::Containers::ProcessOutputMode::Discard};
 
-    winrt::Windows::Foundation::IAsyncAction m_waitForExitAction{nullptr};
-
     // For output mode Event
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessOutputHandler> m_outputReceivedEvent;
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessOutputHandler> m_errorReceivedEvent;
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessExitHandler> m_exitedEvent;
 
     mutable wil::srwlock m_lock;
+
+    _Guarded_by_(m_lock) winrt::Windows::Foundation::IAsyncAction m_waitForExitAction { nullptr };
 
     // Releasing the process handle will disconnect the callbacks.
     // Keep this at the end so that it is released first, ensuring the events aren't destroyed while they may still be signaled.
