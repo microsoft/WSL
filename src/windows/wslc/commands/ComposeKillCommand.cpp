@@ -42,7 +42,9 @@ std::wstring ComposeKillCommand::LongDescription() const
 
 void ComposeKillCommand::ExecuteInternal(CLIExecutionContext& context) const
 {
-    context << ResolveSession << ResolveComposeProject(ComposeProjectSelection::NameWithoutFiles) << KillCompose;
+    context << ResolveSession                                                   //
+            << ResolveComposeProject(ComposeProjectSelection::NameWithoutFiles) //
+            << KillCompose;
 }
 
 } // namespace wsl::windows::wslc
