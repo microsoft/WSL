@@ -96,15 +96,17 @@ namespace {
                 }
             }
 
+            std::optional<docker::InspectContainer> match;
             for (const auto& container : Containers)
             {
                 if (container.Id.starts_with(idOrName))
                 {
-                    return container;
+                    THROW_HR_IF(E_INVALIDARG, match.has_value());
+                    match = container;
                 }
             }
 
-            return std::nullopt;
+            return match;
         }
 
         std::vector<docker::Network> ListNetworks(std::string_view project) override
@@ -338,6 +340,21 @@ class WSLCComposeDiscoveryUnitTests
                 Observe(reader, {.ProjectName = c_project, .ExpectedResources = {{Key(ComposeResourceKind::Container), name}}});
             VERIFY_IS_TRUE(snapshot.Containers.empty());
         }
+    }
+
+    TEST_METHOD(DesiredContainerNamesIgnoreAmbiguousIdPrefixes)
+    {
+        Reader reader;
+        for (const auto& id : {"a" + std::string(63, '1'), "a" + std::string(63, '2')})
+        {
+            auto container = Container(id);
+            container.Config.Labels.reset();
+            reader.Containers.emplace_back(std::move(container));
+        }
+
+        const auto snapshot =
+            Observe(reader, {.ProjectName = c_project, .ExpectedResources = {{Key(ComposeResourceKind::Container), "a"}}});
+        VERIFY_IS_TRUE(snapshot.Containers.empty());
     }
 
     TEST_METHOD(DuplicateLogicalKeysRejectDistinctEngineResources)
