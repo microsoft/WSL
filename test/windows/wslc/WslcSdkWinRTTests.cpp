@@ -2757,19 +2757,16 @@ class WslcSdkWinRtTests
 
             opened.Start();
             const auto containerHandle = WSLCSDK::implementation::GetHandle(opened);
-            const auto processHandle = WSLCSDK::implementation::GetHandle(process);
-            const auto pid = process.Pid();
             WriteToProcessStdin(process, L"go\n");
 
+            // The container owns the init process IO callbacks, so only the container can't be closed from them.
             auto closeResult = closePromise.get_future();
             VERIFY_ARE_EQUAL(closeResult.wait_for(2min), std::future_status::ready);
             const auto [processResult, containerResult] = closeResult.get();
-            VERIFY_ARE_EQUAL(processResult, HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
+            VERIFY_ARE_EQUAL(processResult, S_OK);
             VERIFY_ARE_EQUAL(containerResult, HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
             VERIFY_IS_TRUE(WSLCSDK::implementation::GetHandle(opened) == containerHandle);
-            VERIFY_IS_TRUE(WSLCSDK::implementation::GetHandle(process) == processHandle);
             VERIFY_IS_TRUE(opened.InitProcess() == process);
-            VERIFY_ARE_EQUAL(process.Pid(), pid);
 
             VERIFY_ARE_EQUAL(exitPromise.get_future().wait_for(2min), std::future_status::ready);
             process.Close();
@@ -3521,7 +3518,7 @@ class WslcSdkWinRtTests
 
     WSLC_TEST_METHOD(EventModeInitProcessRestartFromExitedHandler)
     {
-        // The previous run's init process handle can't be released from its own IO callback thread.
+        // Restarting releases the previous run's init process handle from that run's IO callback thread.
         std::string output;
         std::atomic<int> exits{0};
         std::promise<HRESULT> restarted;
@@ -3572,17 +3569,18 @@ class WslcSdkWinRtTests
 
     WSLC_TEST_METHOD(InitProcessExitedHandlerQueriesProcessDuringRestart)
     {
-        // A restart waits for the previous run's Exited handler, which must keep seeing that run's process meanwhile.
+        // Restarting replaces the init process handle without waiting for the previous run's Exited handler, which must still
+        // be able to query the process.
         for (auto outputMode : {WSLCSDK::ProcessOutputMode::Event, WSLCSDK::ProcessOutputMode::Stream, WSLCSDK::ProcessOutputMode::Discard})
         {
             std::atomic<int> exits{0};
             std::promise<void> handlerEntered;
-            std::promise<std::pair<int32_t, HRESULT>> queryResult;
+            std::promise<void> restarted;
+            auto restartedFuture = restarted.get_future().share();
+            std::promise<HRESULT> queryResult;
 
-            // The first run exits with 1 and the second with 2.
             auto procSettings = WSLCSDK::ProcessSettings();
-            procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>(
-                {L"/bin/sh", L"-c", L"if [ -e /tmp/ran ]; then exit 2; fi; touch /tmp/ran; exit 1"}));
+            procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"exit 0"}));
             procSettings.OutputMode(outputMode);
 
             auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
@@ -3592,45 +3590,44 @@ class WslcSdkWinRtTests
             auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
 
             auto process = container.InitProcess();
-            auto exitedRevoker = process.Exited(winrt::auto_revoke, [&](int32_t exitCode) {
+            auto exitedRevoker = process.Exited(winrt::auto_revoke, [&](int32_t) {
                 if (++exits > 1)
                 {
                     return;
                 }
 
                 handlerEntered.set_value();
-
-                // Give the restart time to reach the wait for this handler.
-                std::this_thread::sleep_for(1s);
+                std::ignore = restartedFuture.wait_for(2min);
                 try
                 {
-                    queryResult.set_value({exitCode, process.ExitCode() == 1 ? S_OK : E_UNEXPECTED});
+                    std::ignore = process.Pid();
+                    std::ignore = process.State();
+                    queryResult.set_value(S_OK);
                 }
                 catch (const winrt::hresult_error& e)
                 {
-                    queryResult.set_value({exitCode, e.code()});
+                    queryResult.set_value(e.code());
                 }
             });
 
             container.Start();
             VERIFY_ARE_EQUAL(handlerEntered.get_future().wait_for(2min), std::future_status::ready);
             container.Start();
+            restarted.set_value();
 
             auto result = queryResult.get_future();
             VERIFY_ARE_EQUAL(result.wait_for(2min), std::future_status::ready);
-            const auto [exitCode, queryHr] = result.get();
-            VERIFY_ARE_EQUAL(exitCode, 1);
-            VERIFY_ARE_EQUAL(queryHr, S_OK);
+            VERIFY_ARE_EQUAL(result.get(), S_OK);
         }
     }
 
-    WSLC_TEST_METHOD(EventModeCloseFromCurrentRunDoesNotWaitForRetiredRun)
+    WSLC_TEST_METHOD(EventModeCloseFromCurrentRunDoesNotWaitForPreviousRun)
     {
         // Run 1's Exited handler restarts the container and waits for run 2's handler, so closing from run 2's handler must
         // fail without waiting for run 1's handler.
         std::atomic<int> exits{0};
         std::atomic<bool> firstHandlerReturned{false};
-        std::promise<std::tuple<HRESULT, HRESULT, bool>> closeResult;
+        std::promise<std::pair<HRESULT, bool>> closeResult;
         auto closeResultFuture = closeResult.get_future().share();
 
         auto procSettings = WSLCSDK::ProcessSettings();
@@ -3669,8 +3666,7 @@ class WslcSdkWinRtTests
             case 2:
             {
                 const auto containerHr = tryCall([&]() { opened.Close(); });
-                const auto processHr = tryCall([&]() { process.Close(); });
-                closeResult.set_value({containerHr, processHr, firstHandlerReturned.load()});
+                closeResult.set_value({containerHr, firstHandlerReturned.load()});
                 break;
             }
             }
@@ -3680,19 +3676,18 @@ class WslcSdkWinRtTests
         opened.Start();
 
         VERIFY_ARE_EQUAL(closeResultFuture.wait_for(2min), std::future_status::ready);
-        const auto [containerHr, processHr, waitedForFirstHandler] = closeResultFuture.get();
+        const auto [containerHr, waitedForFirstHandler] = closeResultFuture.get();
         VERIFY_ARE_EQUAL(containerHr, HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
-        VERIFY_ARE_EQUAL(processHr, HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
         VERIFY_IS_FALSE(waitedForFirstHandler);
 
         opened.Close();
         VERIFY_IS_TRUE(firstHandlerReturned.load());
     }
 
-    WSLC_TEST_METHOD(EventModeContainerCloseWaitsForRetiredExitedHandler)
+    WSLC_TEST_METHOD(EventModeContainerCloseWaitsForPreviousExitedHandler)
     {
-        // After a restart from an Exited handler, that handler belongs to a retired process handle. Closing the container
-        // must wait for it, and must fail from within it.
+        // After a restart from an Exited handler, that handler belongs to the previous run. Closing the container must wait
+        // for it, and must fail from within it.
         std::atomic<int> exits{0};
         std::atomic<bool> handlerReturned{false};
         std::promise<std::pair<HRESULT, HRESULT>> handlerResult;

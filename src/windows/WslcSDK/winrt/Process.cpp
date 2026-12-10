@@ -19,31 +19,6 @@ Abstract:
 
 namespace winrt::Microsoft::WSL::Containers::implementation {
 
-namespace {
-
-    // The process whose callback is running on this thread, if any.
-    thread_local const Process* t_callbackProcess = nullptr;
-
-    struct CallbackScope
-    {
-        explicit CallbackScope(const Process* process) noexcept : m_previous(std::exchange(t_callbackProcess, process))
-        {
-        }
-
-        ~CallbackScope()
-        {
-            t_callbackProcess = m_previous;
-        }
-
-        CallbackScope(const CallbackScope&) = delete;
-        CallbackScope& operator=(const CallbackScope&) = delete;
-
-    private:
-        const Process* m_previous;
-    };
-
-} // namespace
-
 Process::Process(winrt::Microsoft::WSL::Containers::Container const& container, winrt::Microsoft::WSL::Containers::ProcessSettings const& settings) :
     Process(settings)
 {
@@ -71,7 +46,7 @@ Process::Process(winrt::Microsoft::WSL::Containers::ProcessOutputMode outputMode
     // WslcSetContainerInitProcessIOCallbacks using the OutputCallback/ExitCallback statics.
 }
 
-void Process::StartWaitingForExit(Run& run)
+void Process::StartWaitingForExit(std::shared_ptr<unique_wslc_process> process)
 {
     // Event mode receives exit notifications through the native callback.
     if (m_outputMode == ProcessOutputMode::Event)
@@ -79,112 +54,52 @@ void Process::StartWaitingForExit(Run& run)
         return;
     }
 
-    winrt::check_hresult(WslcGetProcessExitEvent(run.Handle.get(), run.ExitEvent.put()));
-    run.ExitWait.reset(CreateThreadpoolWait(ExitWaitCallback, &run, nullptr));
-    THROW_LAST_ERROR_IF(!run.ExitWait);
-    SetThreadpoolWait(run.ExitWait.get(), run.ExitEvent.get(), nullptr);
+    m_waitForExitAction = StartWaitingForExitAsync(std::move(process));
 }
 
-void CALLBACK Process::ExitWaitCallback(PTP_CALLBACK_INSTANCE, PVOID context, PTP_WAIT, TP_WAIT_RESULT) noexcept
-try
+winrt::Windows::Foundation::IAsyncAction Process::StartWaitingForExitAsync(std::shared_ptr<unique_wslc_process> process)
 {
-    // Use this run's handle, since the handler may restart the container and attach a new one.
-    auto& run = *static_cast<Run*>(context);
-    CallbackScope scope{run.Owner};
+    // Uses its own run's handle, which stays valid if the container is restarted before the exit is reported.
+    wil::unique_handle exitEventHandle;
+    winrt::check_hresult(WslcGetProcessExitEvent(process->get(), exitEventHandle.put()));
 
-    int32_t exitCode{};
-    THROW_IF_FAILED(WslcGetProcessExitCode(run.Handle.get(), &exitCode));
-    run.Owner->m_exitedEvent(exitCode);
-}
-CATCH_LOG();
+    // Allow the wait to be cancelled even if suspended for resume_on_signal.
+    auto cancellation = co_await winrt::get_cancellation_token();
+    cancellation.enable_propagation();
 
-std::unique_ptr<Process::Run> Process::MakeRun(unique_wslc_process&& handle)
-{
-    auto run = std::make_unique<Run>();
-    run->Owner = this;
-    run->Handle = std::move(handle);
-    return run;
-}
+    auto weak_this = get_weak();
+    co_await winrt::resume_on_signal(exitEventHandle.get());
 
-void Process::AttachHandle(unique_wslc_process&& handle)
-{
-    auto run = MakeRun(std::move(handle));
-
-    if (IsOnCallbackThread())
+    try
     {
-        // Releasing would wait for this callback, or for another callback of this process that may be waiting for this one.
-        if (m_run)
+        if (auto strong_this = weak_this.get())
         {
-            m_retiredRuns.emplace_back(std::move(m_run));
+            int32_t exitCode{};
+            winrt::check_hresult(WslcGetProcessExitCode(process->get(), &exitCode));
+            strong_this->m_exitedEvent(exitCode);
         }
     }
-    else
-    {
-        std::erase_if(m_retiredRuns, [this](std::unique_ptr<Run>& retired) { return SUCCEEDED(ReleaseRun(retired)); });
-
-        // Release waits for the previous run's callbacks, so keep it attached until then for handlers that query it.
-        if (FAILED(ReleaseRun(m_run)))
-        {
-            m_retiredRuns.emplace_back(std::move(m_run));
-        }
-    }
-
-    m_run = std::move(run);
-    StartWaitingForExit(*m_run);
+    CATCH_LOG();
 }
 
-void Process::ReleaseRetiredRuns()
+void Process::AttachHandle(WslcProcess handle)
 {
-    ThrowIfOnCallbackThread();
-
-    for (auto& retired : m_retiredRuns)
-    {
-        winrt::check_hresult(ReleaseRun(retired));
-    }
-
-    m_retiredRuns.clear();
+    SetProcess(unique_wslc_process{handle});
 }
 
-HRESULT Process::ReleaseRun(std::unique_ptr<Run>& run) const noexcept
+void Process::SetProcess(unique_wslc_process&& handle)
 {
-    if (!run)
+    auto process = std::make_shared<unique_wslc_process>(std::move(handle));
+
+    // A callback or exit wait of a previous container run can still be using the previous handle, so it is released when
+    // the last reference goes away. Init process handles don't own the IO callbacks, so releasing them never waits.
+    std::shared_ptr<unique_wslc_process> previous;
     {
-        return S_OK;
+        auto lock = m_lock.lock_exclusive();
+        previous = std::exchange(m_process, process);
     }
 
-    if (IsOnCallbackThread())
-    {
-        return HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE);
-    }
-
-    run->ExitWait.reset();
-
-    if (run->Handle)
-    {
-        const auto hr = WslcReleaseProcess(run->Handle.get());
-        if (FAILED(hr))
-        {
-            return hr;
-        }
-
-        std::ignore = run->Handle.release();
-    }
-
-    run.reset();
-    return S_OK;
-}
-
-bool Process::IsOnCallbackThread() const noexcept
-{
-    return t_callbackProcess == this;
-}
-
-void Process::ThrowIfOnCallbackThread() const
-{
-    if (IsOnCallbackThread())
-    {
-        winrt::throw_hresult(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
-    }
+    StartWaitingForExit(std::move(process));
 }
 
 WslcProcessCallbacks Process::GetEventCallbacks() const noexcept
@@ -214,29 +129,32 @@ void Process::Start()
         winrt::check_hresult(WslcSetProcessSettingsCallbacks(&settings, &callbacks, this));
     }
 
-    auto run = MakeRun();
+    unique_wslc_process process;
     wil::unique_cotaskmem_string errorMessage;
-    auto hr = WslcCreateContainerProcess(GetHandle(m_container), &settings, run->Handle.put(), errorMessage.put());
+    auto hr = WslcCreateContainerProcess(GetHandle(m_container), &settings, process.put(), errorMessage.put());
     THROW_MSG_IF_FAILED(hr, errorMessage);
 
-    m_run = std::move(run);
     m_container = nullptr;
     m_settings = nullptr;
 
-    StartWaitingForExit(*m_run);
+    SetProcess(std::move(process));
 }
 
-void Process::EnsureStarted() const
+std::shared_ptr<unique_wslc_process> Process::GetProcess() const
 {
-    if (!m_run)
+    auto lock = m_lock.lock_shared();
+    if (!m_process)
     {
         throw winrt::hresult_illegal_method_call(L"Process has not been started");
     }
+
+    return m_process;
 }
 
 void Process::EnsureNotStarted() const
 {
-    if (m_run)
+    auto lock = m_lock.lock_shared();
+    if (m_process)
     {
         throw winrt::hresult_illegal_method_call(L"Process has already been started");
     }
@@ -261,27 +179,27 @@ void Process::EnsureCanStart() const
 uint32_t Process::Pid()
 {
     uint32_t pid;
-    winrt::check_hresult(WslcGetProcessPid(ToHandle(), &pid));
+    winrt::check_hresult(WslcGetProcessPid(GetProcess()->get(), &pid));
     return pid;
 }
 
 winrt::Microsoft::WSL::Containers::ProcessState Process::State()
 {
     WslcProcessState state;
-    winrt::check_hresult(WslcGetProcessState(ToHandle(), &state));
+    winrt::check_hresult(WslcGetProcessState(GetProcess()->get(), &state));
     return static_cast<winrt::Microsoft::WSL::Containers::ProcessState>(state);
 }
 
 int32_t Process::ExitCode()
 {
     int32_t exitCode;
-    winrt::check_hresult(WslcGetProcessExitCode(ToHandle(), &exitCode));
+    winrt::check_hresult(WslcGetProcessExitCode(GetProcess()->get(), &exitCode));
     return exitCode;
 }
 
 void Process::Signal(winrt::Microsoft::WSL::Containers::Signal const& signal)
 {
-    winrt::check_hresult(WslcSignalProcess(ToHandle(), static_cast<WslcSignal>(signal)));
+    winrt::check_hresult(WslcSignalProcess(GetProcess()->get(), static_cast<WslcSignal>(signal)));
 }
 
 winrt::Windows::Storage::Streams::IInputStream Process::GetOutputStream(winrt::Microsoft::WSL::Containers::ProcessOutputHandle const& outputHandle)
@@ -292,14 +210,14 @@ winrt::Windows::Storage::Streams::IInputStream Process::GetOutputStream(winrt::M
     }
 
     wil::unique_handle handle;
-    winrt::check_hresult(WslcGetProcessIOHandle(ToHandle(), static_cast<WslcProcessIOHandle>(outputHandle), handle.put()));
+    winrt::check_hresult(WslcGetProcessIOHandle(GetProcess()->get(), static_cast<WslcProcessIOHandle>(outputHandle), handle.put()));
     return winrt::make<IOHandleInputStream>(std::move(handle));
 }
 
 winrt::Windows::Storage::Streams::IOutputStream Process::GetInputStream()
 {
     wil::unique_handle handle;
-    winrt::check_hresult(WslcGetProcessIOHandle(ToHandle(), WSLC_PROCESS_IO_HANDLE_STDIN, handle.put()));
+    winrt::check_hresult(WslcGetProcessIOHandle(GetProcess()->get(), WSLC_PROCESS_IO_HANDLE_STDIN, handle.put()));
     return winrt::make<IOHandleOutputStream>(std::move(handle));
 }
 
@@ -348,7 +266,6 @@ void CALLBACK Process::OutputCallback(WslcProcessIOHandle ioHandle, _In_reads_by
     try
     {
         auto process = static_cast<Process*>(context);
-        CallbackScope scope{process};
 
         auto& outputEvent = (ioHandle == WSLC_PROCESS_IO_HANDLE_STDOUT) ? process->m_outputReceivedEvent : process->m_errorReceivedEvent;
         winrt::array_view<const uint8_t> buffer{data, dataBytes};
@@ -362,7 +279,6 @@ void CALLBACK Process::ExitCallback(INT32 exitCode, _In_opt_ PVOID context) noex
     try
     {
         auto process = static_cast<Process*>(context);
-        CallbackScope scope{process};
         process->m_exitedEvent(exitCode);
     }
     CATCH_LOG();
@@ -370,18 +286,37 @@ void CALLBACK Process::ExitCallback(INT32 exitCode, _In_opt_ PVOID context) noex
 
 WslcProcess Process::ToHandle()
 {
-    EnsureStarted();
-    return m_run->Handle.get();
+    return GetProcess()->get();
 }
 
 void Process::Close()
 {
-    // Releasing waits for the callbacks of every run, which can't be done from one of them.
-    ThrowIfOnCallbackThread();
+    if (m_waitForExitAction)
+    {
+        m_waitForExitAction.Cancel();
+    }
 
-    // EnsureStarted() rejects native operations after a successful release clears the run.
-    ReleaseRetiredRuns();
-    winrt::check_hresult(ReleaseRun(m_run));
+    std::shared_ptr<unique_wslc_process> process;
+    {
+        auto lock = m_lock.lock_shared();
+        process = m_process;
+    }
+
+    // Release Event mode handles here, so that Close() waits for the IO callbacks of processes that own them. Other handles
+    // can still be used by the exit wait, which releases them when it completes.
+    if (process && m_outputMode == ProcessOutputMode::Event)
+    {
+        winrt::check_hresult(WslcReleaseProcess(process->get()));
+        std::ignore = process->release();
+    }
+
+    // GetProcess() rejects native operations after a successful release clears the process handle.
+    {
+        auto lock = m_lock.lock_exclusive();
+        m_process.reset();
+    }
+
+    m_waitForExitAction = nullptr;
 }
 
 void Process::final_release(std::unique_ptr<Process> self) noexcept

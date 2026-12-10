@@ -988,19 +988,28 @@ CATCH_RETURN();
 STDAPI WslcReleaseContainer(_In_ WslcContainer container)
 try
 {
-    // Reject release attempts originating from the container's own IO thread.
+    // Reject release attempts originating from any of the container's IO threads, since the release waits for all of them.
     {
         auto* peek = CheckAndGetInternalType(container);
-        auto ioCallback = peek->ioCallbacks.load();
-        RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE), ioCallback && ioCallback->IsOnIOCallbackThread());
+        auto lock = peek->ioCallbacksLock.lock_shared();
+        RETURN_HR_IF(
+            HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE),
+            std::any_of(peek->ioCallbacks.begin(), peek->ioCallbacks.end(), [](const auto& ioCallback) {
+                return ioCallback->IsOnIOCallbackThread();
+            }));
     }
 
     auto internalType = CheckAndGetInternalTypeUniquePointer(container);
-    auto ioCallback = internalType->ioCallbacks.load();
-    if (ioCallback)
+    std::vector<std::shared_ptr<IOCallback>> ioCallbacks;
     {
-        // If the container has exited, wait until the IO callback has processed all IO. Otherwise cancel it so a running
-        // container can't block the release.
+        auto lock = internalType->ioCallbacksLock.lock_shared();
+        ioCallbacks = internalType->ioCallbacks;
+    }
+
+    if (!ioCallbacks.empty())
+    {
+        // If the container has exited, wait until the IO callbacks have processed all IO. Otherwise cancel the current one so
+        // a running container can't block the release. Callbacks of previous starts belong to processes that have exited.
         bool exited = false;
         try
         {
@@ -1012,16 +1021,19 @@ try
 
         if (!exited)
         {
-            ioCallback->Cancel();
+            ioCallbacks.back()->Cancel();
         }
 
-        // Another thread can briefly hold a reference to the IO callback (for example while activating it), so its
+        // Another thread can briefly hold a reference to an IO callback (for example while activating it), so its
         // destructor is not guaranteed to run here. Join explicitly so that no callback runs after the release returns.
-        try
+        for (const auto& ioCallback : ioCallbacks)
         {
-            ioCallback->Complete();
+            try
+            {
+                ioCallback->Complete();
+            }
+            CATCH_LOG();
         }
-        CATCH_LOG();
     }
 
     return S_OK;
@@ -1054,13 +1066,6 @@ try
             exited = state == WslcProcessStateExited || state == WslcProcessStateSignalled;
         }
         CATCH_LOG();
-
-        // Releasing an alias leaves the container's callback alone while it can still deliver IO: the process is still
-        // running, or the callback has not been activated yet.
-        if (!internalType->ownsIOCallbacks && (!exited || !internalType->ioCallbacks->IsActivated()))
-        {
-            return S_OK;
-        }
 
         if (!exited)
         {
@@ -1329,7 +1334,11 @@ try
 
             // Publish ownership before any callback can run, so that a release from within a callback is rejected.
             auto ioCallbacks = std::make_shared<IOCallback>(process.get(), internalType->ioCallbackOptions);
-            internalType->ioCallbacks = ioCallbacks;
+            {
+                auto lock = internalType->ioCallbacksLock.lock_exclusive();
+                std::erase_if(internalType->ioCallbacks, [](const auto& previous) { return previous->IsFinished(); });
+                internalType->ioCallbacks.push_back(ioCallbacks);
+            }
 
             if (WI_IsFlagClear(flags, WSLC_CONTAINER_START_FLAG_DEFER_IO_CALLBACKS))
             {
@@ -1347,9 +1356,10 @@ try
 {
     auto internalType = CheckAndGetInternalType(container);
 
-    if (auto ioCallbacks = internalType->ioCallbacks.load())
+    auto lock = internalType->ioCallbacksLock.lock_shared();
+    if (!internalType->ioCallbacks.empty())
     {
-        ioCallbacks->Activate();
+        internalType->ioCallbacks.back()->Activate();
     }
 
     return S_OK;
@@ -1562,7 +1572,6 @@ try
         {
             ioCallbacks = std::make_shared<IOCallback>(result->process.get(), internalProcessSettings->ioCallbacks);
             result->ioCallbacks = ioCallbacks;
-            result->ownsIOCallbacks = true;
         }
 
         // Hand out the process handle before any callback can run.
@@ -1624,8 +1633,6 @@ try
     RETURN_IF_FAILED(internalType->container->GetInitProcess(&result->process));
 
     wsl::windows::common::security::ConfigureForCOMImpersonation(result->process.get());
-
-    result->ioCallbacks = internalType->ioCallbacks.load();
 
     *initProcess = reinterpret_cast<WslcProcess>(result.release());
 

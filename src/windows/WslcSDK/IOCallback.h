@@ -30,6 +30,7 @@ struct IOCallback
     void Complete();
 
     bool IsActivated() const noexcept;
+    bool IsFinished() const noexcept;
     bool IsOnIOCallbackThread() const noexcept;
 
     static bool HasIOCallback(const WslcContainerProcessOptionsInternal* options);
@@ -45,4 +46,5 @@ private:
     wil::unique_event m_cancelEvent{wil::EventOptions::ManualReset};
     wil::unique_event m_activateEvent{wil::EventOptions::ManualReset};
     std::once_flag m_join;
+    std::atomic<bool> m_finished{false};
 };
