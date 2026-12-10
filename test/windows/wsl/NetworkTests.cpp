@@ -1728,9 +1728,7 @@ class NetworkTests
         const std::wstring sid{wslutil::SidToString(user->User.Sid).get()};
         const auto machineKey = registry::OpenLxssMachineKey(KEY_READ | KEY_WRITE);
         const auto settingsKey = registry::CreateKey(
-            machineKey.get(),
-            std::format(L"{}\\{}", wsl::core::networking::c_natNetworkSettingsKey, sid).c_str(),
-            KEY_READ | KEY_WRITE);
+            machineKey.get(), std::format(L"{}\\{}", wsl::core::networking::c_natNetworkSettingsKey, sid).c_str(), KEY_READ | KEY_WRITE);
         const auto userKey = registry::OpenLxssUserKey();
 
         if (gateway == L"delete")
@@ -1809,14 +1807,10 @@ class NetworkTests
         auto otherNetworkId = networkId;
         otherNetworkId.Data4[7] = 0xf1;
 
+        VERIFY_ARE_EQUAL(std::wstring{L"WSL-12345678-9abc-def0-1234-56789abcdef0"}, wsl::core::networking::GetUserNatNetworkName(false, networkId));
         VERIFY_ARE_EQUAL(
-            std::wstring{L"WSL-12345678-9abc-def0-1234-56789abcdef0"}, wsl::core::networking::GetUserNatNetworkName(false, networkId));
-        VERIFY_ARE_EQUAL(
-            std::wstring{L"WSL-Firewall-12345678-9abc-def0-1234-56789abcdef0"},
-            wsl::core::networking::GetUserNatNetworkName(true, networkId));
-        VERIFY_IS_TRUE(
-            wsl::core::networking::GetUserNatNetworkName(false, networkId) !=
-            wsl::core::networking::GetUserNatNetworkName(false, otherNetworkId));
+            std::wstring{L"WSL-Firewall-12345678-9abc-def0-1234-56789abcdef0"}, wsl::core::networking::GetUserNatNetworkName(true, networkId));
+        VERIFY_IS_TRUE(wsl::core::networking::GetUserNatNetworkName(false, networkId) != wsl::core::networking::GetUserNatNetworkName(false, otherNetworkId));
     }
 
     TEST_METHOD(AcceptableNatNetworkRanges)

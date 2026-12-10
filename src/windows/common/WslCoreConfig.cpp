@@ -556,8 +556,7 @@ void wsl::core::Config::LoadSavedNatSettings(_In_ HANDLE UserToken, bool loadSav
         if (loadDefaultNatSettings)
         {
             // Stock WSL stores the NAT range and gateway directly under the LXSS machine key.
-            savedGateway =
-                wsl::windows::common::registry::ReadOptionalString(machineKey.get(), nullptr, c_natGatewayAddress);
+            savedGateway = wsl::windows::common::registry::ReadOptionalString(machineKey.get(), nullptr, c_natGatewayAddress);
             savedNetwork = wsl::windows::common::registry::ReadOptionalString(machineKey.get(), nullptr, c_natNetwork);
         }
         else if (!missingSavedSettings)
@@ -566,8 +565,7 @@ void wsl::core::Config::LoadSavedNatSettings(_In_ HANDLE UserToken, bool loadSav
             const auto savedNetworkId = ReadSavedNatNetworkOwner(settingsKey.get());
             if (IsEqualGUID(savedNetworkId, NatNetworkId))
             {
-                savedGateway =
-                    wsl::windows::common::registry::ReadOptionalString(settingsKey.get(), nullptr, c_natGatewayAddress);
+                savedGateway = wsl::windows::common::registry::ReadOptionalString(settingsKey.get(), nullptr, c_natGatewayAddress);
                 savedNetwork = wsl::windows::common::registry::ReadOptionalString(settingsKey.get(), nullptr, c_natNetwork);
             }
             else

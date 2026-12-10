@@ -461,8 +461,7 @@ inline bool CheckDockerDefaultSubnetOverlap(const std::wstring& networkRange)
     return (range.Address.s_addr & mask) == (htonl(0xac110000) & mask);
 }
 
-inline bool ValidateIpv4NatConfiguration(
-    const std::optional<std::wstring>& networkRange, const std::optional<std::wstring>& gateway)
+inline bool ValidateIpv4NatConfiguration(const std::optional<std::wstring>& networkRange, const std::optional<std::wstring>& gateway)
 {
     if (!networkRange || networkRange->empty() || !gateway || gateway->empty())
     {
