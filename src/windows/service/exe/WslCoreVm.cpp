@@ -1318,27 +1318,25 @@ std::pair<int, LX_MINI_MOUNT_STEP> WslCoreVm::DetachDisk(_In_opt_ PCWSTR Disk)
             return false;
         }
 
-        // Matching paths don't need the VHD reopened, which fails if the backend holds it exclusively.
-        if (TargetPath == nullptr || wsl::windows::common::string::IsPathComponentEqual(disk.Path, TargetPath))
+        if (TargetPath == nullptr)
         {
             return true;
         }
 
-        if (!disk.PassThrough)
+        if (disk.PassThrough)
         {
-            if (TargetPath == nullptr)
-            {
-                return true;
-            }
-
-            const auto runAsUser = wil::CoImpersonateClient();
-
-            // N.B. std::filesystem::equivalent can throw if the path is malformed so use the noexcept variant.
-            std::error_code error{};
-            return std::filesystem::equivalent(disk.Path, TargetPath, error);
+            return wsl::windows::common::string::IsPathComponentEqual(disk.Path, TargetPath);
         }
 
-        return false;
+        if (disk.Path == TargetPath)
+        {
+            return true;
+        }
+
+        const auto runAsUser = wil::CoImpersonateClient();
+
+        std::error_code error{};
+        return std::filesystem::equivalent(disk.Path, TargetPath, error);
     };
 
     auto lock = m_lock.lock_exclusive();
