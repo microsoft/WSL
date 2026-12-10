@@ -198,15 +198,16 @@ std::filesystem::path GetVsockListenerPath(const std::filesystem::path& VsockPat
 // elevated token linked to that session's token. Other users only have unelevated sessions, so OpenVMM runs as them.
 wil::unique_handle CreateProcessToken(HANDLE UserToken)
 {
-    std::optional<wil::unique_token_linked_token> linkedToken;
-    if (wil::get_token_information<TOKEN_ELEVATION_TYPE>(UserToken) == TokenElevationTypeLimited)
+    wil::unique_token_linked_token linkedToken{};
+    HANDLE sourceToken = UserToken;
+    if (wil::get_token_information<TOKEN_ELEVATION_TYPE>(UserToken) == TokenElevationTypeLimited &&
+        SUCCEEDED(LOG_IF_FAILED(wil::get_token_information_nothrow(linkedToken, UserToken))) && linkedToken.LinkedToken != nullptr)
     {
-        linkedToken = wil::get_linked_token_information(UserToken);
+        sourceToken = linkedToken.LinkedToken;
     }
 
     wil::unique_handle processToken;
-    THROW_IF_WIN32_BOOL_FALSE(DuplicateTokenEx(
-        linkedToken ? linkedToken->LinkedToken : UserToken, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary, &processToken));
+    THROW_IF_WIN32_BOOL_FALSE(DuplicateTokenEx(sourceToken, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary, &processToken));
 
     return processToken;
 }

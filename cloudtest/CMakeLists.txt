@@ -67,8 +67,6 @@ foreach(image ${CLOUDTEST_IMAGES})
         add_test_group("${image}" "2" "wslc" "@TestCategory='WSLC'" "")
     endif()
 
-    if ("${image}" STREQUAL "wsl-test-image-rs_prerelease-2026-10-05")
-        # Re-run the WSL2 suite against the OpenVMM backend.
-        add_test_group("${image}" "2" "wsl2-openvmm" "not (@TestCategory='WSLC')" "/p:OpenVmm=1")
-    endif()
+    # Re-run the WSL2 suite against the OpenVMM backend (which images run it is controlled by .pipelines/test-stage.yml).
+    add_test_group("${image}" "2" "wsl2-openvmm" "not (@TestCategory='WSLC')" "/p:OpenVmm=1")
 endforeach()
