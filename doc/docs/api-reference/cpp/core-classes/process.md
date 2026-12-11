@@ -25,8 +25,8 @@
 - `OutputReceived` and `ErrorReceived` require `ProcessOutputMode::Event`.
 - `Exited` is raised by the exit callback in event mode, and by waiting on the process exit event in stream/discard mode.
 - For processes returned by `Container::CreateProcess()`, `Close()` waits for native IO callback rundown.
-- Processes returned by `Container::InitProcess()` share container-owned IO callbacks. Their `Close()` does not guarantee callback rundown; call the owning `Container::Close()` before releasing callback state.
-- Calling `Close()` from the process's own IO callback fails and leaves the process open. See [Shutdown and DLL lifetime](../index.md#shutdown-and-dll-lifetime).
+- Processes returned by `Container::InitProcess()` use container-owned IO callbacks. Their `Close()` does not wait for callback rundown and can be called from those callbacks; call the owning `Container::Close()` before releasing callback state.
+- Calling `Close()` on a process returned by `Container::CreateProcess()` from its own IO callback fails and leaves the process open. See [Shutdown and DLL lifetime](../index.md#shutdown-and-dll-lifetime).
 
 **Examples**
 

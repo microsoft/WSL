@@ -2757,19 +2757,16 @@ class WslcSdkWinRtTests
 
             opened.Start();
             const auto containerHandle = WSLCSDK::implementation::GetHandle(opened);
-            const auto processHandle = WSLCSDK::implementation::GetHandle(process);
-            const auto pid = process.Pid();
             WriteToProcessStdin(process, L"go\n");
 
+            // The container owns the init process IO callbacks, so only the container can't be closed from them.
             auto closeResult = closePromise.get_future();
             VERIFY_ARE_EQUAL(closeResult.wait_for(2min), std::future_status::ready);
             const auto [processResult, containerResult] = closeResult.get();
-            VERIFY_ARE_EQUAL(processResult, HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
+            VERIFY_ARE_EQUAL(processResult, S_OK);
             VERIFY_ARE_EQUAL(containerResult, HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
             VERIFY_IS_TRUE(WSLCSDK::implementation::GetHandle(opened) == containerHandle);
-            VERIFY_IS_TRUE(WSLCSDK::implementation::GetHandle(process) == processHandle);
             VERIFY_IS_TRUE(opened.InitProcess() == process);
-            VERIFY_ARE_EQUAL(process.Pid(), pid);
 
             VERIFY_ARE_EQUAL(exitPromise.get_future().wait_for(2min), std::future_status::ready);
             process.Close();
@@ -3474,5 +3471,331 @@ class WslcSdkWinRtTests
 
         VERIFY_IS_TRUE(outputReceived.wait(30 * 1000));
         VERIFY_ARE_EQUAL(stateHr.load(), S_OK);
+    }
+
+    WSLC_TEST_METHOD(EventModeExecProcessStartedBeforeOutputCallback)
+    {
+        // The first output can arrive while Start() is still running, and the process must already be usable from it.
+        std::atomic<bool> captured{false};
+        std::promise<HRESULT> queryResult;
+
+        auto initProcSettings = WSLCSDK::ProcessSettings();
+        initProcSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sleep", L"99"}));
+
+        auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+        containerSettings.InitProcess(initProcSettings);
+
+        auto container = m_defaultSession.CreateContainer(containerSettings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+        container.Start();
+
+        auto execProcSettings = WSLCSDK::ProcessSettings();
+        execProcSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"echo OUT && sleep 99"}));
+        execProcSettings.OutputMode(WSLCSDK::ProcessOutputMode::Event);
+
+        auto process = container.CreateProcess(execProcSettings);
+        process.OutputReceived([&](winrt::array_view<const uint8_t>) {
+            if (captured.exchange(true))
+            {
+                return;
+            }
+
+            try
+            {
+                std::ignore = process.Pid();
+                queryResult.set_value(S_OK);
+            }
+            catch (const winrt::hresult_error& e)
+            {
+                queryResult.set_value(e.code());
+            }
+        });
+
+        process.Start();
+
+        auto result = queryResult.get_future();
+        VERIFY_ARE_EQUAL(result.wait_for(30s), std::future_status::ready);
+        VERIFY_ARE_EQUAL(result.get(), S_OK);
+    }
+
+    WSLC_TEST_METHOD(InitProcessRestart)
+    {
+        for (auto outputMode : {WSLCSDK::ProcessOutputMode::Event, WSLCSDK::ProcessOutputMode::Stream})
+        {
+            std::string eventOutput;
+
+            auto procSettings = WSLCSDK::ProcessSettings();
+            procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"echo OUT"}));
+            procSettings.OutputMode(outputMode);
+
+            auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+            containerSettings.InitProcess(procSettings);
+
+            auto container = m_defaultSession.CreateContainer(containerSettings);
+            auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+
+            auto process = container.InitProcess();
+            if (outputMode == WSLCSDK::ProcessOutputMode::Event)
+            {
+                process.OutputReceived([&](winrt::array_view<const uint8_t> data) {
+                    eventOutput.append(reinterpret_cast<const char*>(data.data()), data.size());
+                });
+            }
+
+            for (int run = 1; run <= 2; ++run)
+            {
+                StartContainerAndWaitForInitProcessExit(container);
+
+                if (outputMode == WSLCSDK::ProcessOutputMode::Event)
+                {
+                    VERIFY_ARE_EQUAL(eventOutput, run == 1 ? "OUT\n" : "OUT\nOUT\n");
+                }
+                else
+                {
+                    VERIFY_ARE_EQUAL(GetProcessOutput(process).StandardOutput, L"OUT\n");
+                }
+
+                VERIFY_ARE_EQUAL(process.State(), WSLCSDK::ProcessState::Exited);
+                VERIFY_ARE_EQUAL(process.ExitCode(), 0);
+            }
+        }
+    }
+
+    WSLC_TEST_METHOD(InitProcessRestartFromExitedHandler)
+    {
+        // Restarting releases the previous run's init process handle from that run's Exited handler.
+        for (auto outputMode : {WSLCSDK::ProcessOutputMode::Event, WSLCSDK::ProcessOutputMode::Stream, WSLCSDK::ProcessOutputMode::Discard})
+        {
+            std::atomic<int> exits{0};
+            std::promise<HRESULT> restarted;
+
+            // The first run exits immediately and the second one keeps running.
+            auto procSettings = WSLCSDK::ProcessSettings();
+            procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>(
+                {L"/bin/sh", L"-c", L"if [ -e /tmp/ran ]; then sleep 99; fi; touch /tmp/ran"}));
+            procSettings.OutputMode(outputMode);
+
+            auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+            containerSettings.InitProcess(procSettings);
+
+            auto container = m_defaultSession.CreateContainer(containerSettings);
+            auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+
+            auto process = container.InitProcess();
+            auto exitedRevoker = process.Exited(winrt::auto_revoke, [&](int32_t) {
+                if (++exits > 1)
+                {
+                    return;
+                }
+
+                try
+                {
+                    container.Start();
+                    restarted.set_value(S_OK);
+                }
+                catch (const winrt::hresult_error& e)
+                {
+                    restarted.set_value(e.code());
+                }
+            });
+
+            container.Start();
+
+            auto restartResult = restarted.get_future();
+            VERIFY_ARE_EQUAL(restartResult.wait_for(2min), std::future_status::ready);
+            VERIFY_ARE_EQUAL(restartResult.get(), S_OK);
+            VERIFY_ARE_EQUAL(process.State(), WSLCSDK::ProcessState::Running);
+
+            // Close() must cancel the exit wait of the run started from the Exited handler. Event mode exits are reported by
+            // the container's IO callbacks instead.
+            if (outputMode != WSLCSDK::ProcessOutputMode::Event)
+            {
+                process.Close();
+                container.Stop(WSLCSDK::Signal::SIGKILL, TimeSpan::zero());
+                std::this_thread::sleep_for(1s);
+                VERIFY_ARE_EQUAL(exits.load(), 1);
+            }
+        }
+    }
+
+    WSLC_TEST_METHOD(InitProcessExitedHandlerQueriesProcessDuringRestart)
+    {
+        // Restarting replaces the init process handle without waiting for the previous run's Exited handler, which must still
+        // be able to query the process.
+        for (auto outputMode : {WSLCSDK::ProcessOutputMode::Event, WSLCSDK::ProcessOutputMode::Stream, WSLCSDK::ProcessOutputMode::Discard})
+        {
+            std::atomic<int> exits{0};
+            std::promise<void> handlerEntered;
+            std::promise<void> restarted;
+            auto restartedFuture = restarted.get_future().share();
+            std::promise<HRESULT> queryResult;
+
+            auto procSettings = WSLCSDK::ProcessSettings();
+            procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"exit 0"}));
+            procSettings.OutputMode(outputMode);
+
+            auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+            containerSettings.InitProcess(procSettings);
+
+            auto container = m_defaultSession.CreateContainer(containerSettings);
+            auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+
+            auto process = container.InitProcess();
+            auto exitedRevoker = process.Exited(winrt::auto_revoke, [&](int32_t) {
+                if (++exits > 1)
+                {
+                    return;
+                }
+
+                handlerEntered.set_value();
+                if (restartedFuture.wait_for(2min) != std::future_status::ready)
+                {
+                    queryResult.set_value(HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+                    return;
+                }
+
+                try
+                {
+                    std::ignore = process.Pid();
+                    std::ignore = process.State();
+                    queryResult.set_value(S_OK);
+                }
+                catch (const winrt::hresult_error& e)
+                {
+                    queryResult.set_value(e.code());
+                }
+            });
+
+            container.Start();
+            VERIFY_ARE_EQUAL(handlerEntered.get_future().wait_for(2min), std::future_status::ready);
+            container.Start();
+            restarted.set_value();
+
+            auto result = queryResult.get_future();
+            VERIFY_ARE_EQUAL(result.wait_for(2min), std::future_status::ready);
+            VERIFY_ARE_EQUAL(result.get(), S_OK);
+        }
+    }
+
+    WSLC_TEST_METHOD(EventModeCloseFromCurrentRunDoesNotWaitForPreviousRun)
+    {
+        // Run 1's Exited handler restarts the container and waits for run 2's handler, so closing from run 2's handler must
+        // fail without waiting for run 1's handler.
+        std::atomic<int> exits{0};
+        std::atomic<bool> firstHandlerReturned{false};
+        std::promise<std::pair<HRESULT, bool>> closeResult;
+        auto closeResultFuture = closeResult.get_future().share();
+
+        auto procSettings = WSLCSDK::ProcessSettings();
+        procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"echo OUT"}));
+        procSettings.OutputMode(WSLCSDK::ProcessOutputMode::Event);
+
+        auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+        containerSettings.InitProcess(procSettings);
+
+        auto container = m_defaultSession.CreateContainer(containerSettings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+        auto opened = m_defaultSession.OpenContainer(container.Id(), WSLCSDK::ProcessOutputMode::Event);
+        auto process = opened.InitProcess();
+
+        auto tryCall = [](auto&& action) -> HRESULT {
+            try
+            {
+                action();
+                return S_OK;
+            }
+            catch (const winrt::hresult_error& e)
+            {
+                return e.code();
+            }
+        };
+
+        auto exitedRevoker = process.Exited(winrt::auto_revoke, [&](int32_t) {
+            switch (++exits)
+            {
+            case 1:
+                opened.Start();
+                std::ignore = closeResultFuture.wait_for(10s);
+                firstHandlerReturned = true;
+                break;
+
+            case 2:
+            {
+                const auto containerHr = tryCall([&]() { opened.Close(); });
+                closeResult.set_value({containerHr, firstHandlerReturned.load()});
+                break;
+            }
+            }
+        });
+        auto closeOnExit = wil::scope_exit([&]() { IGNORE_ERRORS(opened.Close()); });
+
+        opened.Start();
+
+        VERIFY_ARE_EQUAL(closeResultFuture.wait_for(2min), std::future_status::ready);
+        const auto [containerHr, waitedForFirstHandler] = closeResultFuture.get();
+        VERIFY_ARE_EQUAL(containerHr, HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
+        VERIFY_IS_FALSE(waitedForFirstHandler);
+
+        opened.Close();
+        VERIFY_IS_TRUE(firstHandlerReturned.load());
+    }
+
+    WSLC_TEST_METHOD(EventModeContainerCloseWaitsForPreviousExitedHandler)
+    {
+        // After a restart from an Exited handler, that handler belongs to the previous run. Closing the container must wait
+        // for it, and must fail from within it.
+        std::atomic<int> exits{0};
+        std::atomic<bool> handlerReturned{false};
+        std::promise<std::pair<HRESULT, HRESULT>> handlerResult;
+
+        auto procSettings = WSLCSDK::ProcessSettings();
+        procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"echo OUT"}));
+        procSettings.OutputMode(WSLCSDK::ProcessOutputMode::Event);
+
+        auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+        containerSettings.InitProcess(procSettings);
+
+        auto container = m_defaultSession.CreateContainer(containerSettings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+        auto opened = m_defaultSession.OpenContainer(container.Id(), WSLCSDK::ProcessOutputMode::Event);
+        auto process = opened.InitProcess();
+
+        auto tryCall = [](auto&& action) -> HRESULT {
+            try
+            {
+                action();
+                return S_OK;
+            }
+            catch (const winrt::hresult_error& e)
+            {
+                return e.code();
+            }
+        };
+
+        auto exitedRevoker = process.Exited(winrt::auto_revoke, [&](int32_t) {
+            if (++exits > 1)
+            {
+                return;
+            }
+
+            const auto startResult = tryCall([&]() { opened.Start(); });
+            const auto closeResult = tryCall([&]() { opened.Close(); });
+            handlerResult.set_value({startResult, closeResult});
+
+            std::this_thread::sleep_for(1s);
+            handlerReturned = true;
+        });
+        auto closeOnExit = wil::scope_exit([&]() { IGNORE_ERRORS(opened.Close()); });
+
+        opened.Start();
+
+        auto result = handlerResult.get_future();
+        VERIFY_ARE_EQUAL(result.wait_for(2min), std::future_status::ready);
+        const auto [startResult, closeResult] = result.get();
+        VERIFY_ARE_EQUAL(startResult, S_OK);
+        VERIFY_ARE_EQUAL(closeResult, HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
+
+        opened.Close();
+        VERIFY_IS_TRUE(handlerReturned.load());
     }
 };

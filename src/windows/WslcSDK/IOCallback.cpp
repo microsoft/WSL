@@ -48,6 +48,8 @@ IOCallback::IOCallback(IWSLCCompatProcess* process, const WslcContainerProcessIO
     m_io.AddHandle(std::make_unique<EventHandle>(m_cancelEvent.get()), MultiHandleWait::CancelOnCompleted | MultiHandleWait::NeedNotComplete);
 
     m_thread = std::thread([this]() {
+        auto setFinished = wil::scope_exit([this]() noexcept { m_finished = true; });
+
         try
         {
             HANDLE events[] = {m_activateEvent.get(), m_cancelEvent.get()};
@@ -82,6 +84,8 @@ IOCallback::IOCallback(IWSLCCompatProcess* process, const WslcContainerProcessIO
         }
         CATCH_LOG();
     });
+
+    m_threadId = m_thread.get_id();
 }
 
 IOCallback::~IOCallback()
@@ -126,9 +130,14 @@ bool IOCallback::IsActivated() const noexcept
     return m_activateEvent.is_signaled();
 }
 
+bool IOCallback::IsFinished() const noexcept
+{
+    return m_finished;
+}
+
 bool IOCallback::IsOnIOCallbackThread() const noexcept
 {
-    return m_thread.get_id() == std::this_thread::get_id();
+    return m_threadId == std::this_thread::get_id();
 }
 
 bool IOCallback::HasIOCallback(const WslcContainerProcessOptionsInternal* options)
