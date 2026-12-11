@@ -1287,7 +1287,7 @@ WSL を修復するには任意のキーを押すか、取り消すには CTRL-C
     <value>オート メモリ再利用</value>
   </data>
   <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
-    <value>Choose the virtual machine host backing page size. The default small value preserves existing memory behavior. Setting experimental.memoryPageSize to medium uses 2 MiB backing pages and may improve performance at the cost of increased host memory usage and allocation latency. The large value is reserved for future support and is not currently accepted.</value>
+    <value>仮想マシンのホストのバッキング ページ サイズを選択します。既定の small 値では、既存のメモリ動作が維持されます。experimental.memoryPageSize を medium に設定すると、2 MiB のバッキング ページが使用され、ホストのメモリ使用量と割り当ての待機時間が増加する代わりに、パフォーマンスが向上する可能性があります。large 値は将来のサポート用に予約されており、現在は受け付けられません。</value>
     <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
