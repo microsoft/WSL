@@ -323,8 +323,7 @@ ComposeObservedState ComposeDiscovery::Observe(
             switch (expected.Key.Kind)
             {
             case ComposeResourceKind::Container:
-                // A leading slash restricts the probe to Docker's container-name namespace.
-                if (const auto state = reader.InspectContainer("/" + expected.Name);
+                if (const auto state = reader.InspectContainerByName(expected.Name);
                     state && (state->Name == expected.Name || state->Name == "/" + expected.Name))
                 {
                     if (DecodeIdentity(expected.Key.Kind, state->Config.Labels.value_or(ResourceLabels{}), request.ProjectName) !=

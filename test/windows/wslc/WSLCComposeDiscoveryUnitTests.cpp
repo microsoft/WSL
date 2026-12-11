@@ -85,6 +85,20 @@ namespace {
             return result;
         }
 
+        std::optional<docker::InspectContainer> InspectContainerByName(const std::string& name) override
+        {
+            Read("inspect-container");
+            for (const auto& container : Containers)
+            {
+                if (container.Name == name || container.Name == "/" + name)
+                {
+                    return container;
+                }
+            }
+
+            return std::nullopt;
+        }
+
         std::optional<docker::InspectContainer> InspectContainer(const std::string& idOrName) override
         {
             Read("inspect-container");

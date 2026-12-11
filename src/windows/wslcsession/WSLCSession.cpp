@@ -75,6 +75,25 @@ public:
         CATCH_AND_THROW_DOCKER_USER_ERROR("Failed to discover Compose containers");
     }
 
+    std::optional<docker_schema::InspectContainer> InspectContainerByName(const std::string& name) override
+    {
+        try
+        {
+            const auto containers = m_docker.ListContainers(true, -1, {{"name", {name}}});
+            const auto qualifiedName = "/" + name;
+            const auto container = std::ranges::find_if(
+                containers, [&](const auto& entry) { return std::ranges::find(entry.Names, qualifiedName) != entry.Names.end(); });
+
+            if (container == containers.end())
+            {
+                return std::nullopt;
+            }
+
+            return InspectContainer(container->Id);
+        }
+        CATCH_AND_THROW_DOCKER_USER_ERROR("Failed to inspect a Compose container by name");
+    }
+
     std::optional<docker_schema::InspectContainer> InspectContainer(const std::string& idOrName) override
     {
         return Inspect([&]() { return m_docker.InspectContainer(idOrName); });

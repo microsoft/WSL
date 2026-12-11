@@ -124,6 +124,7 @@ class IComposeResourceReader
 public:
     virtual ~IComposeResourceReader() = default;
     virtual std::vector<common::docker_schema::ContainerInfo> ListContainers(std::string_view projectName) = 0;
+    virtual std::optional<common::docker_schema::InspectContainer> InspectContainerByName(const std::string& name) = 0;
     virtual std::optional<common::docker_schema::InspectContainer> InspectContainer(const std::string& idOrName) = 0;
     virtual std::vector<common::docker_schema::Network> ListNetworks(std::string_view projectName) = 0;
     virtual std::optional<common::docker_schema::Network> InspectNetwork(const std::string& idOrName) = 0;
