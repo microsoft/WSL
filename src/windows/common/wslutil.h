@@ -213,6 +213,8 @@ std::wstring DownloadFile(std::wstring_view Url, std::wstring Filename, bool rep
 
 std::wstring DownloadFileImpl(std::wstring_view Url, std::wstring Filename, const std::function<void(uint64_t, uint64_t)>& Progress);
 
+std::wstring DownloadGitHubReleaseAsset(const GitHubReleaseAsset& Asset, bool reportProgress = true);
+
 [[nodiscard]] HANDLE DuplicateHandle(_In_ HANDLE Handle, _In_ std::optional<DWORD> DesiredAccess = std::nullopt, _In_ BOOL InheritHandle = FALSE);
 
 [[nodiscard]] HANDLE DuplicateHandleFromCallingProcess(_In_ HANDLE Handle, _In_ std::optional<DWORD> DesiredAccess = {});
@@ -253,6 +255,8 @@ std::wstring GetSystemErrorString(_In_ HRESULT result);
 
 std::wstring GetDebugShellPipeName(_In_ PSID Sid);
 
+std::wstring CreateDebugShellPipeName();
+
 std::optional<std::tuple<uint32_t, uint32_t, uint32_t>> GetInstalledPackageVersion();
 
 std::vector<BYTE> HashFile(HANDLE File, DWORD Algorithm);
@@ -268,6 +272,8 @@ bool IsRunningInMsix();
 bool IsVhdFile(_In_ const std::filesystem::path& path);
 
 bool IsVirtualMachinePlatformInstalled();
+
+int LaunchElevated(_In_ LPCWSTR CommandLine);
 
 std::vector<DWORD> ListRunningProcesses();
 

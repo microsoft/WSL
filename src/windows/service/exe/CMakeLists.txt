@@ -4,9 +4,9 @@ set(SOURCES
     LxssUserSession.cpp
     LxssUserSessionFactory.cpp
     LxssIptables.cpp
-    LxssHttpProxy.cpp
     LxssInstance.cpp
     PluginManager.cpp
+    ServiceBusyToken.cpp
     ServiceMain.cpp
     BridgedNetworking.cpp
     GnsRpcServer.cpp
@@ -20,7 +20,7 @@ set(SOURCES
     WslMirroredNetworking.cpp
     WslCoreTcpIpStateTracking.cpp
     WslCoreVm.cpp
-    HcsVirtualMachine.cpp
+    WSLCVirtualMachineHost.cpp
     WSLCSessionManager.cpp
     WSLCSessionManagerFactory.cpp
     WSLCPluginNotifier.cpp
@@ -35,7 +35,6 @@ set(HEADERS
     LxssUserSession.h
     LxssUserSessionFactory.h
     LxssIptables.h
-    LxssHttpProxy.h
     PluginManager.h
     LxssInstance.h
     BridgedNetworking.h
@@ -46,13 +45,14 @@ set(HEADERS
     LxssConsoleManager.h
     LxssCreateProcess.h
     MirroredNetworking.h
+    ServiceBusyToken.h
     WslCoreGuestNetworkService.h
     WslCoreInstance.h
     WslMirroredNetworking.h
     WslCoreNetworkEndpoint.h
     WslCoreTcpIpStateTracking.h
     WslCoreVm.h
-    HcsVirtualMachine.h
+    WSLCVirtualMachineHost.h
     WSLCSessionManager.h
     WSLCSessionManagerFactory.h
     WSLCPluginNotifier.h)

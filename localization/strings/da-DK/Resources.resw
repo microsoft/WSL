@@ -710,6 +710,12 @@ Argumenter:
   <data name="MessageCheckingForUpdates" xml:space="preserve">
     <value>Søger efter opdateringer.</value>
   </data>
+  <data name="MessageGitHubRateLimited" xml:space="preserve">
+    <value>Hastighedsgrænsen for GitHub API blev nået. Prøv igen senere.</value>
+  </data>
+  <data name="MessageGitHubRateLimitedFallback" xml:space="preserve">
+    <value>Hastighedsgrænsen for GitHub API blev nået. Søger efter opdateringer ved hjælp af Windows Update.</value>
+  </data>
   <data name="MessageDistroOnlyAvailableFromStore" xml:space="preserve">
     <value>Denne distribution er kun tilgængelig fra Microsoft Store.</value>
   </data>
@@ -1173,6 +1179,10 @@ Forsøger at downloade...</value>
   <data name="MessageConfigVirtio9pDisabled" xml:space="preserve">
     <value>wsl2.virtio9p er deaktiveret og falder tilbage til 9p med vsock-transport.</value>
   </data>
+  <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
+    <value>experimental.memoryPageSize=small understøttes ikke på denne version af Windows. falder tilbage til medium.</value>
+    <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
+  </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
     <value>Consomme netværk understøttes ikke, når wsl2.virtio er deaktiveret vender tilbage til networkingMode {}.</value>
     <comment>{Locked="wsl2.virtio"}{Locked="Consomme"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1269,6 +1279,10 @@ Se genoprettelsesinstruktioner på: https://aka.ms/wsldiskmountrecovery</value>
   </data>
   <data name="Settings_AutoMemoryReclaim.Header" xml:space="preserve">
     <value>Automatisk genoprettelse af hukommelse</value>
+  </data>
+  <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
+    <value>Vælg størrelsen på sikkerhedskopieringssiden for værten for den virtuelle maskine. Standardværdien for small bevarer den eksisterende hukommelsesfunktion. Angivelse af experimental.memoryPageSize til medium bruger 2 MiB-backing sider og kan forbedre ydeevnen på grund af øget brug af værtshukommelse og allokeringsventetid. Den large værdi er reserveret til fremtidig support og accepteres ikke i øjeblikket.</value>
+    <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
     <value>Frigiver automatisk cachelagret hukommelse efter registrering af inaktiv CPU-brug. Indstillet til gradvis for langsom udgivelse og dropcache for øjeblikkelig frigivelse af cachelagret hukommelse.</value>
@@ -2267,6 +2281,9 @@ Brug:
   <data name="MessageWslcContainerModeNoPorts" xml:space="preserve">
     <value>Porttilknytninger understøttes ikke med objektbeholdernetværkstilstand. Porte ejes af destinationsbeholderen.</value>
   </data>
+  <data name="MessageWslcNetworkingDisabledNoPorts" xml:space="preserve">
+    <value>Porttilknytninger understøttes ikke, når objektbeholdernetværk er deaktiveret. Aktivér netværk, eller fjern porttilknytningerne.</value>
+  </data>
   <data name="MessageWslcContainerModeRequiresTarget" xml:space="preserve">
     <value>Navnet på mål-objektbeholderen er påkrævet for objektbeholder-netværkstilstand.</value>
   </data>
@@ -2450,10 +2467,6 @@ Brug:
   </data>
   <data name="WSLCCLI_CommandHasNoForwardArgumentsError" xml:space="preserve">
      <value>Der blev fundet et ugyldigt ekstra argument: '{}'</value>
-     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_ValueMustBeLastInAliasChainError" xml:space="preserve">
-     <value>Aliasindstillinger med en værdi skal være sidst i aliaskæden: '{}'</value>
      <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_CopyrightHeader" xml:space="preserve">
@@ -2851,10 +2864,13 @@ Eksempel: tar -cf - filer | wslc container cp - CONTAINER:/path</value>
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>Start en objektbeholder.</value>
+    <value>Start en eller flere stoppede objektbeholdere.</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>Starter en objektbeholder.</value>
+    <value>Start en eller flere stoppede objektbeholdere.</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>Flere containere kan ikke vedhæftes på én gang.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>Vis statistik over ressourceforbrug for objektbeholder.</value>
@@ -3717,10 +3733,6 @@ Ved første kørsel oprettes filen med alle indstillinger kommenteret som standa
     <value>Ugyldig {}-værdi '{}'. Forventede nej, altid, ved fejl[:max-genforsøg] eller medmindre det er stoppet.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
-  <data name="WSLCCLI_UnsupportedRestartPolicyError" xml:space="preserve">
-    <value>Genstartspolitikken '{}' understøttes noikke. Understøttede værdier er no og always.</value>
-    <comment>{Locked="no"}{Locked="always"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
   <data name="WSLCCLI_InvalidProgressTypeError" xml:space="preserve">
     <value>Ugyldig {}-værdi: {} er ikke en genkendt statustype. Understøttede statustyper er: {}.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -4183,7 +4195,7 @@ Ved første kørsel oprettes filen med alle indstillinger kommenteret som standa
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslcContainerStateSaveFailed" xml:space="preserve">
-    <value>Failed to save the persisted state of container '{}'</value>
+    <value>Kunne ikke gemme den vedvarende tilstand for objektbeholderen "{}"</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslcImportProgressParseFailed" xml:space="preserve">

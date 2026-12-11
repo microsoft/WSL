@@ -33,6 +33,8 @@ Container::Container(WslcSession session, winrt::Microsoft::WSL::Containers::Con
     wil::unique_cotaskmem_string errorMessage;
     auto hr = WslcCreateContainer(session, GetStructPointer(settings), m_container.put(), errorMessage.put());
     THROW_MSG_IF_FAILED(hr, errorMessage);
+
+    RegisterInitProcessCallbacks();
 }
 
 Container::Container(WslcContainer handle, winrt::Microsoft::WSL::Containers::ProcessOutputMode initProcessOutputMode) :
@@ -42,11 +44,7 @@ Container::Container(WslcContainer handle, winrt::Microsoft::WSL::Containers::Pr
 
     m_initProcess = winrt::make_self<implementation::Process>(initProcessOutputMode);
 
-    if (initProcessOutputMode == ProcessOutputMode::Event)
-    {
-        auto callbacks = m_initProcess->GetEventCallbacks();
-        winrt::check_hresult(WslcSetContainerInitProcessIOCallbacks(m_container.get(), &callbacks, m_initProcess.get()));
-    }
+    RegisterInitProcessCallbacks();
 
     // Best-effort: attach the init process handle if one is available. The container may not
     // have been started yet, or may not have an init process at all.
@@ -57,9 +55,21 @@ Container::Container(WslcContainer handle, winrt::Microsoft::WSL::Containers::Pr
     }
 }
 
+void Container::RegisterInitProcessCallbacks()
+{
+    // Callbacks are registered on the container handle so that a ProcessSettings shared with other processes is never modified.
+    if (!m_initProcess || m_initProcess->OutputMode() != ProcessOutputMode::Event)
+    {
+        return;
+    }
+
+    auto callbacks = m_initProcess->GetEventCallbacks();
+    winrt::check_hresult(WslcSetContainerInitProcessIOCallbacks(m_container.get(), &callbacks, m_initProcess.get()));
+}
+
 void Container::Start()
 {
-    auto startFlags = WSLC_CONTAINER_START_FLAG_NONE;
+    auto startFlags = WSLC_CONTAINER_START_FLAG_DEFER_IO_CALLBACKS;
     if (m_initProcess)
     {
         WI_SetFlagIf(
@@ -82,6 +92,9 @@ void Container::Start()
             m_initProcess->AttachHandle(initHandle);
         }
     }
+
+    // The init process IO callbacks use m_initProcess as their context, so they are only delivered once its handle is attached.
+    winrt::check_hresult(WslcActivateContainerIOCallbacks(ToHandle()));
 }
 
 void Container::Stop(winrt::Microsoft::WSL::Containers::Signal const& signal, TimeSpan timeout)
@@ -186,17 +199,32 @@ WslcContainer Container::ToHandle()
 
 void Container::Close()
 {
-    // Release the container first: the shared IO callback holds a raw pointer to m_initProcess and must stop first.
-    // Methods called after Close() will fail due to EnsureNotClosed().
-    m_container.reset();
+    // Keep the init process callback context alive until native container release succeeds.
+    // EnsureNotClosed() rejects native operations after a successful Close().
+    if (m_container)
+    {
+        winrt::check_hresult(WslcReleaseContainer(m_container.get()));
+        std::ignore = m_container.release();
+    }
 
     m_initProcess = nullptr;
 }
 
-void Container::final_release(std::unique_ptr<Container> self)
+void Container::final_release(std::unique_ptr<Container> self) noexcept
 {
-    // Ensure cleanup when refcount drops to zero even if Close() was not called explicitly.
-    self->Close();
+    // Clean up when the last reference is released, including clients that omit Close().
+    try
+    {
+        self->Close();
+        return;
+    }
+    catch (winrt::hresult_error const& error)
+    {
+        FAIL_FAST_HR_IF(static_cast<HRESULT>(error.code()), error.code() != HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
+    }
+
+    // Defer cleanup to a worker that can wait for the IO callback to return.
+    ReleaseOnBackgroundThread(std::move(self));
 }
 
 } // namespace winrt::Microsoft::WSL::Containers::implementation

@@ -710,6 +710,12 @@ Argumenten:
   <data name="MessageCheckingForUpdates" xml:space="preserve">
     <value>Controleren op updates.</value>
   </data>
+  <data name="MessageGitHubRateLimited" xml:space="preserve">
+    <value>De frequentielimiet van de GitHub API is bereikt. Probeer het later opnieuw.</value>
+  </data>
+  <data name="MessageGitHubRateLimitedFallback" xml:space="preserve">
+    <value>De frequentielimiet van de GitHub API is bereikt. Controleren op updates met behulp van Windows Update.</value>
+  </data>
   <data name="MessageDistroOnlyAvailableFromStore" xml:space="preserve">
     <value>Deze distributie is alleen beschikbaar vanuit de Microsoft Store.</value>
   </data>
@@ -1173,6 +1179,10 @@ Poging tot downloaden van web...</value>
   <data name="MessageConfigVirtio9pDisabled" xml:space="preserve">
     <value>wsl2.virtio9p is uitgeschakeld en valt terug naar 9p met vsock-transport.</value>
   </data>
+  <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
+    <value>experimental.memoryPageSize=small wordt niet ondersteund in deze versie van Windows. terugvallen op medium.</value>
+    <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
+  </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
     <value>Consomme netwerken wordt niet ondersteund wanneer wsl2.virtio is uitgeschakeld; terugvallen op networkingMode {}.</value>
     <comment>{Locked="wsl2.virtio"}{Locked="Consomme"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1269,6 +1279,10 @@ Zie de herstelinstructies voor: https://aka.ms/wsldiskmountrecovery</value>
   </data>
   <data name="Settings_AutoMemoryReclaim.Header" xml:space="preserve">
     <value>Automatisch geheugen vrijmaken</value>
+  </data>
+  <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
+    <value>Kies de grootte van de onderliggende hostgeheugenpagina's voor de virtuele machine. De standaardwaarde small behoudt het bestaande geheugengedrag. Als je experimental.memoryPageSize instelt op medium, worden onderliggende geheugenpagina's van 2 MiB gebruikt. Dit kan de prestaties verbeteren, maar leidt mogelijk tot meer geheugengebruik op de host en een langere toewijzingslatentie. De waarde large is gereserveerd voor toekomstige ondersteuning en wordt momenteel niet geaccepteerd.</value>
+    <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
     <value>Automatisch geheugen in cache vrijmaken na detectie van niet-actief CPU-gebruik. Ingesteld op geleidelijk voor langzame release en dropcache voor directe vrijgave van geheugen in cache.</value>
@@ -2267,6 +2281,9 @@ Gebruik:
   <data name="MessageWslcContainerModeNoPorts" xml:space="preserve">
     <value>Poorttoewijzingen worden niet ondersteund met de containernetwerkmodus; poorten behoren toe aan de doelcontainer.</value>
   </data>
+  <data name="MessageWslcNetworkingDisabledNoPorts" xml:space="preserve">
+    <value>Poorttoewijzingen worden niet ondersteund wanneer containernetwerken zijn uitgeschakeld. Schakel netwerken in of verwijder de poorttoewijzingen.</value>
+  </data>
   <data name="MessageWslcContainerModeRequiresTarget" xml:space="preserve">
     <value>De doelcontainernaam is vereist voor de containernetwerkmodus.</value>
   </data>
@@ -2450,10 +2467,6 @@ Gebruik:
   </data>
   <data name="WSLCCLI_CommandHasNoForwardArgumentsError" xml:space="preserve">
      <value>Ongeldig extra argument aangetroffen: '{}'</value>
-     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_ValueMustBeLastInAliasChainError" xml:space="preserve">
-     <value>Aliasopties met een waarde moeten als laatste in de aliasreeks staan: '{}'</value>
      <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_CopyrightHeader" xml:space="preserve">
@@ -2851,10 +2864,13 @@ Voorbeeld: tar -cf - files | wslc container cp - CONTAINER:/path</value>
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>Een container starten.</value>
+    <value>Start een of meer gestopte containers.</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>Start een container.</value>
+    <value>Start een of meer gestopte containers.</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>Er kunnen niet meerdere containers tegelijk worden gekoppeld.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>Statistieken over het resourcegebruik van containers weergeven.</value>
@@ -3716,10 +3732,6 @@ Bij de eerste uitvoering wordt het bestand aangemaakt met alle instellingen geco
   <data name="WSLCCLI_InvalidRestartPolicyError" xml:space="preserve">
     <value>{} waarde {} is ongeldig. Verwacht nee, altijd, on-failure[:max-retries] of unless-stopped.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_UnsupportedRestartPolicyError" xml:space="preserve">
-    <value>Het beleid {} voor opnieuw opstarten wordt noniet ondersteund. Ondersteunde waarden zijn no en always.</value>
-    <comment>{Locked="no"}{Locked="always"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_InvalidProgressTypeError" xml:space="preserve">
     <value>Ongeldige {}-waarde: {} is geen herkend voortgangstype. Ondersteunde voortgangstypen zijn: {}.</value>
