@@ -2854,6 +2854,22 @@ For privacy information about this product please visit https://aka.ms/privacy.<
     <value>The network '{0}' already exists with missing, conflicting, or unsupported WSLC Compose labels.</value>
     <comment>{Locked="{0}"}Network names should not be translated</comment>
   </data>
+  <data name="MessageWslcComposeObservationInvalid" xml:space="preserve">
+    <value>The resource '{0}' has invalid or ambiguous observed state for WSLC Compose project '{1}'.</value>
+    <comment>{Locked="{0}"}{Locked="{1}"}Resource and project names should not be translated</comment>
+  </data>
+  <data name="MessageWslcComposeMetadataUnsupported" xml:space="preserve">
+    <value>The resource '{0}' has missing or unsupported metadata for WSLC Compose project '{1}'.</value>
+    <comment>{Locked="{0}"}{Locked="{1}"}Resource and project names should not be translated</comment>
+  </data>
+  <data name="MessageWslcComposeResourceConflict" xml:space="preserve">
+    <value>The resource '{0}' already exists with missing, conflicting, or unsupported ownership for WSLC Compose project '{1}'.</value>
+    <comment>{Locked="{0}"}{Locked="{1}"}Resource and project names should not be translated</comment>
+  </data>
+  <data name="MessageWslcComposeObservationChanged" xml:space="preserve">
+    <value>Resources changed while observing WSLC Compose project '{0}'. Retry the operation.</value>
+    <comment>{Locked="{0}"}Project names should not be translated</comment>
+  </data>
   <data name="MessageWslcComposeStringOrListExpected" xml:space="preserve">
     <value>The Compose file '{0}' is invalid: the '{1}' property for service '{2}' must be a string or list.</value>
     <comment>{Locked="{0}"}{Locked="{1}"}{Locked="{2}"}File paths, property names, and service names should not be translated</comment>
