@@ -196,6 +196,21 @@ ContainerOutputInformation ToContainerOutput(const ContainerInformation& contain
 using namespace wsl::windows::wslc::cli;
 using namespace wsl::windows::cli::table;
 
+ContainerLogsOptions GetLogsOptions(CLIExecutionContext& context)
+{
+    // N.B. since=0 and until=0 mean "unset" — the Docker API omits the parameter when the value is 0,
+    // which is equivalent to "no lower/upper bound". This matches Docker CLI behavior where
+    // `docker logs --since 0` returns all logs and `docker logs --until 0` applies no upper bound.
+    ContainerLogsOptions options;
+    options.Follow = context.Args.GetValue<ArgType::Follow>();
+    options.Timestamps = context.Args.GetValue<ArgType::Timestamps>();
+    options.Details = context.Args.GetValue<ArgType::Details>();
+    options.Since = context.Args.GetValue<ArgType::Since>();
+    options.Until = context.Args.GetValue<ArgType::Until>();
+    options.Tail = context.Args.GetValue<ArgType::Tail>();
+    return options;
+}
+
 // Every container is attempted even if an earlier one fails; the command still exits nonzero.
 // An action returning bool can return false to skip a container without printing its id.
 template <typename TAction>
@@ -947,34 +962,8 @@ void RestartContainers(CLIExecutionContext& context)
 void ViewContainerLogs(CLIExecutionContext& context)
 {
     WI_ASSERT(context.Data.Contains(Data::Session));
-    auto& session = context.Data.Get<Data::Session>();
     auto containerId = context.Args.GetValue<ArgType::ContainerId>();
-    bool follow = context.Args.GetValue<ArgType::Follow>();
-    bool timestamps = context.Args.GetValue<ArgType::Timestamps>();
-    bool details = context.Args.GetValue<ArgType::Details>();
-
-    ULONGLONG tail = 0;
-    if (context.Args.Contains(ArgType::Tail))
-    {
-        tail = context.Args.GetValue<ArgType::Tail>();
-    }
-
-    // N.B. since=0 and until=0 mean "unset" — the Docker API omits the parameter when the value is 0,
-    // which is equivalent to "no lower/upper bound". This matches Docker CLI behavior where
-    // `docker logs --since 0` returns all logs and `docker logs --until 0` applies no upper bound.
-    LONGLONG since = 0;
-    if (context.Args.Contains(ArgType::Since))
-    {
-        since = context.Args.GetValue<ArgType::Since>();
-    }
-
-    LONGLONG until = 0;
-    if (context.Args.Contains(ArgType::Until))
-    {
-        until = context.Args.GetValue<ArgType::Until>();
-    }
-
-    ContainerService::Logs(session, WideToMultiByte(containerId), follow, timestamps, details, since, until, tail);
+    ContainerService::Logs(context.Data.Get<Data::Session>(), WideToMultiByte(containerId), GetLogsOptions(context));
 }
 
 void PruneContainers(CLIExecutionContext& context)
