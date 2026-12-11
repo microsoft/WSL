@@ -83,6 +83,73 @@ using wsl::windows::common::wslutil::GetSystemErrorString;
 extern std::wstring g_testDistroPath;
 
 namespace UnitTests {
+
+void GrantInheritedReadAccess(const std::filesystem::path& path)
+{
+    auto [everyoneSid, everyoneSidBuffer] = wsl::windows::common::security::CreateSid(SECURITY_WORLD_SID_AUTHORITY, SECURITY_WORLD_RID);
+    EXPLICIT_ACCESS access{};
+    access.grfAccessMode = GRANT_ACCESS;
+    access.grfAccessPermissions = FILE_GENERIC_READ;
+    access.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    BuildTrusteeWithSid(&access.Trustee, everyoneSid);
+
+    PACL originalAcl{};
+    wil::unique_hlocal descriptor;
+    THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
+        path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &originalAcl, nullptr, &descriptor));
+
+    wsl::windows::common::security::unique_acl acl;
+    THROW_IF_WIN32_ERROR(SetEntriesInAcl(1, &access, originalAcl, &acl));
+    THROW_IF_WIN32_ERROR(SetNamedSecurityInfoW(
+        const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, acl.get(), nullptr));
+}
+
+void ValidateVhdPermissions(const std::filesystem::path& path)
+{
+    const auto tokenUser = wil::get_token_information<TOKEN_USER>();
+    auto [administratorsSid, administratorsSidBuffer] =
+        wsl::windows::common::security::CreateSid(SECURITY_NT_AUTHORITY, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS);
+
+    PSID owner{};
+    PACL dacl{};
+    wil::unique_hlocal descriptor;
+    THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
+        path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &descriptor));
+
+    VERIFY_IS_TRUE(EqualSid(owner, tokenUser->User.Sid));
+    VERIFY_IS_NOT_NULL(dacl);
+    VERIFY_ARE_EQUAL(2, dacl->AceCount);
+
+    SECURITY_DESCRIPTOR_CONTROL control{};
+    DWORD revision{};
+    THROW_IF_WIN32_BOOL_FALSE(GetSecurityDescriptorControl(descriptor.get(), &control, &revision));
+    VERIFY_IS_TRUE(WI_IsFlagSet(control, SE_DACL_PROTECTED));
+
+    bool foundUser = false;
+    bool foundAdministrators = false;
+    for (DWORD index = 0; index < dacl->AceCount; ++index)
+    {
+        void* ace{};
+        THROW_IF_WIN32_BOOL_FALSE(GetAce(dacl, index, &ace));
+        auto* allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
+        VERIFY_ARE_EQUAL(ACCESS_ALLOWED_ACE_TYPE, allowed->Header.AceType);
+        VERIFY_ARE_EQUAL(0, allowed->Header.AceFlags);
+        VERIFY_ARE_EQUAL(FILE_ALL_ACCESS, allowed->Mask);
+        if (EqualSid(&allowed->SidStart, tokenUser->User.Sid))
+        {
+            foundUser = true;
+        }
+        else
+        {
+            VERIFY_IS_TRUE(EqualSid(&allowed->SidStart, administratorsSid));
+            foundAdministrators = true;
+        }
+    }
+
+    VERIFY_IS_TRUE(foundUser);
+    VERIFY_IS_TRUE(foundAdministrators);
+}
+
 class UnitTests
 {
     WSL_TEST_CLASS(UnitTests)
@@ -3548,7 +3615,12 @@ EOF
             auto unregisterDistro =
                 wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"--unregister {}", copyName)); });
 
+            VERIFY_IS_TRUE(std::filesystem::create_directory(destination));
+            GrantInheritedReadAccess(destination);
+
             WslShutdown();
+
+            const auto vhdSize = std::filesystem::file_size(exportPath / L"ext4.vhdx");
             wsl::windows::common::SubProcess process(
                 nullptr,
                 LxssGenerateWslCommandLine(std::format(L"--manage {} --move \"\\{}\"", copyName, destinationName).c_str()).c_str());
@@ -3556,6 +3628,43 @@ EOF
             VERIFY_ARE_EQUAL(process.Run(), 0L);
 
             VERIFY_IS_TRUE(std::filesystem::exists(destination / L"ext4.vhdx"));
+            VERIFY_IS_FALSE(std::filesystem::exists(exportPath / L"ext4.vhdx"));
+            ValidateVhdPermissions(destination / L"ext4.vhdx");
+            VERIFY_ARE_EQUAL(vhdSize, std::filesystem::file_size(destination / L"ext4.vhdx"));
+
+            const bool encrypted = EncryptFileW((destination / L"ext4.vhdx").c_str());
+            if (!encrypted)
+            {
+                const auto error = GetLastError();
+                if (error == ERROR_NOT_SUPPORTED || error == ERROR_EFS_DISABLED)
+                {
+                    LogSkipped("EFS is unavailable for the cross-volume move test: %lu", error);
+                }
+                else
+                {
+                    VERIFY_ARE_EQUAL(ERROR_SUCCESS, error);
+                }
+            }
+
+            GrantInheritedReadAccess(exportPath);
+            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--manage {} --move \"{}\"", copyName, exportPath.wstring())), 0L);
+            VERIFY_IS_FALSE(std::filesystem::exists(destination / L"ext4.vhdx"));
+            ValidateVhdPermissions(exportPath / L"ext4.vhdx");
+            VERIFY_ARE_EQUAL(vhdSize, std::filesystem::file_size(exportPath / L"ext4.vhdx"));
+            if (encrypted)
+            {
+                const auto attributes = GetFileAttributesW((exportPath / L"ext4.vhdx").c_str());
+                VERIFY_ARE_NOT_EQUAL(INVALID_FILE_ATTRIBUTES, attributes);
+                VERIFY_IS_TRUE(WI_IsFlagSet(attributes, FILE_ATTRIBUTE_ENCRYPTED));
+
+                // Decrypt the VHD because older Windows builds don't support mounting encrypted VHDs.
+                VERIFY_WIN32_BOOL_SUCCEEDED(DecryptFileW((exportPath / L"ext4.vhdx").c_str(), 0));
+
+                LogInfo("Validated that wsl --manage --move preserves EFS encryption across volumes.");
+            }
+
+            auto [output, error] = LxsstuLaunchWslAndCaptureOutput(std::format(L"-d {} echo ok", copyName));
+            VERIFY_ARE_EQUAL(output, L"ok\n");
         }
     }
 
@@ -3564,54 +3673,29 @@ EOF
         const auto path = std::filesystem::path(L"wsl-test-vhd-permissions.vhdx");
 
         const auto tokenUser = wil::get_token_information<TOKEN_USER>();
-        auto [administratorsSid, administratorsSidBuffer] =
-            wsl::windows::common::security::CreateSid(SECURITY_NT_AUTHORITY, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS);
 
         for (const auto fixed : {false, true})
         {
             auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove(path); });
             wsl::core::filesystem::CreateVhd(path.c_str(), 16 * _1MB, tokenUser->User.Sid, false, fixed);
 
-            PSID owner{};
-            PACL dacl{};
-            wil::unique_hlocal descriptor;
-            THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
-                path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &descriptor));
-
-            VERIFY_IS_TRUE(EqualSid(owner, tokenUser->User.Sid));
-            VERIFY_IS_NOT_NULL(dacl);
-            VERIFY_ARE_EQUAL(2, dacl->AceCount);
-
-            SECURITY_DESCRIPTOR_CONTROL control{};
-            DWORD revision{};
-            THROW_IF_WIN32_BOOL_FALSE(GetSecurityDescriptorControl(descriptor.get(), &control, &revision));
-            VERIFY_IS_TRUE(WI_IsFlagSet(control, SE_DACL_PROTECTED));
-
-            bool foundUser = false;
-            bool foundAdministrators = false;
-            for (DWORD index = 0; index < dacl->AceCount; ++index)
-            {
-                void* ace{};
-                THROW_IF_WIN32_BOOL_FALSE(GetAce(dacl, index, &ace));
-                auto* allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
-                VERIFY_ARE_EQUAL(ACCESS_ALLOWED_ACE_TYPE, allowed->Header.AceType);
-                VERIFY_ARE_EQUAL(0, allowed->Header.AceFlags);
-                VERIFY_ARE_EQUAL(FILE_ALL_ACCESS, allowed->Mask);
-                if (EqualSid(&allowed->SidStart, tokenUser->User.Sid))
-                {
-                    foundUser = true;
-                }
-                else
-                {
-                    VERIFY_IS_TRUE(EqualSid(&allowed->SidStart, administratorsSid));
-                    foundAdministrators = true;
-                }
-            }
-
-            VERIFY_IS_TRUE(foundUser);
-            VERIFY_IS_TRUE(foundAdministrators);
+            ValidateVhdPermissions(path);
             VERIFY_IS_TRUE(std::filesystem::remove(path));
         }
+    }
+
+    TEST_METHOD(CreateImportedVhdPermissions)
+    {
+        const std::filesystem::path directory = L"wsl-test-import-vhd-permissions";
+        VERIFY_IS_TRUE(std::filesystem::create_directory(directory));
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(directory); });
+        GrantInheritedReadAccess(directory);
+
+        const auto path = directory / L"ext4.vhdx";
+        const auto tokenUser = wil::get_token_information<TOKEN_USER>();
+        auto file = wsl::core::filesystem::CreateFile(
+            path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, tokenUser->User.Sid);
+        ValidateVhdPermissions(path);
     }
 
     WSL2_TEST_METHOD(SetSparseWithProtectedVhd)
@@ -8307,6 +8391,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             LOG_IF_WIN32_BOOL_FALSE(DeleteFile(vhdxPath));
             LOG_IF_WIN32_BOOL_FALSE(DeleteFile(exportedVhdPath));
             LxsstuLaunchWsl(std::format(L"--unregister {}", newDistroName));
+            std::filesystem::remove_all(newDistroName);
         });
 
         // Attempt to export the distribution to a .vhd (should fail).
@@ -8326,11 +8411,15 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         // Convert the .vhdx to .vhd.
         LxsstuLaunchPowershellAndCaptureOutput(std::format(L"Convert-VHD -Path '{}' -DestinationPath '{}'", vhdxPath, vhdPath));
 
-        // Import a new distribution from the .vhd file.
+        // Import a new distribution from the .vhd file and validate that the created VHD has the correct permissions.
+        VERIFY_IS_TRUE(std::filesystem::create_directory(newDistroName));
+        GrantInheritedReadAccess(newDistroName);
+
         std::tie(out, err) =
             LxsstuLaunchWslAndCaptureOutput(std::format(L"--import {} {} {} --vhd", newDistroName, newDistroName, vhdPath));
         VERIFY_ARE_EQUAL(out, L"The operation completed successfully. \r\n");
         VERIFY_ARE_EQUAL(err, L"");
+        ValidateVhdPermissions(std::filesystem::path(newDistroName) / vhdPath);
 
         // Export the newly imported distribution to another .vhd file.
         std::tie(out, err) = LxsstuLaunchWslAndCaptureOutput(std::format(L"--export {} {} --format vhd", newDistroName, exportedVhdPath));
