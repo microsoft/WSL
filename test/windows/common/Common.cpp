@@ -680,7 +680,7 @@ void CaptureLiveDump()
     LogInfo("Dump size: %llu", std::filesystem::file_size(targetFile));
 
     // Try to compress the dump.
-    std::wstring command = std::format(L"tar.exe -czf \"{}.tar.gz\" -C \"{}\" livedump.dmp", targetFile, g_dumpFolder);
+    std::wstring command = std::format(L"tar.exe -czf \"{}.tar.gz\" -C \"{}\\.\" livedump.dmp", targetFile, g_dumpFolder);
     if (LxsstuRunCommand(command.data()) != 0)
     {
         LogError("Failed to compress live dump");
