@@ -54,7 +54,19 @@ struct Process : ProcessT<Process>
     WslcProcessCallbacks GetEventCallbacks() const noexcept;
 
 private:
-    std::shared_ptr<unique_wslc_process> GetProcess() const;
+    // Holds the lock during the call, so that Close() can't release the handle while it is in use.
+    template <typename TFunction, typename... TArgs>
+    HRESULT CallProcess(TFunction function, TArgs&&... args) const
+    {
+        auto lock = m_lock.lock_shared();
+        if (!m_process || !*m_process)
+        {
+            throw winrt::hresult_illegal_method_call(L"Process has not been started");
+        }
+
+        return function(m_process->get(), std::forward<TArgs>(args)...);
+    }
+
     void EnsureNotStarted() const;
     void EnsureCanStart() const;
 
@@ -82,7 +94,7 @@ private:
 
     // Releasing the process handle will disconnect the callbacks.
     // Keep this at the end so that it is released first, ensuring the events aren't destroyed while they may still be signaled.
-    // Queries and the exit wait hold their own reference, so a container restart can replace it while they still use it.
+    // The exit wait holds its own reference, so a container restart can replace it while the wait still uses it.
     _Guarded_by_(m_lock) std::shared_ptr<unique_wslc_process> m_process;
 };
 

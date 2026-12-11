@@ -155,17 +155,6 @@ void Process::Start()
     StartWaitingForExit(std::move(process));
 }
 
-std::shared_ptr<unique_wslc_process> Process::GetProcess() const
-{
-    auto lock = m_lock.lock_shared();
-    if (!m_process || !*m_process)
-    {
-        throw winrt::hresult_illegal_method_call(L"Process has not been started");
-    }
-
-    return m_process;
-}
-
 void Process::EnsureNotStarted() const
 {
     auto lock = m_lock.lock_shared();
@@ -194,27 +183,27 @@ void Process::EnsureCanStart() const
 uint32_t Process::Pid()
 {
     uint32_t pid;
-    winrt::check_hresult(WslcGetProcessPid(GetProcess()->get(), &pid));
+    winrt::check_hresult(CallProcess(WslcGetProcessPid, &pid));
     return pid;
 }
 
 winrt::Microsoft::WSL::Containers::ProcessState Process::State()
 {
     WslcProcessState state;
-    winrt::check_hresult(WslcGetProcessState(GetProcess()->get(), &state));
+    winrt::check_hresult(CallProcess(WslcGetProcessState, &state));
     return static_cast<winrt::Microsoft::WSL::Containers::ProcessState>(state);
 }
 
 int32_t Process::ExitCode()
 {
     int32_t exitCode;
-    winrt::check_hresult(WslcGetProcessExitCode(GetProcess()->get(), &exitCode));
+    winrt::check_hresult(CallProcess(WslcGetProcessExitCode, &exitCode));
     return exitCode;
 }
 
 void Process::Signal(winrt::Microsoft::WSL::Containers::Signal const& signal)
 {
-    winrt::check_hresult(WslcSignalProcess(GetProcess()->get(), static_cast<WslcSignal>(signal)));
+    winrt::check_hresult(CallProcess(WslcSignalProcess, static_cast<WslcSignal>(signal)));
 }
 
 winrt::Windows::Storage::Streams::IInputStream Process::GetOutputStream(winrt::Microsoft::WSL::Containers::ProcessOutputHandle const& outputHandle)
@@ -225,14 +214,14 @@ winrt::Windows::Storage::Streams::IInputStream Process::GetOutputStream(winrt::M
     }
 
     wil::unique_handle handle;
-    winrt::check_hresult(WslcGetProcessIOHandle(GetProcess()->get(), static_cast<WslcProcessIOHandle>(outputHandle), handle.put()));
+    winrt::check_hresult(CallProcess(WslcGetProcessIOHandle, static_cast<WslcProcessIOHandle>(outputHandle), handle.put()));
     return winrt::make<IOHandleInputStream>(std::move(handle));
 }
 
 winrt::Windows::Storage::Streams::IOutputStream Process::GetInputStream()
 {
     wil::unique_handle handle;
-    winrt::check_hresult(WslcGetProcessIOHandle(GetProcess()->get(), WSLC_PROCESS_IO_HANDLE_STDIN, handle.put()));
+    winrt::check_hresult(CallProcess(WslcGetProcessIOHandle, WSLC_PROCESS_IO_HANDLE_STDIN, handle.put()));
     return winrt::make<IOHandleOutputStream>(std::move(handle));
 }
 
@@ -301,17 +290,24 @@ void CALLBACK Process::ExitCallback(INT32 exitCode, _In_opt_ PVOID context) noex
 
 WslcProcess Process::ToHandle()
 {
-    return GetProcess()->get();
+    WslcProcess handle{};
+    winrt::check_hresult(CallProcess([&](WslcProcess process) {
+        handle = process;
+        return S_OK;
+    }));
+
+    return handle;
 }
 
 void Process::Close()
 {
+    // Acquiring the lock exclusively waits for in-flight queries, and later queries see the detached process as not started.
     std::shared_ptr<unique_wslc_process> process;
     winrt::Windows::Foundation::IAsyncAction waitForExitAction;
     {
-        auto lock = m_lock.lock_shared();
-        process = m_process;
-        waitForExitAction = m_waitForExitAction;
+        auto lock = m_lock.lock_exclusive();
+        process = std::exchange(m_process, {});
+        waitForExitAction = std::exchange(m_waitForExitAction, nullptr);
     }
 
     if (waitForExitAction)
@@ -323,14 +319,17 @@ void Process::Close()
     // can still be used by the exit wait, which releases them when it completes.
     if (process && *process && m_outputMode == ProcessOutputMode::Event)
     {
-        winrt::check_hresult(WslcReleaseProcess(process->get()));
+        const auto hr = WslcReleaseProcess(process->get());
+        if (FAILED(hr))
+        {
+            // Keep the handle so that it can be released later from another thread.
+            auto lock = m_lock.lock_exclusive();
+            m_process = std::move(process);
+            winrt::throw_hresult(hr);
+        }
+
         std::ignore = process->release();
     }
-
-    // GetProcess() rejects native operations after a successful release clears the process handle.
-    auto lock = m_lock.lock_exclusive();
-    m_process.reset();
-    m_waitForExitAction = nullptr;
 }
 
 void Process::final_release(std::unique_ptr<Process> self) noexcept
