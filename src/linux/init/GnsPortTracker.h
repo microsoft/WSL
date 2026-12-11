@@ -155,8 +155,6 @@ private:
 
     void ReserveUntrackedUdpPorts(const ActivePorts& Ports);
 
-    static std::pair<std::uint16_t, std::uint16_t> GetEphemeralPortRange();
-
     void RunPortListing();
 
     ActivePorts ListBoundPorts();
@@ -183,7 +181,6 @@ private:
 
     std::map<PortAllocation, std::optional<Clock::time_point>> m_allocatedPorts;
     std::map<PortAllocation, RefusedReservation> m_refusedUdpPorts; // Untracked UDP sockets the host refused to reserve
-    std::pair<std::uint16_t, std::uint16_t> m_hostReservedPortRange;
     std::shared_ptr<wsl::shared::SocketChannel> m_hvSocketChannel;
     NetlinkChannel m_channel;
 

@@ -16,7 +16,6 @@
 #include "GnsPortTracker.h"
 #include "lxinitshared.h"
 #include "seccomp_defs.h"
-#include "util.h"
 
 // TODO: Include <sys/pidfd.h> and remove this once musl provides it.
 // <linux/pidfd.h> cannot be used because it conflicts with musl's <fcntl.h>.
@@ -40,10 +39,6 @@ GnsPortTracker::GnsPortTracker(
     m_networkingMode(networkingMode)
 {
     m_networkNamespace = std::filesystem::read_symlink("/proc/self/ns/net").string();
-
-    // Read once: at this point the range is the one that the host reserved. The guest can change the sysctl later,
-    // but that doesn't change the host reservation.
-    m_hostReservedPortRange = GetEphemeralPortRange();
     GNS_LOG_INFO("GnsPortTracker initialized with networking mode ({})", static_cast<int>(m_networkingMode));
 }
 
@@ -335,18 +330,17 @@ try
     // Sockets that the kernel creates for itself, such as the UDP socket of a VXLAN, GENEVE or WireGuard
     // device, never go through bind(), so the seccomp trap never reserves their port on the host and
     // inbound packets for them are not delivered to the guest in mirrored mode.
-    // Reserve any unconnected UDP socket that is not tracked yet. Ports in the range that the host already
-    // reserved for the guest are skipped. The match is on the full allocation, because a tracked entry for the
-    // same port on another address may not have reserved anything on the host (for example 127.0.0.2).
+    // Reserve any unconnected UDP socket that is not tracked yet. The match is on the full allocation, because a
+    // tracked entry for the same port on another address may not have reserved anything on the host (for example
+    // 127.0.0.2).
     // A refused request is retried with an increasing delay, because the failure can be temporary.
     // Once reserved, ReconcileAllocatedPorts releases the port when no socket uses it anymore.
 
     std::erase_if(m_refusedUdpPorts, [&](const auto& entry) { return !Ports.UnconnectedUdp.contains(entry.first); });
 
-    const auto [reservedStart, reservedEnd] = m_hostReservedPortRange;
     for (auto socket : Ports.UnconnectedUdp)
     {
-        if (socket.Port == 0 || (socket.Port >= reservedStart && socket.Port <= reservedEnd) || m_allocatedPorts.contains(socket))
+        if (socket.Port == 0 || m_allocatedPorts.contains(socket))
         {
             continue;
         }
@@ -383,21 +377,6 @@ try
 catch (const std::exception& e)
 {
     GNS_LOG_ERROR("Failed to reserve untracked UDP ports, {}", e.what());
-}
-
-std::pair<std::uint16_t, std::uint16_t> GnsPortTracker::GetEphemeralPortRange()
-{
-    // N.B. IPv6 uses the IPv4 range as well.
-    const auto content = UtilReadFileContent("/proc/sys/net/ipv4/ip_local_port_range");
-    unsigned int start = 0;
-    unsigned int end = 0;
-    if (sscanf(content.c_str(), "%u %u", &start, &end) != 2 || start > end || end > UINT16_MAX)
-    {
-        // Linux's default range.
-        return {32768, 60999};
-    }
-
-    return {static_cast<std::uint16_t>(start), static_cast<std::uint16_t>(end)};
 }
 
 int GnsPortTracker::RequestPort(const PortAllocation& Port, bool allocate)

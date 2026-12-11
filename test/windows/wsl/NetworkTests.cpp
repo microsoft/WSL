@@ -4899,25 +4899,6 @@ class MirroredTests
         WaitForHostUdpPort(port, false, std::chrono::minutes(2));
     }
 
-    WSL2_TEST_METHOD(MirroredKernelUdpSocketIsReservedAfterEphemeralRangeChange)
-    {
-        MIRRORED_NETWORKING_TEST_ONLY();
-
-        m_config->Update(LxssGenerateTestConfig({.networkingMode = wsl::core::NetworkingMode::Mirrored}));
-        WaitForMirroredStateInLinux();
-
-        WslKeepAlive keepAlive;
-
-        // Widening the guest's ephemeral range doesn't widen the host reservation, so a port that is only in the
-        // new range must still be reserved. Shut down afterwards to restore the range.
-        constexpr uint16_t port = 4791;
-        auto restoreRange = wil::scope_exit([]() { WslShutdown(); });
-        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"echo 1024 65000 > /proc/sys/net/ipv4/ip_local_port_range"), (DWORD)0);
-
-        auto deleteDevice = CreateGuestVxlan(port);
-        WaitForHostUdpPort(port, true, std::chrono::seconds(30));
-    }
-
     WSL2_TEST_METHOD(MirroredKernelUdpSocketIsReservedWithLoopbackBindOnSamePort)
     {
         MIRRORED_NETWORKING_TEST_ONLY();
