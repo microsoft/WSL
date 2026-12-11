@@ -309,6 +309,7 @@ public:
         WslKeepAlive keepAlive;
 
         ValidateDrvfsMounts(CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, Mode);
+        ValidateSystemDistroSharedMemoryMount();
     }
 
     void DrvfsMountNonElevatedSystemDistroEnabled(DrvFsMode Mode)
@@ -322,6 +323,7 @@ public:
         WslKeepAlive keepAlive(nonElevatedToken.get());
 
         ValidateDrvfsMounts(CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, Mode);
+        ValidateSystemDistroSharedMemoryMount();
     }
 
     static void XattrDrvFs(DrvFsMode Mode)
@@ -1121,6 +1123,27 @@ private:
 
         RemoveDirectoryA(MountPoint);
         DeleteFileA(VhdPath);
+    }
+
+    static void ValidateSystemDistroSharedMemoryMount()
+    {
+        auto getSharedMemoryMount = [](HANDLE token) {
+            const auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"--system --exec mount", 0, nullptr, token);
+            for (const auto& line : LxssSplitString(output, L"\n"))
+            {
+                if (line.starts_with(L"wslg on "))
+                {
+                    return line;
+                }
+            }
+
+            return std::wstring{};
+        };
+
+        const auto elevatedMount = getSharedMemoryMount(nullptr);
+        VERIFY_IS_FALSE(elevatedMount.empty());
+        const auto nonElevatedToken = GetNonElevatedToken();
+        VERIFY_ARE_EQUAL(elevatedMount, getSharedMemoryMount(nonElevatedToken.get()));
     }
 
     static void ValidateDrvfsMounts(DWORD CreateProcessFlags, DrvFsMode Mode)
