@@ -75,6 +75,9 @@ winrt::Windows::Foundation::IAsyncAction Process::StartWaitingForExitAsync(std::
     cancellation.enable_propagation();
 
     auto weak_this = get_weak();
+
+    // resume_on_signal completes inline if the process has already exited, which would raise Exited on the caller's thread.
+    co_await winrt::resume_background();
     co_await winrt::resume_on_signal(exitEventHandle.get());
 
     try
