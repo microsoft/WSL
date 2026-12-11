@@ -22,6 +22,9 @@ WSLCComposeOperation::Request WSLCComposeOperation::CaptureRequest(const WSLCCom
     case WSLCComposeActionStop:
         THROW_HR_IF(E_INVALIDARG, request.ActionOptions.Type != WSLCComposeActionOptionsTypeStop);
         break;
+    case WSLCComposeActionKill:
+        THROW_HR_IF(E_INVALIDARG, request.ActionOptions.Type != WSLCComposeActionOptionsTypeKill);
+        break;
     case WSLCComposeActionDown:
     {
         THROW_HR_IF(E_INVALIDARG, request.ActionOptions.Type != WSLCComposeActionOptionsTypeDown);
@@ -198,6 +201,7 @@ ComposeExecutionResult WSLCComposeOperation::RunOperation(std::string& projectKe
     case WSLCComposeActionStart:
     case WSLCComposeActionStop:
     case WSLCComposeActionRemove:
+    case WSLCComposeActionKill:
     case WSLCComposeActionDown:
         break;
     }

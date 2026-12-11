@@ -621,6 +621,7 @@ typedef enum _WSLCComposeAction
     WSLCComposeActionAttach,
     WSLCComposeActionStop,
     WSLCComposeActionRemove,
+    WSLCComposeActionKill,
     WSLCComposeActionDown,
 } WSLCComposeAction;
 
@@ -651,7 +652,7 @@ typedef struct _WSLCComposeDocumentCollection
 
 typedef struct _WSLCComposeProject
 {
-    // Documents supports every action; ProjectKey supports Start, Attach, Stop, Remove, and Down.
+    // Documents supports every action; ProjectKey supports Start, Attach, Stop, Remove, Kill, and Down.
     // ProjectKey is the exact normalized project name within the owning WSLC session.
     WSLCComposeProjectType Type;
 
@@ -670,6 +671,7 @@ typedef enum _WSLCComposeActionOptionsType
 {
     WSLCComposeActionOptionsTypeNone,
     WSLCComposeActionOptionsTypeStop,
+    WSLCComposeActionOptionsTypeKill,
     WSLCComposeActionOptionsTypeDown,
 } WSLCComposeActionOptionsType;
 
@@ -679,6 +681,11 @@ typedef struct _WSLCComposeStopOptions
     // An interrupted Up can have a resolved project key with no containers to stop.
     BOOL AllowEmptyProject;
 } WSLCComposeStopOptions;
+
+typedef struct _WSLCComposeKillOptions
+{
+    WSLCSignal Signal;
+} WSLCComposeKillOptions;
 
 typedef enum _WSLCComposeImageRemoval
 {
@@ -702,7 +709,7 @@ typedef struct _WSLCComposeDownOptions
 
 typedef struct _WSLCComposeActionOptions
 {
-    // Stop and Down require their matching variants; every other action requires None.
+    // Stop, Kill, and Down require their matching variants; every other action requires None.
     WSLCComposeActionOptionsType Type;
 
     [switch_type(WSLCComposeActionOptionsType), switch_is(Type)]
@@ -712,6 +719,8 @@ typedef struct _WSLCComposeActionOptions
         ULONG Reserved;
         [case(WSLCComposeActionOptionsTypeStop)]
         WSLCComposeStopOptions Stop;
+        [case(WSLCComposeActionOptionsTypeKill)]
+        WSLCComposeKillOptions Kill;
         [case(WSLCComposeActionOptionsTypeDown)]
         WSLCComposeDownOptions Down;
         [default];

@@ -59,7 +59,7 @@ class WSLCE2EComposeDownTests
         VerifyComposeProjectAbsent(ProjectName);
 
         result = RunWslc(std::format(L"compose -p {} down", ProjectName));
-        result.Verify({.Stderr = wsl::shared::Localization::WSLCCLI_ComposeNoResourceToRemove(ProjectName) + L"\r\n", .ExitCode = 0});
+        result.Verify({.Stderr = wsl::shared::Localization::WSLCCLI_ComposeNoResourceToRemove() + L"\r\n", .ExitCode = 0});
     }
 
     WSLC_TEST_METHOD(WSLCE2E_Compose_Down_ProjectNameRemovesImages)

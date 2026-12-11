@@ -2803,8 +2803,16 @@ For privacy information about this product please visit https://aka.ms/privacy.<
     <value>Stop and remove the containers and default network of a Compose project. Anonymous volumes and the images used by its services can also be removed.</value>
   </data>
   <data name="WSLCCLI_ComposeNoResourceToRemove" xml:space="preserve">
-    <value>No resource found to remove for project "{}".</value>
-    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+    <value>No resource found to remove.</value>
+  </data>
+  <data name="WSLCCLI_ComposeKillDesc" xml:space="preserve">
+    <value>Kill containers in a compose session.</value>
+  </data>
+  <data name="WSLCCLI_ComposeKillLongDesc" xml:space="preserve">
+    <value>Force the running containers in a compose session to stop by sending a signal.</value>
+  </data>
+  <data name="WSLCCLI_ComposeKillNoContainers" xml:space="preserve">
+    <value>No container to kill.</value>
   </data>
   <data name="WSLCCLI_ComposePsDesc" xml:space="preserve">
     <value>List containers in a compose session.</value>

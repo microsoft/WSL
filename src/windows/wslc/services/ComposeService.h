@@ -36,6 +36,9 @@ struct ComposeService
     static void Down(Terminal& terminal, models::Session& session, const models::ComposeProject& project, const WSLCComposeDownOptions& options, HANDLE cancelEvent);
     static void ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey);
 
+    // Returns the number of running containers that were signaled.
+    static size_t Kill(Terminal& terminal, models::Session& session, const models::ComposeProject& project, WSLCSignal signal, HANDLE cancelEvent);
+
     static std::string ResolveProjectKey(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent);
 
     // Lists the project's containers sorted by name; stopped containers are included when all is set.

@@ -276,14 +276,26 @@ void StopCompose(CLIExecutionContext& context)
 
 void DownCompose(CLIExecutionContext& context)
 {
-    WSLCComposeDownOptions options{};
-    options.TimeoutSeconds = context.Args.Contains(ArgType::Timeout) ? context.Args.GetValue<ArgType::Timeout>() : WSLC_STOP_TIMEOUT_DEFAULT;
-    options.RemoveOrphans = context.Args.Contains(ArgType::RemoveOrphans);
-    options.RemoveVolumes = context.Args.Contains(ArgType::Volumes);
-    options.RemoveImages = context.Args.Contains(ArgType::Rmi) ? context.Args.GetValue<ArgType::Rmi>() : WSLCComposeImageRemovalNone;
+    const WSLCComposeDownOptions options{
+        .TimeoutSeconds = context.Args.GetValue<ArgType::Timeout>(WSLC_STOP_TIMEOUT_DEFAULT),
+        .RemoveOrphans = context.Args.GetValue<ArgType::RemoveOrphans>(),
+        .RemoveVolumes = context.Args.GetValue<ArgType::Volumes>(),
+        .RemoveImages = context.Args.GetValue<ArgType::Rmi>(WSLCComposeImageRemovalNone),
+    };
 
     auto& session = context.Data.Get<Data::Session>();
     ComposeService::Down(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), options, context.CreateCancelEvent());
+}
+
+void KillCompose(CLIExecutionContext& context)
+{
+    const auto signal = context.Args.GetValue<ArgType::Signal>(WSLCSignalSIGKILL);
+
+    auto& session = context.Data.Get<Data::Session>();
+    if (ComposeService::Kill(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), signal, context.CreateCancelEvent()) == 0)
+    {
+        context.Terminal.Warn(L"{}\n", Localization::WSLCCLI_ComposeKillNoContainers());
+    }
 }
 
 namespace {
