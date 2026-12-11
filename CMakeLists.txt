@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
 set(CMAKE_SYSTEM_VERSION 10.0.26100.0)
 
+# N.B. 'Embedded' debug format is required to share PCH across targets.
+set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT Embedded)
+
 project(wsl)
 
 # Rationalize TARGET_PLATFORM
@@ -344,10 +347,9 @@ if (${WSL_BUILD_THIN_PACKAGE})
     add_compile_definitions(WSL_DEV_THIN_MSI_PACKAGE="${BIN}/wsl.msi")
 endif ()
 
-string(REPLACE "/Zi" "" CMAKE_CXX_FLAGS_DEBUG ${CMAKE_CXX_FLAGS_DEBUG})  # make sure /Zi is removed from the debug flags
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /bigobj /W3 /WX /ZH:SHA_256")
-set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} /Z7 -DDEBUG -DDBG")
-set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} /Zi /guard:cf /Qspectre")
+set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -DDEBUG -DDBG")
+set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} /guard:cf /Qspectre")
 
 # Linker flags
 
