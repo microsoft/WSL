@@ -437,8 +437,9 @@ private:
     void RecoverExistingNetworks();
     std::vector<common::docker_schema::ContainerInfo> ListDockerContainers(
         bool all, int limit, const std::map<std::string, std::vector<std::string>>& filters, bool size = false);
-    std::vector<ComposeDiscoveredContainer> DiscoverComposeContainers(std::string_view projectKey);
-    // reuseNetwork keeps an existing default network for containers outside spec; otherwise the network is replaced.
+    ComposeObservedState ObserveComposeProject(const ComposeObservationRequest& request, const ComposeCancellation& cancellation);
+    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ResolveComposeContainers(const ComposeObservedState& observed, const ComposeCancellation& cancellation);
+    // reuseNetwork keeps the observed default network for containers outside spec; otherwise the network is replaced.
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> CreateComposeContainers(
         const ComposeSpec& spec, bool reuseNetwork, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
 

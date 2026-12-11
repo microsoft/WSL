@@ -1,6 +1,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
 #include "precomp.h"
+#include "ComposeDiscovery.h"
 #include "ComposeNormalizer.h"
 #include "wslutil.h"
 #include <set>
@@ -77,10 +78,7 @@ ComposeSpec ComposeNormalizer::Normalize(const ComposeDocuments& documents, cons
         THROW_HR_WITH_USER_ERROR_IF(
             E_INVALIDARG,
             Localization::MessageWslcComposeServiceNameInvalid(container.ServiceName),
-            container.ServiceName.empty() || !std::ranges::all_of(container.ServiceName, [](unsigned char value) {
-                return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9') ||
-                       value == '.' || value == '_' || value == '-';
-            }));
+            !ComposeResourceIdentity::IsValidServiceName(container.ServiceName));
 
         if (container.Name.empty())
         {
@@ -119,15 +117,7 @@ std::string ComposeNormalizer::ValidateProjectKey(std::string_view projectKey)
 
 bool ComposeNormalizer::IsValidProjectKey(std::string_view projectKey) noexcept
 {
-    if (projectKey.empty() || projectKey.size() > WSLC_MAX_COMPOSE_PROJECT_NAME_LENGTH ||
-        !std::isalnum(static_cast<unsigned char>(projectKey.front())))
-    {
-        return false;
-    }
-
-    return std::ranges::all_of(projectKey, [](unsigned char value) {
-        return std::isdigit(value) || std::islower(value) || value == '-' || value == '_';
-    });
+    return ComposeResourceIdentity::IsValidProjectName(projectKey);
 }
 
 } // namespace wsl::windows::service::wslc

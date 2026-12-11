@@ -2,6 +2,7 @@
 
 #include "precomp.h"
 #include "ComposeReconciler.h"
+#include "ComposeNormalizer.h"
 #include "WSLCSession.h"
 
 namespace wsl::windows::service::wslc {
@@ -38,41 +39,9 @@ ComposeExecutionResult ComposeReconciler::Execute(
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_BUSY), projectLockEntry->Active);
     projectLockEntry->Active = true;
     auto clearActive = wil::scope_exit([&]() { projectLockEntry->Active = false; });
-    auto discovered = m_session.DiscoverComposeContainers(projectKey);
-    cancellation.Check();
-
-    // Document-backed selections are validated against the normalized model before execution. Only Start validates
-    // project-key selections against discovered service labels; other project-key actions select nothing for an
-    // unknown name, so a service removed from the model can still be stopped or removed.
-    const bool projectEmpty = discovered.empty();
-    if (action == WSLCComposeActionStart && !desiredProject.has_value() && !services.empty() && !projectEmpty)
-    {
-        std::vector<std::string_view> discoveredServices;
-        discoveredServices.reserve(discovered.size());
-        std::ranges::transform(
-            discovered, std::back_inserter(discoveredServices), [](const auto& entry) { return std::string_view{entry.Service}; });
-        ValidateComposeServiceSelection(services, discoveredServices);
-    }
-
     const auto isSelected = [&](std::string_view service) {
         return services.empty() || std::ranges::find(services, service) != services.end();
     };
-
-    // Discovery order is retained so results and progress keep resource-identity order.
-    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> containers;
-    containers.reserve(discovered.size());
-    bool otherServicesRemain = false;
-    for (auto& entry : discovered)
-    {
-        if (isSelected(entry.Service))
-        {
-            containers.emplace_back(std::move(entry.Container));
-        }
-        else
-        {
-            otherServicesRemain = true;
-        }
-    }
 
     std::optional<ComposeSpec> selectedProject;
     if (desiredProject.has_value() && !services.empty())
@@ -82,6 +51,58 @@ ComposeExecutionResult ComposeReconciler::Execute(
     }
     const auto& project = selectedProject.has_value() ? selectedProject : desiredProject;
 
+    auto activity = m_session.CreateActivityToken();
+    auto observation = ComposeObservationRequest::ForAction(action, projectKey);
+    if (observation.Scope == ComposeObservationScope::Project)
+    {
+        THROW_HR_IF(E_INVALIDARG, !project);
+        observation.ExpectedResources.push_back(
+            {{.ProjectName = observation.ProjectName, .Kind = ComposeResourceKind::Network, .LogicalName = "default"},
+             ComposeNormalizer::DefaultNetworkName(projectKey)});
+        for (const auto& container : project->Containers)
+        {
+            observation.ExpectedResources.push_back(
+                {{.ProjectName = observation.ProjectName, .Kind = ComposeResourceKind::Container, .LogicalName = container.ServiceName, .ContainerNumber = 1},
+                 container.Name});
+            for (const auto& volume : container.Volumes)
+            {
+                if (!volume.HostPath)
+                {
+                    observation.ReferencedVolumes.insert(volume.Name);
+                }
+            }
+        }
+    }
+    auto observed = m_session.ObserveComposeProject(observation, cancellation);
+    cancellation.Check();
+
+    // Document-backed selections are validated against the normalized model before execution. Only Start validates
+    // project-key selections against observed service labels; other project-key actions select nothing for an
+    // unknown name, so a service removed from the model can still be stopped or removed.
+    const bool projectEmpty = observed.Containers.empty();
+    if (action == WSLCComposeActionStart && !desiredProject.has_value() && !services.empty() && !projectEmpty)
+    {
+        std::vector<std::string_view> observedServices;
+        observedServices.reserve(observed.Containers.size());
+        std::ranges::transform(observed.Containers, std::back_inserter(observedServices), [](const auto& entry) {
+            return std::string_view{entry.Key.LogicalName};
+        });
+        ValidateComposeServiceSelection(services, observedServices);
+    }
+
+    // Containers outside the selection keep using the default network, so Create and Up must not replace it.
+    const auto isObservedSelected = [&](const ComposeObservedContainer& entry) { return isSelected(entry.Key.LogicalName); };
+    const bool otherServicesRemain = !std::ranges::all_of(observed.Containers, isObservedSelected);
+    std::erase_if(observed.Containers, std::not_fn(isObservedSelected));
+    const ComposeResourceKey defaultNetworkKey{
+        .ProjectName = observed.ProjectName, .Kind = ComposeResourceKind::Network, .LogicalName = "default"};
+    const bool reuseNetwork = otherServicesRemain && std::ranges::find(observed.Networks, defaultNetworkKey, &ComposeObservedNetwork::Key) !=
+                                                         observed.Networks.end();
+
+    // Observation order is retained so results and progress keep resource-identity order.
+    auto containers = m_session.ResolveComposeContainers(observed, cancellation);
+    cancellation.Check();
+
     switch (action)
     {
     case WSLCComposeActionCreate:
@@ -89,13 +110,13 @@ ComposeExecutionResult ComposeReconciler::Execute(
         // Create reuses a nonempty discovered set as the selected services' existing resources.
         if (containers.empty())
         {
-            containers = m_session.CreateComposeContainers(*project, otherServicesRemain, cancellation, progressReporter);
+            containers = m_session.CreateComposeContainers(*project, reuseNetwork, cancellation, progressReporter);
         }
         break;
 
     case WSLCComposeActionUp:
         THROW_HR_IF(E_INVALIDARG, !project.has_value());
-        containers = Up(*project, std::move(containers), otherServicesRemain, cancellation, progressReporter);
+        containers = Up(*project, std::move(containers), reuseNetwork, cancellation, progressReporter);
         break;
 
     case WSLCComposeActionStart:

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "ComposeCancellation.h"
+#include "ComposeDiscovery.h"
 #include "ComposeSpec.h"
 #include "ExecutionContext.h"
 #include "wslc.h"
@@ -20,12 +21,6 @@ struct ComposeExecutionResult
 {
     std::vector<WSLCContainerEntry> AffectedContainers;
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> Containers;
-};
-
-struct ComposeDiscoveredContainer
-{
-    std::string Service;
-    Microsoft::WRL::ComPtr<WSLCContainer> Container;
 };
 
 // Throws a localized user error for the first selected service that is not in knownServices.
