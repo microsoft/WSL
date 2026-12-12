@@ -680,12 +680,9 @@ void CaptureLiveDump()
     LogInfo("Dump size: %llu", std::filesystem::file_size(targetFile));
 
     // Try to compress the dump.
-    std::wstring command = L"Powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Compress-Archive -Force -Path '" +
-                           targetFile + L"' -DestinationPath '" + targetFile + L".zip'\"";
+    std::wstring command = std::format(L"tar.exe -czf \"{}.tar.gz\" -C \"{}\\.\" livedump.dmp", targetFile, g_dumpFolder);
     if (LxsstuRunCommand(command.data()) != 0)
     {
-        // Note: powershell will fail to create the .zip if the dump is bigger than 2GB with:
-        // Exception calling "Write" with "3" argument(s): "Stream was too long."
         LogError("Failed to compress live dump");
     }
     else
