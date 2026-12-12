@@ -7131,6 +7131,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
                 auto [out, _] = LxsstuLaunchWslAndCaptureOutput(L"--list --online");
 
                 auto lines = wsl::shared::string::Split<wchar_t>(out, '\n');
+                VERIFY_IS_GREATER_THAN_OR_EQUAL(lines.size(), expected.size() + 4);
 
                 for (size_t i = 0; i < expected.size(); i++)
                 {
@@ -7151,14 +7152,16 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             {
                 "Name": "distro1",
                 "FriendlyName": "distro1Name",
-                "Amd64Url": {"Url": "","Sha256": ""}
+                "Amd64Url": {"Url": "","Sha256": ""},
+                "Arm64Url": {"Url": "","Sha256": ""}
             }
         ],
         "distro2": [
             {
                 "Name": "distro2",
                 "FriendlyName": "distro2Name",
-                "Amd64Url": {"Url": "","Sha256": ""}
+                "Amd64Url": {"Url": "","Sha256": ""},
+                "Arm64Url": {"Url": "","Sha256": ""}
             }
         ]
     }
@@ -7176,14 +7179,16 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             {
                 "Name": "distro2",
                 "FriendlyName": "distro2Name",
-                "Amd64Url": {"Url": "","Sha256": ""}
+                "Amd64Url": {"Url": "","Sha256": ""},
+                "Arm64Url": {"Url": "","Sha256": ""}
             }
         ],
         "distro1": [
             {
                 "Name": "distro1",
                 "FriendlyName": "distro1Name",
-                "Amd64Url": {"Url": "","Sha256": ""}
+                "Amd64Url": {"Url": "","Sha256": ""},
+                "Arm64Url": {"Url": "","Sha256": ""}
             }
         ]
     }
@@ -8126,7 +8131,8 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         }
 
         // Validate that importing an empty VHDX fails.
-        if (LxsstuVmMode())
+        // N.B. This requires wsl --mount, which on ARM64 is only supported starting with Windows build 27653.
+        if (LxsstuVmMode() && (!wsl::shared::Arm64 || wsl::windows::common::helpers::GetWindowsVersion().BuildNumber >= 27653))
         {
             constexpr auto testVhd = L"EmptyVhd.vhdx";
             constexpr auto c_testVhdSize = 20 * _1MB;
