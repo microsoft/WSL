@@ -142,6 +142,7 @@ void DockerExecProcessControl::Signal(int Signal)
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_STATE), m_container == nullptr || !m_pid.has_value() || m_exitEvent.is_signaled());
 
     // N.B. Docker has no API to signal an exec'd process, so signal the pid it reports, which is the one in the VM.
+    //      That pid can only be stale between the process's death and docker's exec_die event.
     m_virtualMachine.Signal(m_pid.value(), Signal);
 }
 
