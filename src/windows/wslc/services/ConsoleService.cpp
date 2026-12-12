@@ -42,11 +42,22 @@ namespace {
             return FALSE;
         }
 
-        // Returning FALSE falls back to the next handler, which terminates this process. That happens when the
-        // process can't be signaled (e.g. the ones created by exec), and on the third interrupt like the docker CLI
-        // does, so a process that ignores SIGINT can't keep the terminal.
-        std::lock_guard lock{g_attachedProcessLock};
-        return g_attachedProcess != nullptr && ++g_forwardedInterrupts < 3 && SUCCEEDED_LOG(g_attachedProcess->Signal(WSLCSignalSIGINT));
+        // Returning FALSE falls back to the next handler, which terminates this process. That happens on the third
+        // interrupt, like the docker CLI does, so a process that ignores SIGINT can't keep the terminal.
+        wil::com_ptr<IWSLCProcess> process;
+        {
+            std::lock_guard lock{g_attachedProcessLock};
+            if (g_attachedProcess == nullptr || ++g_forwardedInterrupts >= 3)
+            {
+                return FALSE;
+            }
+
+            process = g_attachedProcess;
+        }
+
+        // N.B. The processes created by exec can't be signaled: terminate for those too. Any other failure means the
+        //      process is exiting, and its exit code is about to be returned.
+        return LOG_IF_FAILED(process->Signal(WSLCSignalSIGINT)) != HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     }
 
     // Interrupts and joins the stdin-relay worker thread at teardown.

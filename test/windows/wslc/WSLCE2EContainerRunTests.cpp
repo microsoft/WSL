@@ -862,7 +862,9 @@ class WSLCE2EContainerRunTests
         VerifyContainerIsNotListed(WslcContainerName);
 
         // Without -i the container doesn't read the terminal, so ^C has to reach it as a signal.
-        auto session = RunWslcInteractive(TrapSigintCommandLine(L"-t"), ElevationType::Elevated, PseudoConsole{80, 24});
+        // N.B. A new process group ignores Ctrl+C until wslc opts back in.
+        auto session =
+            RunWslcInteractive(TrapSigintCommandLine(L"-t"), ElevationType::Elevated, PseudoConsole{80, 24}, ProcessGroup::Create);
         WaitForPseudoConsoleOutput(session, "ready");
 
         session.Write("\x03");
