@@ -2401,6 +2401,68 @@ services:
         VERIFY_ARE_EQUAL(WSLCComposeOperationStatusFailed, result.value.Status);
     }
 
+    TEST_METHOD(ComposeTopLevelNameSelectsProjectName)
+    {
+        const auto projectPath = std::filesystem::current_path() / "compose-top-level-name";
+        const auto composePath = projectPath / "compose.yaml";
+        VERIFY_IS_TRUE(std::filesystem::create_directory(projectPath));
+        auto cleanup = wil::scope_exit([&] {
+            std::error_code error;
+            std::filesystem::remove_all(projectPath, error);
+        });
+
+        const auto validate = [&](std::string_view name, std::optional<std::string> explicitProjectName = std::nullopt) {
+            WriteFileContent(composePath, std::format("name: {}\nservices:\n  service:\n    image: alpine:latest\n", name));
+            ComposeRequestStorage request{composePath, WSLCComposeActionValidate};
+            if (explicitProjectName.has_value())
+            {
+                request.SetProjectName(std::move(*explicitProjectName));
+            }
+
+            return WaitForCompose(*m_defaultSession, request);
+        };
+
+        const auto verifyProjectKey =
+            [&](std::string_view name, std::string_view expectedProjectKey, std::optional<std::string> explicitProjectName = std::nullopt) {
+                const auto result = validate(name, std::move(explicitProjectName));
+                VERIFY_SUCCEEDED(result.value.Result);
+                VERIFY_ARE_EQUAL(WSLCComposeOperationStatusSucceeded, result.value.Status);
+                VERIFY_ARE_EQUAL(std::string{expectedProjectKey}, std::string{result.value.ProjectKey});
+            };
+
+        const auto directoryName = projectPath.filename().string();
+        verifyProjectKey("My.App_1", "myapp_1");
+        verifyProjectKey("'123'", "123");
+        verifyProjectKey("yes", "yes");
+        verifyProjectKey("!!str 1e3", "1e3");
+        verifyProjectKey("declared", "explicit", "explicit");
+        verifyProjectKey("'!!!'", "explicit", "explicit");
+        verifyProjectKey("''", directoryName);
+        verifyProjectKey("1e309", "1e309");
+        verifyProjectKey("0x10000000000000000", "0x10000000000000000");
+        verifyProjectKey(".1_", "1_");
+
+        const auto verifyRejected =
+            [&](std::string_view name, const std::wstring& expectedMessage, std::optional<std::string> explicitProjectName = std::nullopt) {
+                const auto result = validate(name, std::move(explicitProjectName));
+                VERIFY_ARE_EQUAL(E_INVALIDARG, result.value.Result);
+                VERIFY_ARE_EQUAL(WSLCComposeOperationStatusFailed, result.value.Status);
+                VERIFY_IS_NOT_NULL(result.value.ErrorMessage);
+                VERIFY_ARE_EQUAL(expectedMessage, std::wstring{result.value.ErrorMessage});
+            };
+
+        const auto notString = wsl::shared::Localization::MessageWslcComposeNameStringExpected(
+            std::filesystem::absolute(composePath).lexically_normal().wstring());
+        for (const auto name :
+             {"123", "-1", "0x1A", "0o17", "1_000", "1e3", ".5", ".1_0", "1e-400", ".inf", "true", "FALSE", "~", "", "[a, b]"})
+        {
+            verifyRejected(name, notString);
+        }
+
+        verifyRejected("123", notString, "explicit");
+        verifyRejected("'!!!'", wsl::shared::Localization::MessageWslcComposeProjectNameInvalid("!!!", WSLC_MAX_COMPOSE_PROJECT_NAME_LENGTH));
+    }
+
 private:
     void VerifyInvalidServiceNameValidatedBeforeMutation(std::string_view serviceName, bool useExplicitContainerName)
     {

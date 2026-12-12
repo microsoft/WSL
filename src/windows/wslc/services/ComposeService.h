@@ -46,5 +46,6 @@ struct ComposeService
 
     // Returns the distinct service names of the containers, sorted.
     static std::vector<std::string> ListServices(const std::vector<models::ContainerInformation>& containers);
+    static int Logs(models::Session& session, const std::vector<models::ContainerInformation>& containers, const models::ContainerLogsOptions& options, HANDLE cancelEvent);
 };
 } // namespace wsl::windows::wslc::services

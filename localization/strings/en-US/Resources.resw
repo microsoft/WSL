@@ -2805,6 +2805,12 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   <data name="WSLCCLI_ComposeKillNoContainers" xml:space="preserve">
     <value>No container to kill.</value>
   </data>
+  <data name="WSLCCLI_ComposeLogsDesc" xml:space="preserve">
+    <value>Show logs from a compose session.</value>
+  </data>
+  <data name="WSLCCLI_ComposeLogsLongDesc" xml:space="preserve">
+    <value>Show output from all containers in a compose session.</value>
+  </data>
   <data name="WSLCCLI_ComposePsDesc" xml:space="preserve">
     <value>List containers in a compose session.</value>
   </data>
@@ -2914,6 +2920,10 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   <data name="MessageWslcComposeVersionScalarExpected" xml:space="preserve">
     <value>The Compose file '{0}' is invalid: the top-level 'version' property must be a scalar value.</value>
     <comment>{Locked="{0}"}{Locked="version"}File paths and the property name should not be translated</comment>
+  </data>
+  <data name="MessageWslcComposeNameStringExpected" xml:space="preserve">
+    <value>The Compose file '{0}' is invalid: the top-level 'name' property must be a string.</value>
+    <comment>{Locked="{0}"}{Locked="name"}File paths and the property name should not be translated</comment>
   </data>
   <data name="MessageWslcComposePropertyUnsupported" xml:space="preserve">
     <value>The Compose file '{0}' is invalid: the '{1}' property is not supported.</value>

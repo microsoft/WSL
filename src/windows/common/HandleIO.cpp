@@ -548,8 +548,11 @@ HANDLE AcceptHandle::GetHandle() const
 
 // LineBasedReadHandle
 
-LineBasedReadHandle::LineBasedReadHandle(HandleWrapper&& Handle, std::function<void(const gsl::span<char>& Line)>&& OnLine, bool Crlf) :
-    ReadHandle(std::move(Handle), [this](const gsl::span<char>& Buffer) { OnRead(Buffer); }), OnLine(OnLine), Crlf(Crlf)
+LineBasedReadHandle::LineBasedReadHandle(HandleWrapper&& Handle, std::function<void(const gsl::span<char>& Line)>&& OnLine, LineBasedReadFlags Flags) :
+    ReadHandle(std::move(Handle), [this](const gsl::span<char>& Buffer) { OnRead(Buffer); }),
+    OnLine(OnLine),
+    Crlf(WI_IsFlagSet(Flags, LineBasedReadFlags::Crlf)),
+    PreserveEmptyLines(WI_IsFlagSet(Flags, LineBasedReadFlags::PreserveEmptyLines))
 {
 }
 
@@ -588,7 +591,7 @@ void LineBasedReadHandle::OnRead(const gsl::span<char>& Buffer)
         // Discard the '\r' in CRLF mode.
         PendingBuffer.insert(PendingBuffer.end(), begin, Crlf ? end - 1 : end);
 
-        if (!PendingBuffer.empty())
+        if (PreserveEmptyLines || !PendingBuffer.empty())
         {
             OnLine(PendingBuffer);
             PendingBuffer.clear();

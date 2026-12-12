@@ -456,29 +456,10 @@ size_t ComposeService::Kill(Terminal& terminal, models::Session& session, const 
 
 void ComposeService::ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey)
 {
-    namespace label = wsl::windows::service::wslc::compose::label;
-
     [[maybe_unused]] auto operation = session.BeginContainerOperation();
-    const std::string metadataVersionFilter = std::format("{}={}", label::c_metadataVersion, label::c_metadataVersionValue);
-    const std::string projectFilter = std::format("{}={}", label::c_project, projectKey);
-    const std::array filters{
-        WSLCFilter{.Key = "label", .Value = metadataVersionFilter.c_str()},
-        WSLCFilter{.Key = "label", .Value = projectFilter.c_str()},
-    };
-
-    WSLCListContainersOptions options{};
-    options.Flags = WSLCListContainersFlagsNone;
-    options.Limit = -1;
-    options.Filters = filters.data();
-    options.FiltersCount = static_cast<ULONG>(filters.size());
-
-    wsl::windows::common::wslc::unique_container_entry_array containers;
-    wil::unique_cotaskmem_array_ptr<WSLCContainerPortMapping> ports;
-    THROW_IF_FAILED(
-        session.Get()->ListContainers(&options, &containers, containers.size_address<ULONG>(), &ports, ports.size_address<ULONG>()));
 
     std::vector<std::pair<std::string, wil::com_ptr<IWSLCContainer>>> running;
-    for (const auto& entry : containers)
+    for (const auto& entry : ListContainers(session, projectKey, false))
     {
         if (entry.State != WslcContainerStateRunning)
         {
@@ -486,7 +467,7 @@ void ComposeService::ForceKill(Terminal& terminal, models::Session& session, con
         }
 
         wil::com_ptr<IWSLCContainer> container;
-        const HRESULT openResult = session.Get()->OpenContainer(entry.Id, &container);
+        const HRESULT openResult = session.Get()->OpenContainer(entry.Id.c_str(), &container);
         if (openResult == WSLC_E_CONTAINER_NOT_FOUND)
         {
             continue;
@@ -561,6 +542,62 @@ std::vector<std::string> ComposeService::ListServices(const std::vector<models::
     }
 
     return {services.begin(), services.end()};
+}
+
+int ComposeService::Logs(models::Session& session, const std::vector<models::ContainerInformation>& containers, const models::ContainerLogsOptions& options, HANDLE cancelEvent)
+{
+    [[maybe_unused]] auto operation = session.BeginContainerOperation();
+
+    size_t width = 0;
+    for (const auto& container : containers)
+    {
+        width = std::max(width, container.Name.size());
+    }
+
+    // Container output is UTF-8.
+    wsl::windows::common::ConsoleState console;
+    console.SetOutputCodePageUtf8();
+
+    // Each line is written with its container's prefix so output from different containers stays line-aligned.
+    auto writeLine = [](HANDLE output, const std::string& prefix, const gsl::span<char>& line) {
+        std::string_view content{line.data(), line.size()};
+        if (content.ends_with('\r'))
+        {
+            content.remove_suffix(1);
+        }
+
+        auto text = std::format("{}{}\n", prefix, content);
+        DWORD written{};
+        THROW_IF_WIN32_BOOL_FALSE(WriteFile(output, text.data(), gsl::narrow<DWORD>(text.size()), &written, nullptr));
+    };
+
+    common::io::MultiHandleWait io;
+    for (const auto& container : containers)
+    {
+        wsl::windows::common::wslutil::COMOutputHandle stdoutHandle;
+        wsl::windows::common::wslutil::COMOutputHandle stderrHandle;
+        ContainerService::OpenLogs(session, container.Id, options, stdoutHandle, stderrHandle);
+
+        auto prefix = std::format("{:<{}} | ", container.Name, width);
+        io.AddHandle(std::make_unique<common::io::LineBasedReadHandle>(
+            stdoutHandle.Release(),
+            [prefix, writeLine](const gsl::span<char>& line) { writeLine(GetStdHandle(STD_OUTPUT_HANDLE), prefix, line); },
+            common::io::LineBasedReadFlags::PreserveEmptyLines));
+
+        if (!stderrHandle.Empty()) // This handle is only used for non-tty containers.
+        {
+            io.AddHandle(std::make_unique<common::io::LineBasedReadHandle>(
+                stderrHandle.Release(),
+                [prefix, writeLine](const gsl::span<char>& line) { writeLine(GetStdHandle(STD_ERROR_HANDLE), prefix, line); },
+                common::io::LineBasedReadFlags::PreserveEmptyLines));
+        }
+    }
+
+    io.AddHandle(
+        std::make_unique<common::io::EventHandle>(cancelEvent),
+        common::io::MultiHandleWait::CancelOnCompleted | common::io::MultiHandleWait::NeedNotComplete);
+
+    return io.Run({}) ? 0 : HRESULT_FROM_WIN32(ERROR_CANCELLED);
 }
 
 } // namespace wsl::windows::wslc::services
