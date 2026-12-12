@@ -7127,10 +7127,11 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
         // Validate that manifest distribution ordering is preserved.
         {
-            auto validateOrder = [](const std::vector<LPCWSTR>& expected) {
-                auto [out, _] = LxsstuLaunchWslAndCaptureOutput(L"--list --online");
+            auto validateOrder = [](const std::vector<LPCWSTR>& expected, LPCWSTR commandLine = L"--list --online") {
+                auto [out, _] = LxsstuLaunchWslAndCaptureOutput(commandLine);
 
                 auto lines = wsl::shared::string::Split<wchar_t>(out, '\n');
+                VERIFY_ARE_EQUAL(expected.size() + 4, lines.size());
 
                 for (size_t i = 0; i < expected.size(); i++)
                 {
@@ -7192,6 +7193,50 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
                 auto restore = SetManifest(manifest);
 
                 validateOrder({L"distro2", L"distro1"});
+            }
+
+            {
+                auto manifest =
+                    R"({
+    "ModernDistributions": {
+        "distro": [
+            {
+                "Name": "distro-5",
+                "FriendlyName": "Distro 5",
+                "Amd64Url": {"Url": "", "Sha256": ""},
+                "Arm64Url": {"Url": "", "Sha256": ""}
+            },
+            {
+                "Name": "distro-4",
+                "FriendlyName": "Distro 4",
+                "Amd64Url": {"Url": "", "Sha256": ""},
+                "Arm64Url": {"Url": "", "Sha256": ""}
+            },
+            {
+                "Name": "distro-3",
+                "FriendlyName": "Distro 3",
+                "Amd64Url": {"Url": "", "Sha256": ""},
+                "Arm64Url": {"Url": "", "Sha256": ""}
+            },
+            {
+                "Name": "distro-2",
+                "FriendlyName": "Distro 2",
+                "Amd64Url": {"Url": "", "Sha256": ""},
+                "Arm64Url": {"Url": "", "Sha256": ""}
+            },
+            {
+                "Name": "distro-1",
+                "FriendlyName": "Distro 1",
+                "Amd64Url": {"Url": "", "Sha256": ""},
+                "Arm64Url": {"Url": "", "Sha256": ""}
+            }
+        ]
+    }
+})";
+
+                auto restore = SetManifest(manifest);
+                validateOrder({L"distro-5", L"distro-4", L"distro-3", L"distro-2"});
+                validateOrder({L"distro-5", L"distro-4", L"distro-3", L"distro-2", L"distro-1"}, L"--list --online --all");
             }
         }
     }
