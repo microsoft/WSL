@@ -839,6 +839,61 @@ class WSLCE2EContainerRunTests
         session.VerifyNoErrors();
     }
 
+    // The container exits with 41 once it receives SIGINT, so the exit code shows the signal was forwarded.
+    std::wstring TrapSigintCommandLine(LPCWSTR Flags) const
+    {
+        constexpr auto command = L"container run {} --name {} {} bash -c \"trap 'exit 41' INT; echo ready; sleep 60 & wait\"";
+        return std::format(command, Flags, WslcContainerName, DebianImage.NameAndTag());
+    }
+
+    WSLC_TEST_METHOD(WSLCE2E_Container_Run_NoTTY_CtrlBreakIsForwardedAsSigint)
+    {
+        VerifyContainerIsNotListed(WslcContainerName);
+
+        auto session = RunWslcInteractive(TrapSigintCommandLine(L""), ElevationType::Elevated, std::nullopt, ProcessGroup::Create);
+        session.ExpectStdout("ready\n");
+
+        session.SendCtrlBreak();
+        VERIFY_ARE_EQUAL(41, session.Wait());
+    }
+
+    WSLC_TEST_METHOD(WSLCE2E_Container_Run_TTYWithoutStdin_CtrlCIsForwardedAsSigint)
+    {
+        VerifyContainerIsNotListed(WslcContainerName);
+
+        // Without -i the container doesn't read the terminal, so ^C has to reach it as a signal.
+        auto session = RunWslcInteractive(TrapSigintCommandLine(L"-t"), ElevationType::Elevated, PseudoConsole{80, 24});
+        WaitForPseudoConsoleOutput(session, "ready");
+
+        session.Write("\x03");
+        VERIFY_ARE_EQUAL(41, session.Wait());
+    }
+
+    WSLC_TEST_METHOD(WSLCE2E_Container_Run_ThirdInterruptTerminatesClient)
+    {
+        VerifyContainerIsNotListed(WslcContainerName);
+
+        // PID 1 has no SIGINT handler, so the kernel drops the forwarded signals and the container keeps running.
+        auto session = RunWslcInteractive(
+            std::format(L"container run --name {} {} bash -c \"echo ready; exec sleep 60\"", WslcContainerName, DebianImage.NameAndTag()),
+            ElevationType::Elevated,
+            std::nullopt,
+            ProcessGroup::Create);
+
+        session.ExpectStdout("ready\n");
+
+        // N.B. The console can merge control events sent in a burst into one, so space them out.
+        for (int i = 0; i < 2; i++)
+        {
+            session.SendCtrlBreak();
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            VERIFY_IS_TRUE(session.IsRunning());
+        }
+
+        session.SendCtrlBreak();
+        VERIFY_ARE_EQUAL(static_cast<int>(STATUS_CONTROL_C_EXIT), session.Wait());
+    }
+
     WSLC_TEST_METHOD(WSLCE2E_Container_Run_PseudoConsole_TerminalSize)
     {
         VerifyContainerIsNotListed(WslcContainerName);

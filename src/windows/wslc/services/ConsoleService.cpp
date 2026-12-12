@@ -29,6 +29,26 @@ using wsl::windows::common::io::RelayHandle;
 
 namespace {
 
+    // SetConsoleCtrlHandler only accepts plain function pointers, so the handler reaches the attached process
+    // through a static.
+    std::mutex g_attachedProcessLock;
+    IWSLCProcess* g_attachedProcess = nullptr;
+    int g_forwardedInterrupts = 0;
+
+    BOOL WINAPI ForwardInterrupt(DWORD ControlType)
+    {
+        if (ControlType != CTRL_C_EVENT && ControlType != CTRL_BREAK_EVENT)
+        {
+            return FALSE;
+        }
+
+        // Returning FALSE falls back to the next handler, which terminates this process. That happens when the
+        // process can't be signaled (e.g. the ones created by exec), and on the third interrupt like the docker CLI
+        // does, so a process that ignores SIGINT can't keep the terminal.
+        std::lock_guard lock{g_attachedProcessLock};
+        return g_attachedProcess != nullptr && ++g_forwardedInterrupts < 3 && SUCCEEDED_LOG(g_attachedProcess->Signal(WSLCSignalSIGINT));
+    }
+
     // Interrupts and joins the stdin-relay worker thread at teardown.
     //
     // The worker only exists when stdin is not a console (e.g. a redirected pipe, file, or NUL), so this
@@ -71,6 +91,26 @@ namespace {
 
 } // namespace
 
+ConsoleService::InterruptForwarder::InterruptForwarder(IWSLCProcess& Process)
+{
+    {
+        std::lock_guard lock{g_attachedProcessLock};
+        WI_ASSERT(g_attachedProcess == nullptr);
+        g_attachedProcess = &Process;
+        g_forwardedInterrupts = 0;
+    }
+
+    LOG_IF_WIN32_BOOL_FALSE(SetConsoleCtrlHandler(ForwardInterrupt, TRUE));
+}
+
+ConsoleService::InterruptForwarder::~InterruptForwarder()
+{
+    LOG_IF_WIN32_BOOL_FALSE(SetConsoleCtrlHandler(ForwardInterrupt, FALSE));
+
+    std::lock_guard lock{g_attachedProcessLock};
+    g_attachedProcess = nullptr;
+}
+
 bool ConsoleService::RelayInteractiveTty(wsl::windows::common::ConsoleState& Console, ClientRunningWSLCProcess& Process, HANDLE Tty, bool TriggerRefresh)
 {
     // Configure the console for interactive usage.
@@ -99,6 +139,12 @@ bool ConsoleService::RelayInteractiveTty(wsl::windows::common::ConsoleState& Con
 
     if (wsl::windows::common::wslutil::IsConsoleHandle(inputHandle))
     {
+        // Without stdin, typed input goes nowhere: keep Ctrl+C a console control event so it can be forwarded.
+        if (DWORD mode{}; WI_IsFlagClear(Process.Flags(), WSLCProcessFlagsStdin) && GetConsoleMode(inputHandle, &mode))
+        {
+            LOG_IF_WIN32_BOOL_FALSE(SetConsoleMode(inputHandle, mode | ENABLE_PROCESSED_INPUT));
+        }
+
         auto updateTerminal = [&Console, &Process]() {
             const auto windowSize = Console.GetWindowSize();
             LOG_IF_FAILED(Process.Get().ResizeTty(windowSize.Y, windowSize.X));
@@ -183,6 +229,8 @@ void ConsoleService::RelayNonTtyProcess(HandleWrapper&& Stdin, HandleWrapper&& S
 int ConsoleService::AttachToCurrentConsole(
     Terminal& terminal, wsl::windows::common::ConsoleState& console, wsl::windows::common::ClientRunningWSLCProcess&& process, bool triggerRefresh)
 {
+    InterruptForwarder forwarder(process.Get());
+
     if (WI_IsFlagSet(process.Flags(), WSLCProcessFlagsTty))
     {
         auto tty = process.GetStdHandle(WSLCFDTty);
