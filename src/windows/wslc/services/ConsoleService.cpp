@@ -55,8 +55,8 @@ namespace {
             process = g_attachedProcess;
         }
 
-        // N.B. The processes created by exec can't be signaled: terminate for those too. Any other failure means the
-        //      process is exiting, and its exit code is about to be returned.
+        // N.B. The processes created by exec can't be signaled: terminate for those too. Other failures are ignored:
+        //      the process is usually exiting, and the third interrupt terminates either way.
         return LOG_IF_FAILED(process->Signal(WSLCSignalSIGINT)) != HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     }
 
