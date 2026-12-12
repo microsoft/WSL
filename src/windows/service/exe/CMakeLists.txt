@@ -15,6 +15,7 @@ set(SOURCES
     LxssConsoleManager.cpp
     LxssCreateProcess.cpp
     MirroredNetworking.cpp
+    Wsl1Export.cpp
     WslCoreGuestNetworkService.cpp
     WslCoreInstance.cpp
     WslMirroredNetworking.cpp
@@ -46,6 +47,7 @@ set(HEADERS
     LxssCreateProcess.h
     MirroredNetworking.h
     ServiceBusyToken.h
+    Wsl1Export.hpp
     WslCoreGuestNetworkService.h
     WslCoreInstance.h
     WslMirroredNetworking.h
@@ -56,6 +58,8 @@ set(HEADERS
     WSLCSessionManager.h
     WSLCSessionManagerFactory.h
     WSLCPluginNotifier.h)
+
+include(libarchive)
 
 add_executable(wslservice ${SOURCES} ${HEADERS})
 add_dependencies(wslservice wslserviceidl wslservicemc)
@@ -69,6 +73,7 @@ target_link_libraries(wslservice
                       ${HCS_LINK_LIBRARIES}
                       ${SERVICE_LINK_LIBRARIES}
                       common
+                      archive_static
                       configfile
                       legacy_stdio_definitions
                       VirtDisk.lib

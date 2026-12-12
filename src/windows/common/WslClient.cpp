@@ -1131,14 +1131,14 @@ int SetSparse(GUID& distroGuid, bool sparse, bool allowUnsafe)
 
 int SetVersion(_In_ std::wstring_view commandLine)
 {
-    auto argument = wsl::windows::common::helpers::ParseArgument(commandLine);
+    auto argument = wsl::windows::common::helpers::ParseArgument(commandLine, true);
     if (argument.empty())
     {
         wsl::windows::common::wslutil::PrintMessage(Localization::MessageRequiredParameterMissing(WSL_SET_VERSION_ARG), stdout);
         return -1;
     }
 
-    const std::wstring distributionName(argument);
+    const auto distributionName = wsl::windows::common::filesystem::UnquotePath(std::wstring(argument).c_str());
     commandLine = wsl::windows::common::helpers::ConsumeArgument(commandLine, argument);
     argument = wsl::windows::common::helpers::ParseArgument(commandLine);
     ValidateNoMoreArguments(wsl::windows::common::helpers::ConsumeArgument(commandLine, argument));
@@ -1181,7 +1181,7 @@ int Status()
     // Print a message if the WSL optional component is not present for WSL1 support.
     if (!wsl::windows::common::helpers::IsWslOptionalComponentPresent())
     {
-        wsl::windows::common::wslutil::PrintMessage(wsl::shared::Localization::MessageWsl1NotSupported());
+        wsl::windows::common::wslutil::PrintMessage(wsl::shared::Localization::MessageWsl1Unavailable());
     }
 
     // Print a message if the vmcompute service is present for WSL2 support.

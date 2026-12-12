@@ -640,6 +640,13 @@ private:
     _Requires_lock_held_(m_instanceLock)
     void _EnsureNotLocked(_In_ LPCGUID DistroGuid, const std::source_location& location = std::source_location::current());
 
+    static void _ExportWsl1Rootfs(
+        _In_ const LXSS_DISTRO_CONFIGURATION& Configuration,
+        _In_ const std::function<void(std::span<const std::byte>)>& Write,
+        _In_opt_ HANDLE ClientProcess);
+
+    static void _ExportWsl1RootfsToFile(_In_ const LXSS_DISTRO_CONFIGURATION& Configuration, _In_ HANDLE FileHandle, _In_opt_ HANDLE ClientProcess);
+
     /// <summary>
     /// Queries the GUID of the default distribution for the calling process.
     /// </summary>
