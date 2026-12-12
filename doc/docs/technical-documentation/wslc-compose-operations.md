@@ -84,16 +84,19 @@ The supported document input contains exactly one document.
 | `Start` | Documents or project key | Start discovered containers, accepting containers that are already running. |
 | `Attach` | Documents or project key | Return discovered container identities and hand off running containers' output streams when a callback is supplied. |
 | `Stop` | Documents or project key | Stop discovered containers with their configured default signal and the supplied per-container timeout, accepting containers that are already stopped. |
+| `Kill` | Documents or project key | Send the supplied signal to discovered containers that are running. Results contain only the signaled containers. |
 | `Remove` | Documents or project key | Remove stopped project containers, retaining running containers. |
 
 `Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
-`LONG_MAX`. All other actions require `WSLCComposeActionOptionsTypeNone`.
-`Start`, `Attach`, and explicit `Stop` requests fail with `ERROR_NOT_FOUND` when
-no containers match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an
+`LONG_MAX`. `Kill` requires `WSLCComposeActionOptionsTypeKill`. All other actions
+require `WSLCComposeActionOptionsTypeNone`.
+`Start`, `Attach`, `Kill`, and explicit `Stop` requests fail with `ERROR_NOT_FOUND`
+when no containers match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an
 empty project succeeds under the same project lock as discovery and stopping.
-Stop attempts the remaining containers after a container stop failure and retains
-the first such failure and its error details. Cancellation can interrupt the loop
-but does not replace an earlier stop failure.
+`Kill` succeeds with an empty result when containers match but none are running.
+`Stop` and `Kill` attempt the remaining containers after a container failure and
+retain the first such failure and its error details. Cancellation can interrupt
+the loop; for `Stop` it does not replace an earlier stop failure.
 Progress observer failures do not interrupt execution.
 
 Execution holds a per-project lock from discovery through final observation.

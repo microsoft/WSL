@@ -2796,6 +2796,15 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   <data name="WSLCCLI_ComposeNoStoppedContainers" xml:space="preserve">
     <value>No stopped containers</value>
   </data>
+  <data name="WSLCCLI_ComposeKillDesc" xml:space="preserve">
+    <value>Kill containers in a compose session.</value>
+  </data>
+  <data name="WSLCCLI_ComposeKillLongDesc" xml:space="preserve">
+    <value>Force the running containers in a compose session to stop by sending a signal.</value>
+  </data>
+  <data name="WSLCCLI_ComposeKillNoContainers" xml:space="preserve">
+    <value>No container to kill.</value>
+  </data>
   <data name="WSLCCLI_ComposeLogsDesc" xml:space="preserve">
     <value>Show logs from a compose session.</value>
   </data>
