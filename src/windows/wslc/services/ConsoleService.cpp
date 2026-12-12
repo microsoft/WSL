@@ -100,6 +100,9 @@ ConsoleService::InterruptForwarder::InterruptForwarder(IWSLCProcess& Process)
         g_forwardedInterrupts = 0;
     }
 
+    // N.B. A process created with CREATE_NEW_PROCESS_GROUP ignores Ctrl+C, and so do its descendants, until one
+    //      opts back in. Opt back in: with a TTY and stdin, ^C already reaches the process as a byte either way.
+    LOG_IF_WIN32_BOOL_FALSE(SetConsoleCtrlHandler(nullptr, FALSE));
     LOG_IF_WIN32_BOOL_FALSE(SetConsoleCtrlHandler(ForwardInterrupt, TRUE));
 }
 
