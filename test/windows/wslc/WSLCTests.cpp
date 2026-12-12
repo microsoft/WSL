@@ -14264,7 +14264,9 @@ sys.exit(1 if queries else 0)
 
     TEST_METHOD(LineBasedReader)
     {
-        auto runTest = [](bool Crlf, const std::string& Data, const std::vector<std::string>& ExpectedLines) {
+        using Flags = wsl::windows::common::io::LineBasedReadFlags;
+
+        auto runTest = [](Flags LineFlags, const std::string& Data, const std::vector<std::string>& ExpectedLines) {
             auto [readPipe, writePipe] = wsl::windows::common::wslutil::OpenAnonymousPipe(16 * 1024, true, false);
 
             std::vector<std::string> lines;
@@ -14272,7 +14274,7 @@ sys.exit(1 if queries else 0)
 
             wsl::windows::common::io::MultiHandleWait io;
 
-            io.AddHandle(std::make_unique<wsl::windows::common::io::LineBasedReadHandle>(std::move(readPipe), std::move(onData), Crlf));
+            io.AddHandle(std::make_unique<wsl::windows::common::io::LineBasedReadHandle>(std::move(readPipe), std::move(onData), LineFlags));
 
             std::vector<char> buffer{Data.begin(), Data.end()};
             io.AddHandle(std::make_unique<wsl::windows::common::io::WriteHandle>(std::move(writePipe), buffer));
@@ -14313,17 +14315,22 @@ sys.exit(1 if queries else 0)
             }
         };
 
-        runTest(false, "foo\nbar", {"foo", "bar"});
-        runTest(false, "foo", {"foo"});
-        runTest(false, "\n", {});
-        runTest(false, "\n\n", {});
-        runTest(false, "\n\r\n", {"\r"});
-        runTest(false, "\n\nfoo\nbar", {"foo", "bar"});
-        runTest(false, "foo\r\nbar", {"foo\r", "bar"});
-        runTest(true, "foo\nbar", {"foo\nbar"});
-        runTest(true, "foo\r\nbar", {"foo", "bar"});
-        runTest(true, "foo\rbar\nbaz", {"foo\rbar\nbaz"});
-        runTest(true, "\r", {"\r"});
+        runTest(Flags::None, "foo\nbar", {"foo", "bar"});
+        runTest(Flags::None, "foo", {"foo"});
+        runTest(Flags::None, "\n", {});
+        runTest(Flags::None, "\n\n", {});
+        runTest(Flags::None, "\n\r\n", {"\r"});
+        runTest(Flags::None, "\n\nfoo\nbar", {"foo", "bar"});
+        runTest(Flags::None, "foo\r\nbar", {"foo\r", "bar"});
+        runTest(Flags::Crlf, "foo\nbar", {"foo\nbar"});
+        runTest(Flags::Crlf, "foo\r\nbar", {"foo", "bar"});
+        runTest(Flags::Crlf, "foo\rbar\nbaz", {"foo\rbar\nbaz"});
+        runTest(Flags::Crlf, "\r", {"\r"});
+
+        // Consecutive delimiters produce empty lines only when requested; a trailing delimiter does not add one.
+        runTest(Flags::PreserveEmptyLines, "first\n\nthird\n", {"first", "", "third"});
+        runTest(Flags::PreserveEmptyLines, "\n\nfoo", {"", "", "foo"});
+        runTest(Flags::Crlf | Flags::PreserveEmptyLines, "first\r\n\r\nthird", {"first", "", "third"});
     }
 
     TEST_METHOD(HTTPChunkReader)

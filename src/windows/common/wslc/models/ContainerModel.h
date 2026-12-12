@@ -123,6 +123,17 @@ struct KillContainerOptions
     int Signal = WSLCSignalSIGKILL;
 };
 
+// Zero means unset for Since, Until and Tail.
+struct ContainerLogsOptions
+{
+    bool Follow{};
+    bool Timestamps{};
+    bool Details{};
+    LONGLONG Since{};
+    LONGLONG Until{};
+    ULONGLONG Tail{};
+};
+
 struct PortInformation
 {
     uint16_t HostPort{};

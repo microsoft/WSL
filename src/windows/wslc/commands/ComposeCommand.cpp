@@ -27,6 +27,7 @@ std::vector<std::unique_ptr<Command>> ComposeCommand::CreateCommands() const
     commands.push_back(std::make_unique<ComposeDownCommand>(FullName()));
     commands.push_back(std::make_unique<ComposeKillCommand>(FullName()));
     commands.push_back(std::make_unique<ComposeListCommand>(FullName()));
+    commands.push_back(std::make_unique<ComposeLogsCommand>(FullName()));
     commands.push_back(std::make_unique<ComposePsCommand>(FullName()));
     commands.push_back(std::make_unique<ComposeRemoveCommand>(FullName()));
     commands.push_back(std::make_unique<ComposeStartCommand>(FullName()));
