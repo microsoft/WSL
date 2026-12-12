@@ -2537,7 +2537,8 @@ void WSLCContainerImpl::Exec(const WSLCProcessOptions* Options, const WSLCProces
             io = CreateRelayedProcessIO(wil::shared_socket{std::move(stream)}, Options->Flags);
         }
 
-        auto control = std::make_shared<DockerExecProcessControl>(*this, result.Id, m_runtime.Docker(), m_runtime.Events());
+        auto control =
+            std::make_shared<DockerExecProcessControl>(*this, result.Id, m_runtime.Docker(), m_runtime.Events(), m_runtime.Vm());
 
         {
             std::lock_guard processesLock{m_processesLock};

@@ -55,9 +55,9 @@ namespace {
             process = g_attachedProcess;
         }
 
-        // N.B. The processes created by exec can't be signaled: terminate for those too. Other failures are ignored:
-        //      the process is usually exiting, and the third interrupt terminates either way.
-        return LOG_IF_FAILED(process->Signal(WSLCSignalSIGINT)) != HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        // N.B. Failures are ignored: the process is usually exiting, and the third interrupt terminates either way.
+        LOG_IF_FAILED(process->Signal(WSLCSignalSIGINT));
+        return TRUE;
     }
 
     // Interrupts and joins the stdin-relay worker thread at teardown.

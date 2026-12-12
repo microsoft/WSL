@@ -158,6 +158,25 @@ class WSLCE2EContainerExecTests
         session.VerifyNoErrors();
     }
 
+    WSLC_TEST_METHOD(WSLCE2E_Container_Exec_CtrlBreakIsForwardedAsSigint)
+    {
+        VerifyContainerIsNotListed(WslcContainerName);
+        auto result = RunWslc(std::format(L"container run -id --name {} {}", WslcContainerName, DebianImage.NameAndTag()));
+        result.Verify({.Stderr = L"", .ExitCode = 0});
+        auto containerId = result.GetStdoutOneLine();
+
+        // The exec'd process exits with 41 once it receives SIGINT, so the exit code shows the signal was forwarded.
+        auto session = RunWslcInteractive(
+            std::format(L"container exec {} bash -c \"trap 'exit 41' INT; echo ready; sleep 60 & wait\"", containerId),
+            ElevationType::Elevated,
+            std::nullopt,
+            ProcessGroup::Create);
+        session.ExpectStdout("ready\n");
+
+        session.SendCtrlBreak();
+        VERIFY_ARE_EQUAL(41, session.Wait());
+    }
+
     WSLC_TEST_METHOD(WSLCE2E_Container_Exec_InteractiveNoTTY_SelfExitingCommand)
     {
         // Regression test for a stdin deadlock. When stdin is a synchronous (non-overlapped) anonymous pipe, the client
