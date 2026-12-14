@@ -23,6 +23,15 @@ using namespace wsl::shared;
 
 namespace wsl::windows::wslc {
 
+std::vector<Argument> ComposeAttachCommand::GetArguments() const
+{
+    return {
+        Argument::Create(
+            ArgType::ComposeServices,
+            {.Required = true, .Limit = Limit::Unlimited, .Desc = Localization::WSLCCLI_ComposeAttachServiceArgDescription()}),
+    };
+}
+
 std::wstring ComposeAttachCommand::ShortDescription() const
 {
     return Localization::WSLCCLI_ComposeAttachDesc();

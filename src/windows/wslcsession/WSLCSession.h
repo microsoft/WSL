@@ -439,8 +439,12 @@ private:
         bool all, int limit, const std::map<std::string, std::vector<std::string>>& filters, bool size = false);
     ComposeObservedState ObserveComposeProject(const ComposeObservationRequest& request, const ComposeCancellation& cancellation);
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ResolveComposeContainers(const ComposeObservedState& observed, const ComposeCancellation& cancellation);
+    // reuseNetwork keeps the observed default network for containers outside spec; otherwise the network is replaced.
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> CreateComposeContainers(
-        const ComposeSpec& spec, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
+        const ComposeSpec& spec, bool reuseNetwork, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
+
+    // Adds an existing Docker network to the session's network cache so containers can resolve it.
+    void CacheNetwork(const std::string& Name);
 
     // Creates a managed network. When Network is set it receives the created network as a serialized
     // NetworkListEntry, written only once the network is committed.

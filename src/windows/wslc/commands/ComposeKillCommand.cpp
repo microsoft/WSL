@@ -26,6 +26,7 @@ namespace wsl::windows::wslc {
 std::vector<Argument> ComposeKillCommand::GetArguments() const
 {
     return {
+        Argument::Create(ArgType::ComposeServices, {.Limit = Limit::Unlimited}),
         Argument::Create(ArgType::Signal),
     };
 }

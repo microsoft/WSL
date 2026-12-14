@@ -152,29 +152,54 @@ namespace {
         return project;
     }
 
+    // Repeated service names select the service once, keeping the first occurrence's position.
+    std::vector<std::string> SelectedServices(ArgMap& args)
+    {
+        std::vector<std::string> services;
+        for (const auto& service : args.GetAllValues<ArgType::ComposeServices>())
+        {
+            auto name = wsl::shared::string::WideToMultiByte(service);
+            if (std::ranges::find(services, name) == services.end())
+            {
+                services.emplace_back(std::move(name));
+            }
+        }
+
+        return services;
+    }
+
+    std::variant<models::ComposeProjectFiles, std::string> ResolveProjectValue(
+        ArgMap& args, ComposeProjectSelection selection, const std::filesystem::path& currentDirectory)
+    {
+        auto projectName = ProjectName(args);
+        if (projectName.has_value())
+        {
+            switch (selection)
+            {
+            case ComposeProjectSelection::NamePreferred:
+                return std::move(*projectName);
+            case ComposeProjectSelection::NameWithoutFiles:
+                if (!args.Contains(ArgType::ComposeFile))
+                {
+                    return std::move(*projectName);
+                }
+                break;
+            case ComposeProjectSelection::Files:
+                break;
+            }
+        }
+
+        return ResolveProjectFiles(args, currentDirectory, std::move(projectName));
+    }
+
 } // namespace
 
 models::ComposeProject ResolveComposeProjectFromArgs(ArgMap& args, ComposeProjectSelection selection, const std::filesystem::path& currentDirectory)
 {
-    auto projectName = ProjectName(args);
-    if (projectName.has_value())
-    {
-        switch (selection)
-        {
-        case ComposeProjectSelection::NamePreferred:
-            return models::ComposeProject{std::move(*projectName)};
-        case ComposeProjectSelection::NameWithoutFiles:
-            if (!args.Contains(ArgType::ComposeFile))
-            {
-                return models::ComposeProject{std::move(*projectName)};
-            }
-            break;
-        case ComposeProjectSelection::Files:
-            break;
-        }
-    }
-
-    return models::ComposeProject{ResolveProjectFiles(args, currentDirectory, std::move(projectName))};
+    return models::ComposeProject{
+        .Value = ResolveProjectValue(args, selection, currentDirectory),
+        .Services = SelectedServices(args),
+    };
 }
 
 void ResolveComposeProject::operator()(CLIExecutionContext& context) const
@@ -185,8 +210,11 @@ void ResolveComposeProject::operator()(CLIExecutionContext& context) const
 void AttachCompose(CLIExecutionContext& context)
 {
     auto& session = context.Data.Get<Data::Session>();
-    context.ExitCode =
-        ComposeService::Attach(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), context.CreateCancelEvent());
+
+    // Attach accepts several services but only attaches to the first.
+    auto project = context.Data.Get<Data::ComposeProject>();
+    project.Services.resize(std::min<size_t>(project.Services.size(), 1));
+    context.ExitCode = ComposeService::Attach(context.Terminal, session, project, context.CreateCancelEvent());
 }
 
 void CreateCompose(CLIExecutionContext& context)
@@ -379,11 +407,13 @@ namespace {
 void GetComposeContainers::operator()(CLIExecutionContext& context) const
 {
     auto& session = context.Data.Get<Data::Session>();
-    const auto projectKey = ComposeService::ResolveProjectKey(
-        context.Terminal, session, context.Data.Get<Data::ComposeProject>(), context.CreateCancelEvent());
+    const auto& project = context.Data.Get<Data::ComposeProject>();
 
+    // Document-backed selections are validated against the compose model while resolving the project key. A project-key
+    // selection only filters by service label.
+    const auto projectKey = ComposeService::ResolveProjectKey(context.Terminal, session, project, context.CreateCancelEvent());
     const bool all = context.Args.GetValue<ArgType::All>(m_allByDefault);
-    context.Data.Add<Data::Containers>(ComposeService::ListContainers(session, projectKey, all));
+    context.Data.Add<Data::Containers>(ComposeService::ListContainers(session, projectKey, all, project.Services));
 }
 
 void FormatComposePsOutput(CLIExecutionContext& context)

@@ -74,25 +74,58 @@ Different session processes have independent project namespaces.
 
 The supported document input contains exactly one document.
 
+## Service selection
+
+`Services` restricts the action to the named services. An empty list selects
+every service. Names must be nonempty and distinct; an empty or duplicate name
+fails the method with `E_INVALIDARG`. The CLI's `SERVICE...` positional argument
+removes duplicates before building the request.
+
+An unknown name fails execution with `E_INVALIDARG` and the localized message
+`no such service: <name>`. Document-backed requests other than `Attach`,
+including `Validate`, check names against the normalized model before discovery.
+Project-key `Start` requests check names against the discovered
+`com.microsoft.wslc.compose.service` labels after discovery, skipping the check
+when no project containers exist. Other project-key requests only filter by
+service label, so an unknown name selects no containers; this lets a service
+removed from the model still be stopped or removed.
+
+Selection filters the discovered containers and the normalized model without
+changing their order, so results and progress keep resource-identity order and
+progress totals count only the selected containers. There is no dependency
+expansion.
+
+`wslc compose attach` requires at least one `SERVICE` and attaches only to the
+first one; any further names are ignored. `wslc compose ps` takes `SERVICE...`
+and filters the listed containers client-side on the service label. A file-backed
+`ps` validates names through `Validate`; a project-key `ps` does not validate
+them, so an unknown name lists nothing. `Attach` never validates names; it fails
+with `WSLC_E_CONTAINER_NOT_RUNNING` and the localized message
+`service "<name>" is not running` when no container of the selected services is
+running.
+
 ## Actions and execution
 
 | Action | Accepted project input | Behavior |
 |---|---|---|
-| `Validate` | Documents | Interpret and validate inputs, then return the project key without resource discovery or mutation. |
-| `Create` | Documents | Return a nonempty discovered container set; otherwise create the default network and containers. Existing definitions are not compared. |
-| `Up` | Documents | Remove discovered containers, replace the default network, create containers, and start them. |
-| `Start` | Documents or project key | Start discovered containers, accepting containers that are already running. |
-| `Attach` | Documents or project key | Return discovered container identities and hand off running containers' output streams when a callback is supplied. |
-| `Stop` | Documents or project key | Stop discovered containers with their configured default signal and the supplied per-container timeout, accepting containers that are already stopped. |
-| `Kill` | Documents or project key | Send the supplied signal to discovered containers that are running. Results contain only the signaled containers. |
-| `Remove` | Documents or project key | Remove stopped project containers, retaining running containers. |
+| `Validate` | Documents | Interpret and validate inputs, including selected service names, then return the project key without resource discovery or mutation. |
+| `Create` | Documents | Return a nonempty discovered set for the selected services; otherwise create the default network and the selected services' containers. Existing definitions are not compared. |
+| `Up` | Documents | Remove the selected services' discovered containers, replace the default network, create the selected services' containers, and start them. When other services' containers remain, the existing default network is reused instead of replaced. |
+| `Start` | Documents or project key | Start the selected services' discovered containers, accepting containers that are already running. |
+| `Attach` | Documents or project key | Return the selected services' discovered container identities and hand off their running containers' output streams when a callback is supplied. |
+| `Stop` | Documents or project key | Stop the selected services' discovered containers with their configured default signal and the supplied per-container timeout, accepting containers that are already stopped. |
+| `Kill` | Documents or project key | Send the supplied signal to the selected services' discovered containers that are running. Results contain only the signaled containers. |
+| `Remove` | Documents or project key | Remove the selected services' stopped containers, retaining running containers. |
 
 `Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
 `LONG_MAX`. `Kill` requires `WSLCComposeActionOptionsTypeKill`. All other actions
 require `WSLCComposeActionOptionsTypeNone`.
-`Start`, `Attach`, `Kill`, and explicit `Stop` requests fail with `ERROR_NOT_FOUND`
-when no containers match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an
-empty project succeeds under the same project lock as discovery and stopping.
+`Start` and `Kill` requests fail with `ERROR_NOT_FOUND` when no containers of the
+selected services match, and `Attach` requests without selected services fail the
+same way when the project has no containers. Explicit `Stop` requests fail with
+`ERROR_NOT_FOUND` only when the project has no containers. Cancellation cleanup
+sets `Stop.AllowEmptyProject` so an empty project succeeds under the same project
+lock as discovery and stopping.
 `Kill` succeeds with an empty result when containers match but none are running.
 `Stop` and `Kill` attempt the remaining containers after a container failure and
 retain the first such failure and its error details. Cancellation can interrupt
@@ -173,8 +206,9 @@ successful Stop of an auto-remove container reports its `Deleted` state.
 
 The reconciler does not compare configuration hashes, reconcile orphans, or
 provide transactional rollback.
-`Up` is destructive, and a failure can leave the project partially or fully
-absent.
+`Up` is destructive, and a failure can leave the selected services partially or
+fully absent. Failure cleanup removes the default network only when that `Up`
+created it.
 
 ## Progress and callback threading
 
@@ -333,12 +367,14 @@ async interfaces with explicit cancellation bridging.
 
 ## Regression coverage
 
-`test\windows\wslc\WSLCComposeTests.cpp` covers request validation, discovery,
+`test\windows\wslc\WSLCComposeTests.cpp` covers request validation, service
+selection, discovery,
 resource ordering, error details and diagnostic delivery, stream handoff,
 session-process exit, project concurrency, cancellation checkpoints, late
 cancellation, partial state, nonfatal observer failures, callback shutdown, deletion during Up, and
 auto-remove Stop.
-`WSLCE2EComposeLifecycleTests.cpp` covers the CLI lifecycle.
+`WSLCE2EComposeLifecycleTests.cpp` covers the CLI lifecycle, including
+selected-service create, start, and stop.
 
 Build the full Windows project before running the focused suite:
 
