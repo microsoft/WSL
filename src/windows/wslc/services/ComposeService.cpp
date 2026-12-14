@@ -161,13 +161,14 @@ namespace {
         const models::ComposeProject& project,
         WSLCComposeAction action,
         HANDLE cancelEvent,
-        std::optional<WSLCComposeStopOptions> stopOptions = std::nullopt,
+        WSLCComposeActionOptions actionOptions = {.Type = WSLCComposeActionOptionsTypeNone},
         HANDLE forceCancelEvent = nullptr,
         std::function<void()> forceAction = {})
     {
         std::optional<CapturedComposeDocuments> captured;
         WSLCComposeOperationRequest request{};
         request.Action = action;
+        request.ActionOptions = actionOptions;
         if (const auto* files = std::get_if<models::ComposeProjectFiles>(&project.Value))
         {
             captured.emplace(*files);
@@ -178,16 +179,6 @@ namespace {
         {
             request.Project.Type = WSLCComposeProjectTypeProjectKey;
             request.Project.Value.ProjectKey = std::get<std::string>(project.Value).c_str();
-        }
-
-        if (stopOptions.has_value())
-        {
-            request.ActionOptions.Type = WSLCComposeActionOptionsTypeStop;
-            request.ActionOptions.Value.Stop = *stopOptions;
-        }
-        else
-        {
-            request.ActionOptions.Type = WSLCComposeActionOptionsTypeNone;
         }
 
         auto callback = Microsoft::WRL::Make<ComposeProgressCallback>(terminal, action);
@@ -277,11 +268,26 @@ namespace {
         const models::ComposeProject& project,
         WSLCComposeAction action,
         HANDLE cancelEvent,
-        std::optional<WSLCComposeStopOptions> stopOptions = std::nullopt,
+        WSLCComposeActionOptions actionOptions = {.Type = WSLCComposeActionOptionsTypeNone},
         HANDLE forceCancelEvent = nullptr,
         std::function<void()> forceAction = {})
     {
-        return VerifyResult(RunOperation(terminal, session, project, action, cancelEvent, stopOptions, forceCancelEvent, std::move(forceAction)));
+        return VerifyResult(
+            RunOperation(terminal, session, project, action, cancelEvent, actionOptions, forceCancelEvent, std::move(forceAction)));
+    }
+
+    WSLCComposeActionOptions StopActionOptions(const WSLCComposeStopOptions& stopOptions)
+    {
+        WSLCComposeActionOptions options{.Type = WSLCComposeActionOptionsTypeStop};
+        options.Value.Stop = stopOptions;
+        return options;
+    }
+
+    WSLCComposeActionOptions KillActionOptions(const WSLCComposeKillOptions& killOptions)
+    {
+        WSLCComposeActionOptions options{.Type = WSLCComposeActionOptionsTypeKill};
+        options.Value.Kill = killOptions;
+        return options;
     }
 
     int AttachContainers(const ComposeOperationResult& result, HANDLE cancelEvent)
@@ -389,7 +395,7 @@ int ComposeService::Up(Terminal& terminal, models::Session& session, const model
             stopProject,
             WSLCComposeActionStop,
             nullptr,
-            WSLCComposeStopOptions{.TimeoutSeconds = c_defaultStopTimeoutSeconds, .AllowEmptyProject = TRUE},
+            StopActionOptions({.TimeoutSeconds = c_defaultStopTimeoutSeconds, .AllowEmptyProject = TRUE}),
             forceCancelEvent,
             [&]() { ForceKill(terminal, session, *projectKey); });
     });
@@ -436,7 +442,16 @@ int ComposeService::Attach(Terminal& terminal, models::Session& session, const m
 
 void ComposeService::Stop(Terminal& terminal, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent)
 {
-    Execute(terminal, session, project, WSLCComposeActionStop, cancelEvent, WSLCComposeStopOptions{.TimeoutSeconds = timeout});
+    const auto options = StopActionOptions({.TimeoutSeconds = timeout});
+    Execute(terminal, session, project, WSLCComposeActionStop, cancelEvent, options);
+}
+
+size_t ComposeService::Kill(Terminal& terminal, models::Session& session, const models::ComposeProject& project, WSLCSignal signal, HANDLE cancelEvent)
+{
+    const auto options = KillActionOptions({.Signal = signal});
+    const auto result = Execute(terminal, session, project, WSLCComposeActionKill, cancelEvent, options);
+    THROW_HR_IF(E_UNEXPECTED, result.value.AffectedContainersCount > 0 && result.value.AffectedContainers == nullptr);
+    return result.value.AffectedContainersCount;
 }
 
 void ComposeService::ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey)

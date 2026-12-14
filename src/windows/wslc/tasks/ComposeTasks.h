@@ -57,6 +57,7 @@ void CreateCompose(CLIExecutionContext& context);
 void FormatComposeOutput(CLIExecutionContext& context);
 void FormatComposePsOutput(CLIExecutionContext& context);
 void GetComposeProjects(CLIExecutionContext& context);
+void KillCompose(CLIExecutionContext& context);
 void LogsCompose(CLIExecutionContext& context);
 void RemoveCompose(CLIExecutionContext& context);
 void StartCompose(CLIExecutionContext& context);
