@@ -438,8 +438,10 @@ private:
     void RecoverExistingNetworks();
     std::vector<common::docker_schema::ContainerInfo> ListDockerContainers(
         bool all, int limit, const std::map<std::string, std::vector<std::string>>& filters, bool size = false);
+    ComposeObservedState ObserveComposeProject(const ComposeObservationRequest& request, const ComposeCancellation& cancellation);
     // Services, when supplied, receives each returned container's service name in the same order.
-    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> DiscoverComposeContainers(std::string_view projectKey, std::vector<std::string>* Services = nullptr);
+    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ResolveComposeContainers(
+        const ComposeObservedState& observed, const ComposeCancellation& cancellation, std::vector<std::string>* Services = nullptr);
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> CreateComposeContainers(
         const ComposeSpec& spec, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
 
