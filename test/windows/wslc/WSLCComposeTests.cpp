@@ -2590,6 +2590,30 @@ services:
         verifyRejected("", wsl::shared::Localization::MessageWslcComposeServicesMapExpected(composePath.wstring()));
     }
 
+    TEST_METHOD(ComposeMultipleYamlDocumentsInFileMerge)
+    {
+        const auto projectPath = std::filesystem::current_path() / "compose-multi-yaml-document";
+        const auto composePath = projectPath / "compose.yaml";
+        VERIFY_IS_TRUE(std::filesystem::create_directory(projectPath));
+        auto cleanup = wil::scope_exit([&] {
+            std::error_code error;
+            std::filesystem::remove_all(projectPath, error);
+        });
+
+        // The first YAML document has no image, so validation succeeds only if the second one is merged.
+        WriteFileContent(
+            composePath, "services:\n  web:\n    environment:\n      A: b\n---\nservices:\n  web:\n    image: alpine:latest\n");
+        ComposeRequestStorage request{composePath, WSLCComposeActionValidate};
+        ExecuteCompose(*m_defaultSession, request);
+
+        // A syntax error in a later YAML document is reported.
+        WriteFileContent(composePath, "services:\n  web:\n    image: alpine:latest\n---\nservices: [\n");
+        ComposeRequestStorage invalidRequest{composePath, WSLCComposeActionValidate};
+        const auto result = WaitForCompose(*m_defaultSession, invalidRequest);
+        VERIFY_ARE_EQUAL(E_INVALIDARG, result.value.Result);
+        VERIFY_ARE_EQUAL(WSLCComposeOperationStatusFailed, result.value.Status);
+    }
+
     TEST_METHOD(ComposeMultipleDocumentsServicesMergeTags)
     {
         const auto projectPath = std::filesystem::current_path() / "compose-services-merge-tags";

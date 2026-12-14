@@ -563,10 +563,9 @@ namespace {
             settings["ports"], definition.Ports, [&](const YAML::Node& node) { return ParseComposePorts(path, serviceName, node); }, PortKey);
     }
 
-    void ParseComposeDocument(const ComposeSpecDocument& document, std::vector<ComposeServiceState>& services, std::string& declaredProjectName)
+    void ParseComposeDocument(const ComposeSpecDocument& document, const YAML::Node& root, std::vector<ComposeServiceState>& services, std::string& declaredProjectName)
     {
         const auto& path = document.SourcePath;
-        const auto root = YAML::Load(document.Content);
 
         // A document without content, such as one containing only comments, does not change the project.
         if (root.IsNull())
@@ -694,7 +693,11 @@ ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents
         const bool hadServices = !services.empty();
         try
         {
-            ParseComposeDocument(document, services, declaredProjectName);
+            // YAML documents separated by '---' within one file merge in order, like separate files.
+            for (const auto& root : YAML::LoadAll(document.Content))
+            {
+                ParseComposeDocument(document, root, services, declaredProjectName);
+            }
         }
         catch (const YAML::Exception& exception)
         {

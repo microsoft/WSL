@@ -54,7 +54,9 @@ Document content is the original byte sequence, including any byte-order mark
 used by yaml-cpp for encoding detection. The service parses those captured bytes;
 it does not reopen the Compose source file. Content may be empty; an empty or
 comment-only document leaves the merged project unchanged, but a project whose
-documents define no services is rejected.
+documents define no services is rejected. Content may hold several YAML
+documents separated by `---`; they merge in order as if each were a separate
+document.
 
 `SourcePath` supplies diagnostic context. Each document must also supply a
 nonempty `BaseDirectory`, which resolves relative bind mounts. Callers should
