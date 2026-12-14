@@ -139,6 +139,13 @@ ComposeExecutionResult ComposeReconciler::Execute(
     const bool reuseNetwork = otherServicesRemain && std::ranges::find(observed.Networks, defaultNetworkKey, &ComposeObservedNetwork::Key) !=
                                                          observed.Networks.end();
 
+    // Container creation resolves networks from the session cache, which omits labeled networks created outside the
+    // session. Cache a reused network before Up removes any containers.
+    if (reuseNetwork && (action == WSLCComposeActionCreate || action == WSLCComposeActionUp))
+    {
+        m_session.CacheNetwork(ComposeNormalizer::DefaultNetworkName(projectKey));
+    }
+
     // Observation order is retained so results and progress keep resource-identity order.
     auto containers = m_session.ResolveComposeContainers(observed, cancellation);
     cancellation.Check();

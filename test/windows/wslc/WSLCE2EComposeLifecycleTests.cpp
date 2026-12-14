@@ -367,18 +367,25 @@ services:
                 WideToMultiByte(InactiveContainerName),
                 WideToMultiByte(AlpineTestImage().NameAndTag())));
 
+        const auto verifyAttachNotRunning = [&](const std::string& service) {
+            const auto result =
+                RunWslc(std::format(L"compose -p {} attach {}", ProjectName, wsl::shared::string::MultiByteToWide(service)));
+            result.Verify({.Stdout = L"", .ExitCode = 1});
+            VERIFY_IS_TRUE(result.StderrContainsSubstring(wsl::shared::Localization::MessageWslcComposeServiceNotRunning(service.c_str())));
+        };
+
         RunWslc(std::format(L"compose -f \"{}\" create", composePath.wstring()))
             .Verify(
                 {.Stderr = std::format(
                      L"Creating Network {}_default (1/1)\r\nCreating Container {} (1/2)\r\nCreating Container {} (2/2)\r\n", ProjectName, ContainerName, InactiveContainerName),
                  .ExitCode = 0});
-        RunWslc(std::format(L"compose -p {} attach active", ProjectName)).Verify({.Stderr = L"", .ExitCode = 0});
+        verifyAttachNotRunning("active");
         RunWslc(std::format(L"compose -p {} start", ProjectName))
             .Verify(
                 {.Stderr = std::format(L"Starting Container {} (1/2)\r\nStarting Container {} (2/2)\r\n", ContainerName, InactiveContainerName),
                  .ExitCode = 0});
         RunWslc(std::format(L"container stop {} -t 0", InactiveContainerName)).Verify({.Stderr = L"", .ExitCode = 0});
-        RunWslc(std::format(L"compose -p {} attach inactive", ProjectName)).Verify({.Stdout = L"", .Stderr = L"", .ExitCode = 0});
+        verifyAttachNotRunning("inactive");
 
         auto attach = RunWslcInteractive(
             std::format(L"compose -p {} attach active", ProjectName), ElevationType::Elevated, std::nullopt, ProcessGroup::Create);
@@ -395,7 +402,7 @@ services:
                 {.Stderr = std::format(L"Stopping Container {} (1/2)\r\nStopping Container {} (2/2)\r\n", ContainerName, InactiveContainerName),
                  .ExitCode = 0});
         VERIFY_ARE_EQUAL(0, reattach.Wait());
-        RunWslc(std::format(L"compose -p {} attach active", ProjectName)).Verify({.Stderr = L"", .ExitCode = 0});
+        verifyAttachNotRunning("active");
     }
 
     WSLC_TEST_METHOD(WSLCE2E_Compose_SelectedServiceLifecycle)

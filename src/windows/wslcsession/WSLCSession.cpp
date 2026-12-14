@@ -3682,6 +3682,29 @@ static wslc_schema::NetworkListEntry ToNetworkListEntry(const docker_schema::Net
     return entry;
 }
 
+static NetworkEntry ToNetworkEntry(const docker_schema::Network& Network)
+{
+    NetworkEntry entry;
+    entry.Id = Network.Id;
+    entry.Driver = Network.Driver;
+    entry.Scope = Network.Scope;
+    entry.Internal = Network.Internal;
+    entry.EnableIPv6 = Network.EnableIPv6;
+    entry.Labels = Network.Labels;
+    entry.Options = Network.Options;
+    entry.IPAM.Driver = Network.IPAM.Driver;
+    if (Network.IPAM.Config)
+    {
+        auto& cfgs = entry.IPAM.Config.emplace();
+        for (const auto& c : *Network.IPAM.Config)
+        {
+            cfgs.push_back({c.Subnet, c.Gateway, c.IPRange});
+        }
+    }
+
+    return entry;
+}
+
 HRESULT WSLCSession::CreateNetwork(const WSLCNetworkOptions* Options, IWarningCallback* WarningCallback)
 try
 {
@@ -3798,23 +3821,7 @@ void WSLCSession::CreateNetworkImpl(const WSLCNetworkOptions& Options, LPSTR* Ne
         THROW_DOCKER_USER_ERROR_MSG(e, "Failed to inspect newly created network '%hs'", name.c_str());
     }
 
-    NetworkEntry entry;
-    entry.Id = full.Id;
-    entry.Driver = full.Driver;
-    entry.Scope = full.Scope;
-    entry.Internal = full.Internal;
-    entry.EnableIPv6 = full.EnableIPv6;
-    entry.Labels = full.Labels;
-    entry.Options = full.Options;
-    entry.IPAM.Driver = full.IPAM.Driver;
-    if (full.IPAM.Config)
-    {
-        auto& cfgs = entry.IPAM.Config.emplace();
-        for (const auto& c : *full.IPAM.Config)
-        {
-            cfgs.push_back({c.Subnet, c.Gateway, c.IPRange});
-        }
-    }
+    auto entry = ToNetworkEntry(full);
 
     // Serialize the result before committing so a failure rolls back this network and nothing else.
     wil::unique_cotaskmem_ansistring networkJson;
@@ -3841,6 +3848,26 @@ ResolvedNetwork WSLCSession::ResolveNetwork(const std::string& NetworkNameOrId)
     std::lock_guard networksLock(m_networksLock);
 
     return ResolveNetworkLockHeld(NetworkNameOrId);
+}
+
+void WSLCSession::CacheNetwork(const std::string& Name)
+{
+    auto lease = AcquireLease();
+    std::lock_guard networksLock(m_networksLock);
+    if (m_networks.contains(Name))
+    {
+        return;
+    }
+
+    try
+    {
+        m_networks.emplace(Name, ToNetworkEntry(m_runtime.Docker().InspectNetwork(Name)));
+    }
+    catch (const DockerHTTPException& e)
+    {
+        THROW_HR_WITH_USER_ERROR_IF(WSLC_E_NETWORK_NOT_FOUND, Localization::MessageWslcNetworkNotFound(Name), e.StatusCode() == 404);
+        THROW_DOCKER_USER_ERROR_MSG(e, "Failed to inspect network '%hs'", Name.c_str());
+    }
 }
 
 ResolvedNetwork WSLCSession::ResolveNetworkLockHeld(const std::string& NetworkNameOrId)
@@ -4948,25 +4975,7 @@ void WSLCSession::RecoverExistingNetworks()
         {
             WI_ASSERT(!m_networks.contains(network.Name));
 
-            NetworkEntry entry;
-            entry.Id = network.Id;
-            entry.Driver = network.Driver;
-            entry.Scope = network.Scope;
-            entry.Internal = network.Internal;
-            entry.EnableIPv6 = network.EnableIPv6;
-            entry.Labels = network.Labels;
-            entry.Options = network.Options;
-            entry.IPAM.Driver = network.IPAM.Driver;
-            if (network.IPAM.Config)
-            {
-                auto& cfgs = entry.IPAM.Config.emplace();
-                for (const auto& c : *network.IPAM.Config)
-                {
-                    cfgs.push_back({c.Subnet, c.Gateway, c.IPRange});
-                }
-            }
-
-            auto [_, inserted] = m_networks.insert({network.Name, std::move(entry)});
+            auto [_, inserted] = m_networks.insert({network.Name, ToNetworkEntry(network)});
             WI_VERIFY(inserted);
         }
         catch (...)

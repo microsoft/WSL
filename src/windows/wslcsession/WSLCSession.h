@@ -443,6 +443,9 @@ private:
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> CreateComposeContainers(
         const ComposeSpec& spec, bool reuseNetwork, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
 
+    // Adds an existing Docker network to the session's network cache so containers can resolve it.
+    void CacheNetwork(const std::string& Name);
+
     // Creates a managed network. When Network is set it receives the created network as a serialized
     // NetworkListEntry, written only once the network is committed.
     void CreateNetworkImpl(const WSLCNetworkOptions& Options, _Out_opt_ LPSTR* Network);

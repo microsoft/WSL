@@ -990,6 +990,104 @@ class WSLCComposeTests
         VERIFY_ARE_EQUAL(projectKey, after.at(0).at("Labels").at("com.microsoft.wslc.compose.project").get<std::string>());
     }
 
+    TEST_METHOD(ComposeSelectedUpReusesAnUncachedNetwork)
+    {
+        WSADATA wsaData{};
+        THROW_IF_WIN32_ERROR(WSAStartup(MAKEWORD(2, 2), &wsaData));
+        auto winsockCleanup = wil::scope_exit([] { WSACleanup(); });
+        const std::string projectKey{"compose-uncached-reuse"};
+        const auto projectPath = std::filesystem::current_path() / projectKey;
+        const auto composePath = projectPath / "compose.yaml";
+        const auto networkName = projectKey + "_default";
+        const auto selectedName = projectKey + "-selected-1";
+        const auto otherName = projectKey + "-other-1";
+        VERIFY_IS_TRUE(std::filesystem::create_directory(projectPath));
+        const auto runDocker = [&](const std::vector<std::string>& arguments) {
+            wsl::windows::common::WSLCProcessLauncher launcher("/usr/bin/docker", arguments);
+            const auto result = launcher.Launch(*m_defaultSession).WaitAndCaptureOutput(c_waitTimeoutMs);
+            VERIFY_ARE_EQUAL(0, result.Code);
+            return result.Output.at(1);
+        };
+        auto cleanup = wil::scope_exit([&] {
+            for (const auto& name : {selectedName, otherName})
+            {
+                wil::com_ptr<IWSLCContainer> container;
+                if (SUCCEEDED(m_defaultSession->OpenContainer(name.c_str(), &container)))
+                {
+                    LOG_IF_FAILED(container->Delete(WSLCDeleteFlagsForce));
+                }
+                LOG_IF_FAILED(wil::ResultFromException([&] {
+                    wsl::windows::common::WSLCProcessLauncher launcher("/usr/bin/docker", {"/usr/bin/docker", "rm", "-f", name});
+                    launcher.Launch(*m_defaultSession).WaitAndCaptureOutput(c_waitTimeoutMs);
+                }));
+            }
+            LOG_IF_FAILED(m_defaultSession->DeleteNetwork(networkName.c_str()));
+            LOG_IF_FAILED(wil::ResultFromException([&] {
+                wsl::windows::common::WSLCProcessLauncher launcher("/usr/bin/docker", {"/usr/bin/docker", "network", "rm", networkName});
+                launcher.Launch(*m_defaultSession).WaitAndCaptureOutput(c_waitTimeoutMs);
+            }));
+            std::error_code error;
+            std::filesystem::remove_all(projectPath, error);
+        });
+
+        // Resources created outside WSLC are absent from the session's network cache.
+        runDocker(
+            {"/usr/bin/docker",
+             "network",
+             "create",
+             "--label",
+             "com.microsoft.wslc.compose.project=" + projectKey,
+             "--label",
+             "com.microsoft.wslc.compose.network=default",
+             "--label",
+             "com.microsoft.wslc.compose.metadata-version=1",
+             networkName});
+        runDocker(
+            {"/usr/bin/docker",
+             "create",
+             "--name",
+             otherName,
+             "--network",
+             networkName,
+             "--label",
+             "com.microsoft.wslc.compose.project=" + projectKey,
+             "--label",
+             "com.microsoft.wslc.compose.service=other",
+             "--label",
+             "com.microsoft.wslc.compose.container-number=1",
+             "--label",
+             "com.microsoft.wslc.compose.metadata-version=1",
+             "alpine:latest",
+             "/bin/sleep",
+             "3600"});
+        const auto before = nlohmann::json::parse(runDocker({"/usr/bin/docker", "network", "inspect", networkName}));
+
+        WriteFileContent(
+            composePath,
+            std::format(
+                "services:\n"
+                "  selected:\n"
+                "    container_name: {}\n"
+                "    image: alpine:latest\n"
+                "    command: [\"/bin/sleep\", \"3600\"]\n"
+                "  other:\n"
+                "    container_name: {}\n"
+                "    image: alpine:latest\n"
+                "    command: [\"/bin/sleep\", \"3600\"]\n",
+                selectedName,
+                otherName));
+        ComposeRequestStorage up{composePath, WSLCComposeActionUp};
+        up.SetServices({"selected"});
+        const auto result = ExecuteCompose(*m_defaultSession, up);
+        VERIFY_ARE_EQUAL(1u, result.value.AffectedContainersCount);
+        VERIFY_ARE_EQUAL(selectedName, std::string{result.value.AffectedContainers[0].Name});
+        VERIFY_ARE_EQUAL(WslcContainerStateRunning, result.value.AffectedContainers[0].State);
+
+        const auto after = nlohmann::json::parse(runDocker({"/usr/bin/docker", "network", "inspect", networkName}));
+        VERIFY_ARE_EQUAL(before.at(0).at("Id").get<std::string>(), after.at(0).at("Id").get<std::string>());
+        runDocker({"/usr/bin/docker", "inspect", otherName});
+    }
+
     TEST_METHOD(ComposeContainerNameCollisionPreservesExistingProject)
     {
         const std::string projectKey{"compose-container-collision"};

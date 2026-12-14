@@ -277,15 +277,19 @@ class WSLCCLICommandUnitTests
         VERIFY_ARE_EQUAL(ComposeStopCommand::CommandName, subcommands[8]->Name());
         VERIFY_ARE_EQUAL(ComposeUpCommand::CommandName, subcommands[9]->Name());
 
-        VERIFY_IS_TRUE(subcommands[0]->GetArguments().empty());
-        VERIFY_IS_TRUE(subcommands[1]->GetArguments().empty());
-        VERIFY_ARE_EQUAL(1u, subcommands[2]->GetArguments().size());
-        VERIFY_ARE_EQUAL(ArgType::Signal, subcommands[2]->GetArguments()[0].Type());
-        VERIFY_IS_TRUE(subcommands[6]->GetArguments().empty());
-        VERIFY_IS_TRUE(subcommands[7]->GetArguments().empty());
-        VERIFY_ARE_EQUAL(1u, subcommands[8]->GetArguments().size());
-        VERIFY_ARE_EQUAL(ArgType::Time, subcommands[8]->GetArguments()[0].Type());
-        VERIFY_IS_TRUE(subcommands[9]->GetArguments().empty());
+        for (const size_t index : {0u, 1u, 6u, 7u, 9u})
+        {
+            const auto arguments = subcommands[index]->GetArguments();
+            VERIFY_ARE_EQUAL(1u, arguments.size());
+            VERIFY_ARE_EQUAL(ArgType::ComposeServices, arguments[0].Type());
+        }
+
+        VERIFY_ARE_EQUAL(2u, subcommands[2]->GetArguments().size());
+        VERIFY_ARE_EQUAL(ArgType::ComposeServices, subcommands[2]->GetArguments()[0].Type());
+        VERIFY_ARE_EQUAL(ArgType::Signal, subcommands[2]->GetArguments()[1].Type());
+        VERIFY_ARE_EQUAL(2u, subcommands[8]->GetArguments().size());
+        VERIFY_ARE_EQUAL(ArgType::ComposeServices, subcommands[8]->GetArguments()[0].Type());
+        VERIFY_ARE_EQUAL(ArgType::Time, subcommands[8]->GetArguments()[1].Type());
         VERIFY_ARE_EQUAL(2u, subcommands[6]->Aliases().size());
         VERIFY_ARE_EQUAL(std::wstring_view{L"delete"}, subcommands[6]->Aliases()[0]);
         VERIFY_ARE_EQUAL(std::wstring_view{L"rm"}, subcommands[6]->Aliases()[1]);
