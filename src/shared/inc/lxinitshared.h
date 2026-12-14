@@ -428,6 +428,7 @@ typedef enum _LX_MESSAGE_TYPE
     LxMiniInitMessageTrimDistribution,
     LxMiniInitMessageTrimDistributionResponse,
     LxMessageWSLCMountModules,
+    LxInitMessageAddKernelVirtioFsDevice,
 } LX_MESSAGE_TYPE,
     *PLX_MESSAGE_TYPE;
 
@@ -547,6 +548,7 @@ inline auto ToString(LX_MESSAGE_TYPE messageType)
         X(LxMiniInitMessageTrimDistribution)
         X(LxMiniInitMessageTrimDistributionResponse)
         X(LxMessageWSLCMountModules)
+        X(LxInitMessageAddKernelVirtioFsDevice)
 
     default:
         return "<unexpected LX_MESSAGE_TYPE>";
@@ -1016,6 +1018,7 @@ typedef enum _LX_INIT_FEATURE_FLAGS
     LxInitFeatureRootfsCompressed = 0x8,
     LxInitFeatureSystemDistro = 0x10,
     LxInitFeatureDnsTunneling = 0x20,
+    LxInitFeatureKernelVirtioFs = 0x40,
 } LX_INIT_FEATURE_FLAGS,
     *PLX_INIT_FEATURE_FLAGS;
 
@@ -1238,6 +1241,24 @@ typedef struct _LX_INIT_ADD_VIRTIOFS_SHARE_MESSAGE
 
     PRETTY_PRINT(FIELD(Header), FIELD(Admin), STRING_FIELD(PathOffset), STRING_FIELD(OptionsOffset));
 } LX_INIT_ADD_VIRTIOFS_SHARE_MESSAGE, *PLX_INIT_ADD_VIRTIOFS_SHARE_MESSAGE;
+
+// Keep in sync with the Windows backend's extended queue registration limit.
+#define LX_INIT_KERNEL_VIRTIOFS_MAX_APERTURE_RANGES 32768u
+
+typedef struct _LX_INIT_ADD_KERNEL_VIRTIOFS_SHARE_MESSAGE
+{
+    static inline auto Type = LxInitMessageAddKernelVirtioFsDevice;
+    using TResponse = LX_INIT_ADD_VIRTIOFS_SHARE_RESPONSE_MESSAGE;
+
+    MESSAGE_HEADER Header;
+    bool Admin;
+    unsigned int PathOffset;
+    unsigned int OptionsOffset;
+    unsigned int RamMapOffset;
+    char Buffer[];
+
+    PRETTY_PRINT(FIELD(Header), FIELD(Admin), STRING_FIELD(PathOffset), STRING_FIELD(OptionsOffset), STRING_FIELD(RamMapOffset));
+} LX_INIT_ADD_KERNEL_VIRTIOFS_SHARE_MESSAGE;
 
 typedef struct _LX_INIT_REMOUNT_VIRTIOFS_SHARE_MESSAGE
 {

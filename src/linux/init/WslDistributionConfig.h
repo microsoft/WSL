@@ -37,6 +37,7 @@ constexpr auto c_ConfigAppendGpuLibPathOption = "gpu.appendLibPath";
 constexpr auto c_ConfigGpuEnabledOption = "gpu.enabled";
 constexpr auto c_ConfigLinkOsLibsOption = "automount.ldconfig";
 constexpr auto c_ConfigAutoMountRoot = "automount.root";
+constexpr int c_defaultVirtioFsReadAheadKb = 1024;
 
 struct WslDistributionManifest
 {
@@ -68,6 +69,7 @@ struct WslDistributionConfig
     };
 
     bool AutoMount = true;
+    bool DrvFsUsePlan9 = false;
     bool AutoUpdateTimezone = true;
     std::optional<std::string> BootCommand;
     bool BootInit = false;
@@ -76,6 +78,8 @@ struct WslDistributionConfig
     std::optional<std::string> DefaultUser;
     std::string DrvFsPrefix = "/mnt";
     std::optional<std::string> DrvFsOptions;
+    int VirtioFsMetadataTtlMs = 0;
+    int VirtioFsReadAheadKb = c_defaultVirtioFsReadAheadKb;
     bool InteropAppendWindowsPath = true;
     bool InteropEnabled = true;
     bool MountFsTab = true;

@@ -14,6 +14,11 @@ Abstract:
 
 #include "precomp.h"
 #include "WslCoreVm.h"
+#include <charconv>
+#include <limits>
+#ifdef WSL_HAS_KERNEL_VIRTIOFS_CONTRACT
+#include <VirtioFsHostBackendIoctl.h>
+#endif
 #include "WslCoreNetworkingSupport.h"
 #include <lxfsshares.h>
 #include "disk.hpp"
@@ -178,6 +183,11 @@ std::unique_ptr<WslCoreVm> WslCoreVm::Create(
 void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken)
 {
     auto signalEarlyTermination = wil::scope_exit([&] { m_terminatingEvent.SetEvent(); });
+
+#ifndef WSL_HAS_KERNEL_VIRTIOFS_CONTRACT
+    THROW_HR_IF_MSG(
+        E_NOTIMPL, m_vmConfig.EnableKernelVirtioFs, "kernelVirtioFs requires a WSL build configured with WSL_VIRTIOFS_CONTRACT_DIR");
+#endif
 
     // create a restricted version of the token.
     m_userToken = UserToken;
@@ -947,7 +957,7 @@ void WslCoreVm::AddDrvFsShare(_In_ bool Admin, _In_ HANDLE UserToken)
         TEXT(LX_INIT_UTILITY_VM_DRVFS_SHARE_NAME), L"\\\\?", port, (hcs::Plan9ShareFlags::AllowOptions | hcs::Plan9ShareFlags::AllowSubPaths), UserToken, tag);
 
     const auto virtiofsInitialized = Admin ? m_adminDrvfsToken.is_valid() : m_drvfsToken.is_valid();
-    if (m_vmConfig.EnableVirtioFs && !virtiofsInitialized)
+    if (m_vmConfig.EnableVirtioFs && !m_vmConfig.EnableKernelVirtioFs && !virtiofsInitialized)
     {
         // Add virtiofs devices associating indices with paths from the fixed drive bitmap. These devices support
         // multiple mounts in the guest, so this only needs to be done once.
@@ -1347,6 +1357,7 @@ std::shared_ptr<LxssRunningInstance> WslCoreVm::CreateInstanceInternal(
     ULONG featureFlags{};
     WI_SetFlagIf(featureFlags, LxInitFeatureVirtIo9p, m_vmConfig.EnableVirtio9p);
     WI_SetFlagIf(featureFlags, LxInitFeatureVirtIoFs, m_vmConfig.EnableVirtioFs);
+    WI_SetFlagIf(featureFlags, LxInitFeatureKernelVirtioFs, m_vmConfig.EnableKernelVirtioFs);
     WI_SetFlagIf(featureFlags, LxInitFeatureDnsTunneling, m_vmConfig.EnableDnsTunneling);
 
     // Create an instance, this takes ownership of the sockets.
@@ -2767,7 +2778,26 @@ try
 {
     wsl::windows::common::wslutil::SetThreadDescription(L"VirtioFs - Worker");
 
+    wil::unique_handle reclaimTimer;
+    std::function<void()> reclaim;
     io::MultiHandleWait io;
+    if (m_vmConfig.EnableKernelVirtioFs)
+    {
+        constexpr LONG reclaimIntervalMs = 5000;
+        reclaimTimer.reset(CreateWaitableTimerW(nullptr, FALSE, nullptr));
+        THROW_LAST_ERROR_IF(!reclaimTimer);
+        LARGE_INTEGER dueTime{};
+        dueTime.QuadPart = -10000LL * reclaimIntervalMs;
+        THROW_IF_WIN32_BOOL_FALSE(SetWaitableTimer(reclaimTimer.get(), &dueTime, reclaimIntervalMs, nullptr, nullptr, FALSE));
+        reclaim = [this, &io, &reclaimTimer, &reclaim] {
+            {
+                const auto lock = m_guestDeviceLock.lock_exclusive();
+                ReclaimKernelVirtioFsShares();
+            }
+            io.AddHandle(std::make_unique<io::EventHandle>(reclaimTimer.get(), std::function<void()>{reclaim}));
+        };
+        io.AddHandle(std::make_unique<io::EventHandle>(reclaimTimer.get(), std::function<void()>{reclaim}));
+    }
 
     io.AddHandle(std::make_unique<io::AcceptHandle>(listenSocket.get(), false, [this, &io](wil::unique_socket&& socket) {
         auto channel = std::make_shared<wsl::shared::SocketChannel>(std::move(socket), "VirtioFs");
@@ -2790,10 +2820,42 @@ try
 
                     try
                     {
-                        auto response = ProcessVirtioFsRequest(message);
+                        std::shared_ptr<KernelVirtioFsShare> mountLease;
+                        auto response = ProcessVirtioFsRequest(message, mountLease);
+                        if (!mountLease)
+                        {
+                            io.AddHandle(std::make_unique<io::WriteHandle>(channel->Release(), response), io::MultiHandleWait::IgnoreErrors);
+                            return;
+                        }
 
-                        // Move the socket out of the channel into the WriteHandle so it is closed once the reply is sent.
-                        io.AddHandle(std::make_unique<io::WriteHandle>(channel->Release(), response), io::MultiHandleWait::IgnoreErrors);
+                        // The guest holds this socket through mount and the first FUSE operation.
+                        // Keep the share while that transaction can still create a connection.
+                        wil::shared_socket socket{channel->Release()};
+                        auto closeBuffer = std::make_shared<std::vector<gsl::byte>>();
+                        auto closePending = std::make_shared<std::vector<gsl::byte>>();
+                        io.AddHandle(
+                            std::make_unique<io::ReadSocketMessageHandle>(
+                                io::HandleWrapper(socket),
+                                *closeBuffer,
+                                *closePending,
+                                [mountLease = std::move(mountLease), closeBuffer, closePending](const gsl::span<gsl::byte>& trailing) {
+                                    THROW_HR_IF_MSG(E_UNEXPECTED, !trailing.empty(), "Unexpected message on a virtio-fs mount lease");
+                                }),
+                            io::MultiHandleWait::IgnoreErrors);
+                        io.AddHandle(
+                            std::make_unique<io::WriteHandle>(
+                                io::HandleWrapper(socket, [socket] {
+                                    if (shutdown(socket.get(), SD_SEND) == SOCKET_ERROR)
+                                    {
+                                        const int error = WSAGetLastError();
+                                        if (error != WSAENOTCONN && error != WSAECONNRESET && error != WSAESHUTDOWN)
+                                        {
+                                            LOG_HR(HRESULT_FROM_WIN32(error));
+                                        }
+                                    }
+                                }),
+                                response),
+                            io::MultiHandleWait::IgnoreErrors);
                     }
                     CATCH_LOG();
                 }),
@@ -2806,7 +2868,222 @@ try
 }
 CATCH_LOG()
 
-std::vector<char> WslCoreVm::ProcessVirtioFsRequest(_In_ gsl::span<gsl::byte> Request)
+#ifdef WSL_HAS_KERNEL_VIRTIOFS_CONTRACT
+_Requires_lock_held_(m_guestDeviceLock)
+void WslCoreVm::ReclaimKernelVirtioFsShares()
+{
+    for (auto it = m_kernelVirtioFsShares.begin(); it != m_kernelVirtioFsShares.end();)
+    {
+        auto& share = it->second;
+        if (share.use_count() != 1)
+        {
+            ++it;
+            continue;
+        }
+
+        bool removed = false;
+        const auto result = wil::ResultFromException([&] {
+            if (!share->Retiring)
+            {
+                VIRTIOFS_HOST_BACKEND_CONTRACT_HEADER input{VIRTIOFS_HOST_BACKEND_CONTRACT_VERSION, sizeof(input)};
+                VIRTIOFS_HOST_BACKEND_TRY_RETIRE_SHARE_OUT output{};
+                DWORD bytes{};
+                THROW_IF_WIN32_BOOL_FALSE(DeviceIoControl(
+                    share->Provision.get(), IOCTL_VIRTIOFS_HOST_BACKEND_TRY_RETIRE_SHARE, &input, sizeof(input), &output,
+                    sizeof(output), &bytes, nullptr));
+                THROW_HR_IF(
+                    E_UNEXPECTED, bytes != sizeof(output) || output.Version != VIRTIOFS_HOST_BACKEND_CONTRACT_VERSION ||
+                                      output.Size != sizeof(output) || output.Retired > 1 || output.Reserved != 0);
+                if (output.Retired == 0)
+                {
+                    return;
+                }
+                share->Retiring = true;
+            }
+
+            const auto resourcePath = L"VirtualMachine/Devices/FlexibleIov/" + share->Tag;
+            const nlohmann::json settings = {
+                {"RequestType", "Remove"}, {"ResourcePath", wsl::shared::string::WideToMultiByte(resourcePath)}};
+            wsl::windows::common::hcs::ModifyComputeSystem(m_system.get(), wsl::shared::string::MultiByteToWide(settings.dump()).c_str());
+            removed = true;
+        });
+        LOG_IF_FAILED(result);
+        if (removed)
+        {
+            WSL_LOG("KernelVirtioFsShareReclaimed", TraceLoggingValue(share->Tag.c_str(), "Tag"));
+            it = m_kernelVirtioFsShares.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+}
+
+std::pair<std::wstring, std::wstring> WslCoreVm::AddKernelVirtioFsShare(
+    bool Admin, std::wstring_view Path, PCWSTR Options, std::string_view Ranges, _Out_ std::shared_ptr<KernelVirtioFsShare>& MountLease)
+{
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
+        (Path.size() != 2 && Path.size() != 3) || Path[1] != L':' ||
+        (Path.size() == 3 && Path[2] != L'\\' && Path[2] != L'/'));
+    auto letter = Path[0];
+    if (letter >= L'a' && letter <= L'z')
+    {
+        letter -= L'a' - L'A';
+    }
+    THROW_HR_IF(E_INVALIDARG, letter < L'A' || letter > L'Z');
+
+    const wchar_t rootPath[]{letter, L':', L'\\', L'\0'};
+    VirtioFsShare key(rootPath, Options, Admin);
+    if (const auto found = m_kernelVirtioFsShares.find(key); found != m_kernelVirtioFsShares.end() && !found->second->Retiring)
+    {
+        MountLease = found->second;
+        return {MountLease->Tag, found->first.Path};
+    }
+    ReclaimKernelVirtioFsShares();
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_BUSY), m_kernelVirtioFsShares.contains(key));
+
+    const HANDLE userToken = Admin ? m_adminDrvfsToken.get() : m_drvfsToken.get();
+    THROW_HR_IF(E_ACCESSDENIED, !userToken || Admin != wsl::windows::common::security::IsTokenElevated(userToken));
+
+    constexpr std::size_t maxRanges = LX_INIT_KERNEL_VIRTIOFS_MAX_APERTURE_RANGES;
+    constexpr std::uint64_t pageSize = 4096;
+    constexpr std::uint64_t apertureBoundary = 1ull << 30;
+    THROW_HR_IF_MSG(E_INVALIDARG, Ranges.empty() || Ranges.size() > maxRanges * 34, "Invalid kernel virtio-fs RAM map.");
+
+    GUID instanceId{};
+    THROW_IF_FAILED(CoCreateGuid(&instanceId));
+    const auto instanceString = wsl::shared::string::GuidToString<wchar_t>(instanceId, wsl::shared::string::GuidToStringFlags::None);
+    const auto tagUtf8 = wsl::shared::string::WideToMultiByte(instanceString);
+    std::vector<std::string> configuration{"tag=" + tagUtf8, "share-ticket={" + tagUtf8 + "}"};
+    const auto maxConfigurationSize = configuration.size() + maxRanges;
+    std::uint64_t previousEnd = 0;
+    std::uint64_t total = 0;
+    auto remaining = Ranges;
+    while (!remaining.empty())
+    {
+        const auto separator = remaining.find(';');
+        const auto entry = remaining.substr(0, separator);
+        const auto comma = entry.find(',');
+        THROW_HR_IF(E_INVALIDARG, comma == std::string_view::npos || configuration.size() == maxConfigurationSize);
+
+        const auto middle = entry.data() + comma;
+        const auto end = entry.data() + entry.size();
+        std::uint64_t base = 0;
+        std::uint64_t length = 0;
+        const auto parsedBase = std::from_chars(entry.data(), middle, base, 16);
+        const auto parsedLength = std::from_chars(middle + 1, end, length, 16);
+        THROW_HR_IF_MSG(
+            E_INVALIDARG,
+            parsedBase.ec != std::errc{} || parsedBase.ptr != middle || parsedLength.ec != std::errc{} || parsedLength.ptr != end ||
+                base < previousEnd || base % pageSize != 0 || length == 0 || length % pageSize != 0 ||
+                length > apertureBoundary - (base % apertureBoundary) || length > std::numeric_limits<std::uint64_t>::max() - base ||
+                length > m_vmConfig.MemorySizeBytes - total,
+            "Invalid kernel virtio-fs aperture range.");
+        previousEnd = base + length;
+        total += length;
+        configuration.emplace_back(std::format("gparange=0x{:x},0x{:x}", base, length));
+        if (separator == std::string_view::npos)
+        {
+            break;
+        }
+        remaining.remove_prefix(separator + 1);
+    }
+
+    auto readOption = [&](PCWSTR name, int base) {
+        const auto option = key.Options.find(name);
+        if (option == key.Options.end())
+        {
+            return UINT32{0};
+        }
+        const auto text = wsl::shared::string::WideToMultiByte(option->second);
+        UINT32 value{};
+        const auto end = text.data() + text.size();
+        const auto parsed = std::from_chars(text.data(), end, value, base);
+        THROW_HR_IF_MSG(E_INVALIDARG, parsed.ec != std::errc{} || parsed.ptr != end, "Invalid virtio-fs mount option %ls", name);
+        return value;
+    };
+
+    VIRTIOFS_HOST_BACKEND_PROVISION_SHARE_IN provision{};
+    provision.Version = VIRTIOFS_HOST_BACKEND_CONTRACT_VERSION;
+    provision.Size = sizeof(provision);
+    provision.Ticket = instanceId;
+    provision.VmId = m_runtimeId;
+    auto& shareOptions = provision.Options;
+    WI_SetFlagIf(shareOptions.Flags, VIRTIOFS_HOST_BACKEND_OPTIONS_METADATA, key.Options.contains(L"metadata"));
+    WI_SetFlagIf(shareOptions.Flags, VIRTIOFS_HOST_BACKEND_OPTIONS_READONLY, key.Options.contains(L"ro"));
+    const auto metadataTtlMs = readOption(L"virtiofs_attr_timeout_ms", 10);
+    THROW_HR_IF(E_INVALIDARG, metadataTtlMs > VIRTIOFS_HOST_BACKEND_OPTIONS_METADATA_TTL_MAX_MS);
+    shareOptions.Flags |= metadataTtlMs << VIRTIOFS_HOST_BACKEND_OPTIONS_METADATA_TTL_SHIFT;
+    const auto caseMode = key.Options.find(L"case");
+    if (caseMode != key.Options.end())
+    {
+        THROW_HR_IF(E_INVALIDARG, caseMode->second != L"dir" && caseMode->second != L"off");
+        WI_SetFlagIf(shareOptions.Flags, VIRTIOFS_HOST_BACKEND_OPTIONS_CASE_DIRECTORY, caseMode->second == L"dir");
+    }
+    const UINT32 umask = readOption(L"umask", 8);
+    shareOptions.Uid = readOption(L"uid", 10);
+    shareOptions.Gid = readOption(L"gid", 10);
+    shareOptions.FileMask = umask | readOption(L"fmask", 8);
+    shareOptions.DirectoryMask = umask | readOption(L"dmask", 8);
+    const auto symlinkRoot = key.Options.find(L"symlinkroot");
+    const auto prefix = (symlinkRoot == key.Options.end()) ? std::string{"/mnt/"} :
+        wsl::shared::string::WideToMultiByte(symlinkRoot->second);
+    THROW_HR_IF(E_INVALIDARG, prefix.empty() || !prefix.starts_with('/') || !prefix.ends_with('/') ||
+                                      prefix.size() > sizeof(shareOptions.SymlinkRoot) || prefix.find('\0') != std::string::npos);
+    shareOptions.SymlinkRootLength = static_cast<UINT32>(prefix.size());
+    memcpy(shareOptions.SymlinkRoot, prefix.data(), prefix.size());
+
+    wil::unique_hfile broker{CreateFileW(
+        L"\\\\?\\GLOBALROOT" VIRTIOFS_HOST_BACKEND_DEVICE_NAME, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+        OPEN_EXISTING, 0, nullptr)};
+    THROW_LAST_ERROR_IF_MSG(!broker, "Opening the virtio-fs share broker");
+    {
+        const auto runAsUser = wil::impersonate_token(userToken);
+        wil::unique_hfile directory{CreateFileW(
+            rootPath, FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
+        THROW_LAST_ERROR_IF_MSG(!directory, "Opening the virtio-fs volume root");
+        provision.DirectoryHandle = reinterpret_cast<ULONG_PTR>(directory.get());
+        DWORD bytes{};
+        THROW_LAST_ERROR_IF_MSG(
+            !DeviceIoControl(
+                broker.get(), IOCTL_VIRTIOFS_HOST_BACKEND_PROVISION_SHARE, &provision, sizeof(provision), nullptr, 0, &bytes, nullptr),
+            "Provisioning the virtio-fs volume");
+    }
+
+    const auto resourcePath = L"VirtualMachine/Devices/FlexibleIov/" + instanceString;
+    const nlohmann::json settings = {
+        {"RequestType", "Add"},
+        {"ResourcePath", wsl::shared::string::WideToMultiByte(resourcePath)},
+        {"Settings",
+         {{"EmulatorId", "d9e22675-bcc0-4452-8072-2ff5d2c3cbd4"}, {"HostingModel", "Internal"}, {"Configuration", configuration}}}};
+    const auto [entry, inserted] = m_kernelVirtioFsShares.emplace(
+        std::move(key), std::make_shared<KernelVirtioFsShare>(KernelVirtioFsShare{instanceString, std::string(Ranges), std::move(broker)}));
+    THROW_HR_IF(E_UNEXPECTED, !inserted);
+    auto removeOnFailure = wil::scope_exit([&] { m_kernelVirtioFsShares.erase(entry); });
+    wsl::windows::common::hcs::ModifyComputeSystem(m_system.get(), wsl::shared::string::MultiByteToWide(settings.dump()).c_str());
+    removeOnFailure.release();
+    MountLease = entry->second;
+    return {MountLease->Tag, entry->first.Path};
+}
+#else
+_Requires_lock_held_(m_guestDeviceLock)
+void WslCoreVm::ReclaimKernelVirtioFsShares()
+{
+    THROW_HR(E_NOTIMPL);
+}
+
+std::pair<std::wstring, std::wstring> WslCoreVm::AddKernelVirtioFsShare(
+    bool, std::wstring_view, PCWSTR, std::string_view, _Out_ std::shared_ptr<KernelVirtioFsShare>&)
+{
+    THROW_HR(E_NOTIMPL);
+}
+#endif
+
+std::vector<char> WslCoreVm::ProcessVirtioFsRequest(
+    _In_ gsl::span<gsl::byte> Request, _Out_ std::shared_ptr<KernelVirtioFsShare>& MountLease)
 {
     const auto* header = gslhelpers::try_get_struct<MESSAGE_HEADER>(Request);
     THROW_HR_IF(E_UNEXPECTED, !header);
@@ -2816,7 +3093,7 @@ std::vector<char> WslCoreVm::ProcessVirtioFsRequest(_In_ gsl::span<gsl::byte> Re
     auto buildResponse = [header](const std::wstring& tag, const std::wstring& childName, const std::wstring& source, HRESULT result) {
         // Respond to the guest with the tag that should be used to mount the device.
         wsl::shared::MessageWriter<LX_INIT_ADD_VIRTIOFS_SHARE_RESPONSE_MESSAGE> response(LxInitMessageAddVirtioFsDeviceResponse);
-        response->Result = SUCCEEDED(result) ? 0 : EINVAL; // TODO: Improved HRESULT -> errno mapping.
+        response->Result = SUCCEEDED(result) ? 0 : (result == E_ACCESSDENIED ? EACCES : EINVAL);
         response.WriteString(response->TagOffset, tag);
         response.WriteString(response->ChildNameOffset, childName);
         response.WriteString(response->SourceOffset, source);
@@ -2825,13 +3102,32 @@ std::vector<char> WslCoreVm::ProcessVirtioFsRequest(_In_ gsl::span<gsl::byte> Re
         response->Header.TransactionId = header->TransactionId;
         response->Header.TransactionStep = static_cast<unsigned int>(TRANSACTION_STEP::FIRST_REPLY);
 
-        WSL_LOG("VirtiofsMessageResponse", TraceLoggingValue(response->PrettyPrint().c_str(), "Content"));
+        WSL_LOG(
+            "VirtiofsMessageResponse",
+            TraceLoggingValue(response->PrettyPrint().c_str(), "Content"),
+            TraceLoggingHResult(result, "Result"));
 
         const auto span = response.Span();
         return std::vector<char>(reinterpret_cast<const char*>(span.data()), reinterpret_cast<const char*>(span.data()) + span.size());
     };
 
-    if (header->MessageType == LxInitMessageAddVirtioFsDevice)
+    if (header->MessageType == LxInitMessageAddKernelVirtioFsDevice)
+    {
+        std::wstring tag;
+        std::wstring source;
+        const auto result = wil::ResultFromException([&]() {
+            THROW_HR_IF(E_ACCESSDENIED, !m_vmConfig.EnableKernelVirtioFs);
+            const auto* addShare = gslhelpers::try_get_struct<LX_INIT_ADD_KERNEL_VIRTIOFS_SHARE_MESSAGE>(Request);
+            THROW_HR_IF(E_UNEXPECTED, !addShare);
+            const auto path = wsl::shared::string::MultiByteToWide(wsl::shared::string::FromSpan(Request, addShare->PathOffset));
+            const auto options = wsl::shared::string::MultiByteToWide(wsl::shared::string::FromSpan(Request, addShare->OptionsOffset));
+            const auto ranges = wsl::shared::string::FromSpan(Request, addShare->RamMapOffset);
+            const auto guestDeviceLock = m_guestDeviceLock.lock_exclusive();
+            std::tie(tag, source) = AddKernelVirtioFsShare(addShare->Admin, path, options.c_str(), ranges, MountLease);
+        });
+        return buildResponse(tag, L"", source, result);
+    }
+    else if (header->MessageType == LxInitMessageAddVirtioFsDevice)
     {
         std::wstring tag;
         std::wstring childName;
@@ -2843,10 +3139,11 @@ std::vector<char> WslCoreVm::ProcessVirtioFsRequest(_In_ gsl::span<gsl::byte> Re
             const auto path = wsl::shared::string::FromSpan(Request, addShare->PathOffset);
             const auto pathWide = wsl::shared::string::MultiByteToWide(path);
             const auto options = wsl::shared::string::FromSpan(Request, addShare->OptionsOffset);
-            const auto optionsWide = wsl::shared::string::MultiByteToWide(options);
 
             // Acquire the lock and attempt to add the device.
             auto guestDeviceLock = m_guestDeviceLock.lock_exclusive();
+            THROW_HR_IF(E_ACCESSDENIED, m_vmConfig.EnableKernelVirtioFs);
+            const auto optionsWide = wsl::shared::string::MultiByteToWide(options);
             std::tie(tag, childName, source) = AddVirtioFsShare(addShare->Admin, pathWide.c_str(), optionsWide.c_str());
         });
 
@@ -2864,6 +3161,18 @@ std::vector<char> WslCoreVm::ProcessVirtioFsRequest(_In_ gsl::span<gsl::byte> Re
             const std::string tag = wsl::shared::string::FromSpan(Request, remountShare->TagOffset);
             const auto tagWide = wsl::shared::string::MultiByteToWide(tag);
             auto guestDeviceLock = m_guestDeviceLock.lock_exclusive();
+            if (m_vmConfig.EnableKernelVirtioFs)
+            {
+                const auto found = std::find_if(m_kernelVirtioFsShares.begin(), m_kernelVirtioFsShares.end(), [&](const auto& entry) {
+                    return entry.second->Tag == tagWide && !entry.second->Retiring && entry.first.Admin != remountShare->Admin;
+                });
+                THROW_HR_IF(E_INVALIDARG, found == m_kernelVirtioFsShares.end());
+                const auto options = found->first.OptionsString();
+                const auto originalShare = found->second;
+                std::tie(newTag, source) = AddKernelVirtioFsShare(
+                    remountShare->Admin, found->first.Path, options.c_str(), originalShare->RamMap, MountLease);
+                return;
+            }
             const auto foundShare = FindVirtioFsShare(tagWide.c_str(), !remountShare->Admin);
             THROW_HR_IF_MSG(E_UNEXPECTED, !foundShare.has_value(), "Unknown tag %ls", tagWide.c_str());
 

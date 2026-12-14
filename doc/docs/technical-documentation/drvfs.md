@@ -33,3 +33,45 @@ mount -t drvfs C: /tmp/my-mount-point
 Internally, this is handled by `/usr/sbin/mount.drvfs`, which is a symlink to `/init`. When `/init` starts, it looks at `argv[0]` to determine which entrypoint to run. If `argv[0]` is `mount.drvfs`, then `/init` runs the `mount.drvfs` entrypoint (see `MountDrvfsEntry()` in `src/linux/init/drvfs.cpp`).
 
 Depending on the distribution configuration, `mount.drvfs` will either mount the drive as `drvfs` (WSL1), or `plan9`, `virtio-plan9` or `virtiofs` (WSL), depending on [.wslconfig](https://learn.microsoft.com/windows/wsl/wsl-config).
+
+## Kernel virtio-fs
+
+Set `kernelVirtioFs=true` under `[wsl2]` in `.wslconfig` to select the kernel
+backend. This requires the matching Windows driver and emulator, and a WSL
+build configured with `WSL_VIRTIOFS_CONTRACT_DIR` pointing to the directory
+containing `VirtioFsHostBackendIoctl.h`.
+
+WSL opens each local NTFS drive root under the selected normal or elevated
+Windows user's token and provisions a separate share. The backend checks the
+VM account before binding that authorization to the device. Automount uses
+the usual `/mnt/<drive>` paths for eligible drives.
+
+WSL can reclaim a share after its last mount closes, once no other mount
+is in progress. A drive with an active mount keeps its share.
+
+The mount passes driver options such as `metadata`, ownership and permission
+masks, and `ro` independently from the guest memory map. Buffered writes,
+shared mappings, and directory enumeration execute against Windows backing
+handles. Cached lookups do not block non-empty directory renames; Windows can
+still refuse a move while a descendant is held open by name. An attach or
+mount failure does not fall back to 9P.
+
+Set `backend=9p` under `[automount]` in a distribution's `/etc/wsl.conf` to select stock 9P
+for that distribution.
+
+For the kernel backend, `[automount]` also accepts
+`virtiofsMetadataTtlMs` (0-1000) and `virtiofsReadAheadKb` (0-2048).
+The metadata timeout defaults to zero. A nonzero timeout allows Linux to cache
+regular-file attributes and absent names for that long; metadata and a
+re-read on an existing open may lag a Windows edit. Windows still checks
+access on backing opens. The default read-ahead window is 1024 KiB. An
+explicit zero leaves the backing device's current read-ahead setting
+untouched.
+
+### Pending guest-kernel parity: case-only rename
+
+On case-insensitive directories, a rename such as `report.txt` to `Report.txt` can
+return success without changing the NTFS spelling. Both names resolve to the same
+inode, so the Linux VFS can complete the rename without sending a FUSE request.
+Supporting this operation while preserving one inode per file requires a shared
+Linux FUSE/VFS change. This is separate from the Windows backend and WSL attach work.

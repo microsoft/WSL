@@ -83,6 +83,7 @@ void wsl::core::Config::ParseConfigFile(_In_opt_ LPCWSTR ConfigFilePath, _In_opt
         ConfigKey(ConfigSetting::NestedVirtualization, EnableNestedVirtualization),
         ConfigKey(ConfigSetting::Virtio9p, EnableVirtio9p),
         ConfigKey(ConfigSetting::Virtiofs, EnableVirtioFs),
+        ConfigKey(ConfigSetting::KernelVirtioFs, EnableKernelVirtioFs),
         ConfigKey(ConfigSetting::KernelDebugPort, KernelDebugPort),
         ConfigKey(ConfigSetting::GpuSupport, EnableGpuSupport),
         ConfigKey(ConfigSetting::GuiApplications, EnableGuiApps),
@@ -436,6 +437,12 @@ void wsl::core::Config::Initialize(_In_opt_ HANDLE UserToken)
         VALIDATE_CONFIG_OPTION(EnableSafeMode, NetworkingMode, NetworkingMode::None);
         VALIDATE_CONFIG_OPTION(EnableSafeMode, EnableDnsTunneling, false);
         VALIDATE_CONFIG_OPTION(EnableSafeMode, EnableAutoProxy, false);
+    }
+
+    if (EnableKernelVirtioFs)
+    {
+        THROW_HR_IF_MSG(E_INVALIDARG, !EnableVirtio || !EnableHostFileSystemAccess, "Kernel virtio-fs requires VirtIO and host filesystem access.");
+        EnableVirtioFs = true;
     }
 
     if (!EnableVirtio)

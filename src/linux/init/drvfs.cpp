@@ -15,14 +15,21 @@ Abstract:
 #include "common.h"
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/sysmacros.h>
+#include <linux/magic.h>
 #include <stdarg.h>
 #include <mountutilcpp.h>
 #include "util.h"
 #include "drvfs.h"
 #include "config.h"
 #include "message.h"
+#include <algorithm>
 #include <cassert>
+#include <charconv>
 #include <filesystem>
+#include <fstream>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -42,10 +49,78 @@ using namespace std::chrono_literals;
 
 constexpr int c_exitCodeInvalidUsage = 1;
 constexpr int c_exitCodeMountFail = 32;
+constexpr auto c_drvfsMountTimeout = std::chrono::seconds{2};
+// FlexIO hot-add can finish before Linux registers the virtio-fs tag.
+constexpr auto c_kernelVirtioFsMountTimeout = std::chrono::seconds{10};
 
 int MountFilesystem(const char* FsType, const char* Source, const char* Target, const char* Options, int* ExitCode = nullptr);
 
-int MountWithRetry(const char* Source, const char* Target, const char* FsType, const char* Options, int* ExitCode = nullptr);
+static std::optional<std::string> ReadKernelVirtioFsRamMap()
+{
+    constexpr std::string_view suffix = " : System RAM";
+    constexpr std::uint64_t pageSize = 4096;
+    constexpr std::uint64_t apertureBoundary = 1ull << 30;
+    constexpr std::size_t maxRanges = LX_INIT_KERNEL_VIRTIOFS_MAX_APERTURE_RANGES;
+    std::ifstream input{"/proc/iomem"};
+    std::string line;
+    std::string result;
+    std::size_t count = 0;
+    std::uint64_t previousEnd = 0;
+    while (std::getline(input, line))
+    {
+        std::string_view range{line};
+        if (range.starts_with(' ') || !range.ends_with(suffix))
+        {
+            continue;
+        }
+
+        range.remove_suffix(suffix.size());
+        const auto separator = range.find('-');
+        if (separator == std::string_view::npos)
+        {
+            return std::nullopt;
+        }
+        const auto middle = range.data() + separator;
+        const auto end = range.data() + range.size();
+        std::uint64_t base = 0;
+        std::uint64_t last = 0;
+        const auto parsedBase = std::from_chars(range.data(), middle, base, 16);
+        const auto parsedLast = std::from_chars(middle + 1, end, last, 16);
+        if (parsedBase.ec != std::errc{} || parsedBase.ptr != middle || parsedLast.ec != std::errc{} || parsedLast.ptr != end ||
+            base < previousEnd || base >= last || last == std::numeric_limits<std::uint64_t>::max() || base % pageSize != 0 ||
+            (last + 1) % pageSize != 0)
+        {
+            return std::nullopt;
+        }
+
+        previousEnd = last + 1;
+        // A Linux RAM entry can span Hyper-V backing blocks. Keep apertures within aligned 1 GiB intervals.
+        while (base < previousEnd)
+        {
+            if (count++ == maxRanges)
+            {
+                return std::nullopt;
+            }
+            const auto length = std::min(previousEnd - base, apertureBoundary - (base % apertureBoundary));
+            if (!result.empty())
+            {
+                result += ';';
+            }
+            result += std::format("{:x},{:x}", base, length);
+            base += length;
+        }
+    }
+
+    return input.bad() || result.empty() ? std::nullopt : std::make_optional(std::move(result));
+}
+
+int MountWithRetry(
+    const char* Source,
+    const char* Target,
+    const char* FsType,
+    const char* Options,
+    int* ExitCode = nullptr,
+    std::chrono::seconds Timeout = c_drvfsMountTimeout);
 
 std::optional<VirtioFsMountRoot> ParseAggregateVirtioFsMountRoot(std::string_view Tag, std::string_view Root)
 {
@@ -411,7 +486,8 @@ Return Value:
     return Result;
 }
 
-int MountWithRetry(const char* Source, const char* Target, const char* FsType, const char* Options, int* ExitCode)
+int MountWithRetry(
+    const char* Source, const char* Target, const char* FsType, const char* Options, int* ExitCode, std::chrono::seconds Timeout)
 
 /*++
 
@@ -430,6 +506,8 @@ Arguments:
     Options - Supplies the mount options.
 
     ExitCode - Supplies an optional pointer that receives the exit code.
+
+    Timeout - Supplies the mount retry budget.
 
 Return Value:
 
@@ -451,7 +529,7 @@ try
     else
     {
         auto Parsed = mountutil::MountParseFlags(Options);
-        Result = UtilMount(Source, Target, FsType, Parsed.MountFlags, Parsed.StringOptions.c_str(), std::chrono::seconds{2});
+        Result = UtilMount(Source, Target, FsType, Parsed.MountFlags, Parsed.StringOptions.c_str(), Timeout);
     }
 
     if (ExitCode)
@@ -494,6 +572,10 @@ try
     if (!UtilIsUtilityVm())
     {
         return MountFilesystem(DRVFS_FS_TYPE, Source, Target, Options, ExitCode);
+    }
+    else if (Config.DrvFsUsePlan9)
+    {
+        return MountPlan9(Source, Target, Options, Admin, Config, ExitCode);
     }
     else if (WSL_USE_VIRTIO_FS())
     {
@@ -680,6 +762,59 @@ try
 }
 CATCH_RETURN_ERRNO()
 
+static void ConfigureKernelVirtioFsReadAhead(const char* Target, int ReadAheadKb)
+{
+    if (ReadAheadKb == 0)
+    {
+        return;
+    }
+
+    wil::unique_fd root{open(Target, O_PATH | O_DIRECTORY | O_CLOEXEC)};
+    struct stat status{};
+    struct statfs filesystem{};
+    if (!root || fstat(root.get(), &status) < 0 || fstatfs(root.get(), &filesystem) < 0 ||
+        filesystem.f_type != FUSE_SUPER_MAGIC)
+    {
+        LOG_WARNING("Unable to identify virtio-fs backing device for {}", Target);
+        return;
+    }
+
+    const auto path = "/sys/class/bdi/" + std::to_string(major(status.st_dev)) + ":" +
+        std::to_string(minor(status.st_dev)) + "/read_ahead_kb";
+    std::ofstream setting{path};
+    setting << ReadAheadKb << '\n';
+    setting.close();
+    if (!setting)
+    {
+        LOG_WARNING("Unable to set virtio-fs read-ahead for {}", Target);
+    }
+}
+
+static int ConfirmKernelVirtioFsMount(const char* Target, int ReadAheadKb, int* ExitCode)
+{
+    // The mount socket pins the share until FUSE INIT completes. A successful
+    // virtio-fs mount syscall alone does not wait for that response.
+    struct statfs info{};
+    if (statfs(Target, &info) == 0)
+    {
+        ConfigureKernelVirtioFsReadAhead(Target, ReadAheadKb);
+        return 0;
+    }
+
+    const int error = errno;
+    LOG_ERROR("Virtio-fs did not become ready at {}: {}", Target, error);
+    if (umount2(Target, MNT_DETACH) < 0)
+    {
+        LOG_ERROR("Failed to detach the unsuccessful virtio-fs mount at {}: {}", Target, errno);
+    }
+    if (ExitCode != nullptr)
+    {
+        *ExitCode = c_exitCodeMountFail;
+    }
+    errno = error;
+    return -1;
+}
+
 int MountVirtioFs(const char* Source, const char* Target, const char* Options, std::optional<bool> Admin, const wsl::linux::WslDistributionConfig& Config, int* ExitCode)
 
 /*++
@@ -739,14 +874,22 @@ try
     // Construct a request to add a virtiofs share.
     //
 
-    wsl::shared::MessageWriter<LX_INIT_ADD_VIRTIOFS_SHARE_MESSAGE> AddShare(LxInitMessageAddVirtioFsDevice);
-    AddShare->Admin = Admin.value();
-    AddShare.WriteString(AddShare->PathOffset, Source);
-    AddShare.WriteString(AddShare->OptionsOffset, Plan9Options);
-
-    //
-    // Connect to the wsl service to add the virtiofs share. If adding the share fails, fallback to mounting using Plan9.
-    //
+    const bool useKernelVirtioFs = WSL_USE_KERNEL_VIRTIO_FS();
+    std::optional<std::string> ramMap;
+    if (useKernelVirtioFs)
+    {
+        if (Config.VirtioFsMetadataTtlMs != 0)
+        {
+            Plan9Options += ";virtiofs_attr_timeout_ms=" + std::to_string(Config.VirtioFsMetadataTtlMs);
+        }
+        ramMap = ReadKernelVirtioFsRamMap();
+        if (!ramMap)
+        {
+            LOG_WARNING("A complete kernel virtio-fs RAM map is unavailable");
+            errno = EINVAL;
+            return -1;
+        }
+    }
 
     wsl::shared::SocketChannel Channel{UtilConnectVsock(LX_INIT_UTILITY_VM_VIRTIOFS_PORT, true), "VirtoFs"};
     if (Channel.Socket() < 0)
@@ -755,9 +898,31 @@ try
     }
 
     gsl::span<gsl::byte> ResponseSpan;
-    const auto& Response = Channel.Transaction<LX_INIT_ADD_VIRTIOFS_SHARE_MESSAGE>(AddShare.Span(), &ResponseSpan);
+    const auto& Response = [&]() -> const LX_INIT_ADD_VIRTIOFS_SHARE_RESPONSE_MESSAGE& {
+        if (ramMap)
+        {
+            wsl::shared::MessageWriter<LX_INIT_ADD_KERNEL_VIRTIOFS_SHARE_MESSAGE> request(LxInitMessageAddKernelVirtioFsDevice);
+            request->Admin = Admin.value();
+            request.WriteString(request->PathOffset, Source);
+            request.WriteString(request->OptionsOffset, Plan9Options);
+            request.WriteString(request->RamMapOffset, *ramMap);
+            return Channel.Transaction<LX_INIT_ADD_KERNEL_VIRTIOFS_SHARE_MESSAGE>(request.Span(), &ResponseSpan);
+        }
+
+        wsl::shared::MessageWriter<LX_INIT_ADD_VIRTIOFS_SHARE_MESSAGE> request(LxInitMessageAddVirtioFsDevice);
+        request->Admin = Admin.value();
+        request.WriteString(request->PathOffset, Source);
+        request.WriteString(request->OptionsOffset, Plan9Options);
+        return Channel.Transaction<LX_INIT_ADD_VIRTIOFS_SHARE_MESSAGE>(request.Span(), &ResponseSpan);
+    }();
     if (Response.Result != 0)
     {
+        if (useKernelVirtioFs)
+        {
+            LOG_WARNING("Adding kernel virtio-fs share for {} failed: {}", Source, Response.Result);
+            errno = Response.Result;
+            return -1;
+        }
         LOG_WARNING("Add virtiofs share for {} failed {}, falling back to Plan9", Source, Response.Result);
         return MountPlan9(Source, Target, Options, Admin, Config, ExitCode);
     }
@@ -772,11 +937,21 @@ try
     const char* MappingName = Tag;
     if (*ChildName == '\0')
     {
-        THROW_LAST_ERROR_IF(MountWithRetry(Tag, Target, VIRTIO_FS_TYPE, MountOptions.c_str(), ExitCode) < 0);
+        const auto timeout = useKernelVirtioFs ? c_kernelVirtioFsMountTimeout : c_drvfsMountTimeout;
+        THROW_LAST_ERROR_IF(MountWithRetry(Tag, Target, VIRTIO_FS_TYPE, MountOptions.c_str(), ExitCode, timeout) < 0);
+        if (useKernelVirtioFs && ConfirmKernelVirtioFsMount(Target, Config.VirtioFsReadAheadKb, ExitCode) < 0)
+        {
+            return -1;
+        }
     }
     else if (MountVirtioFsChild(Tag, ChildName, Target, MountOptions.c_str(), ExitCode) < 0)
     {
         const auto childError = errno;
+        if (useKernelVirtioFs)
+        {
+            LOG_WARNING("Mounting kernel virtio-fs child for {} failed: {}", Source, childError);
+            return -1;
+        }
         LOG_WARNING("Mounting virtiofs child for {} failed {}, falling back to Plan9", Source, childError);
 
         return MountPlan9(Source, Target, Options, Admin, Config, ExitCode);
@@ -855,7 +1030,14 @@ try
     const char* MappingName = NewTag;
     if (*ChildName == '\0')
     {
-        THROW_LAST_ERROR_IF(MountWithRetry(NewTag, Target, VIRTIO_FS_TYPE, Options) < 0);
+        const bool useKernelVirtioFs = WSL_USE_KERNEL_VIRTIO_FS();
+        const auto timeout = useKernelVirtioFs ? c_kernelVirtioFsMountTimeout : c_drvfsMountTimeout;
+        THROW_LAST_ERROR_IF(MountWithRetry(NewTag, Target, VIRTIO_FS_TYPE, Options, nullptr, timeout) < 0);
+        if (useKernelVirtioFs &&
+            ConfirmKernelVirtioFsMount(Target, wsl::linux::WslDistributionConfig{CONFIG_FILE}.VirtioFsReadAheadKb, nullptr) < 0)
+        {
+            return -1;
+        }
     }
     else
     {

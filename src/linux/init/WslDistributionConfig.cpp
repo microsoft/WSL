@@ -48,8 +48,11 @@ WslDistributionConfig::WslDistributionConfig(const char* configFilePath)
 
     std::vector<ConfigKey> keys = {
         ConfigKey(c_ConfigAutoMountOption, AutoMount),
+        ConfigKey("automount.backend", {{"virtiofs", false}, {"9p", true}}, DrvFsUsePlan9, nullptr),
         ConfigKey(c_ConfigAutoMountRoot, DrvFsPrefix),
         ConfigKey("automount.options", DrvFsOptions),
+        ConfigKey("automount.virtiofsMetadataTtlMs", VirtioFsMetadataTtlMs),
+        ConfigKey("automount.virtiofsReadAheadKb", VirtioFsReadAheadKb),
         ConfigKey(c_ConfigMountFsTabOption, MountFsTab),
         ConfigKey(c_ConfigLinkOsLibsOption, LinkOsLibs),
         ConfigKey("automount.cgroups", {{"v1", CGroupVersion::v1}, {"v2", CGroupVersion::v2}}, CGroup, nullptr),
@@ -90,6 +93,18 @@ WslDistributionConfig::WslDistributionConfig(const char* configFilePath)
 
     wil::unique_file File{fopen(configFilePath, "r")};
     ParseConfigFile(keys, File.get(), (CFG_SKIP_INVALID_LINES | CFG_SKIP_UNKNOWN_VALUES), STRING_TO_WSTRING(CONFIG_FILE));
+
+    if (VirtioFsMetadataTtlMs < 0 || VirtioFsMetadataTtlMs > 1000)
+    {
+        LOG_WARNING("Ignoring automount.virtiofsMetadataTtlMs outside 0-1000");
+        VirtioFsMetadataTtlMs = 0;
+    }
+
+    if (VirtioFsReadAheadKb < 0 || VirtioFsReadAheadKb > 2048)
+    {
+        LOG_WARNING("Ignoring automount.virtiofsReadAheadKb outside 0-2048");
+        VirtioFsReadAheadKb = c_defaultVirtioFsReadAheadKb;
+    }
 
     //
     // Ensure the DrvFs prefix is well-formed (not empty and ends with a path separator).

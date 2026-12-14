@@ -260,7 +260,15 @@ private:
 
     void VirtioFsWorker(_In_ const wil::unique_socket& socket);
 
-    std::vector<char> ProcessVirtioFsRequest(_In_ gsl::span<gsl::byte> Request);
+    struct KernelVirtioFsShare;
+    std::vector<char> ProcessVirtioFsRequest(_In_ gsl::span<gsl::byte> Request, _Out_ std::shared_ptr<KernelVirtioFsShare>& MountLease);
+
+    _Requires_lock_held_(m_guestDeviceLock)
+    void ReclaimKernelVirtioFsShares();
+
+    _Requires_lock_held_(m_guestDeviceLock)
+    std::pair<std::wstring, std::wstring> AddKernelVirtioFsShare(
+        bool Admin, std::wstring_view Path, PCWSTR Options, std::string_view Ranges, _Out_ std::shared_ptr<KernelVirtioFsShare>& MountLease);
 
     static std::string s_GetMountTargetName(_In_ PCWSTR Disk, _In_opt_ PCWSTR Name, _In_ int PartitionIndex);
 
@@ -272,6 +280,14 @@ private:
     _Guarded_by_(m_guestDeviceLock) wil::unique_handle m_drvfsToken;
     _Guarded_by_(m_guestDeviceLock) wil::unique_handle m_adminDrvfsToken;
     _Guarded_by_(m_guestDeviceLock) std::map<VirtioFsShare, std::wstring> m_virtioFsShares;
+    struct KernelVirtioFsShare
+    {
+        std::wstring Tag;
+        std::string RamMap;
+        wil::unique_hfile Provision;
+        bool Retiring = false;
+    };
+    _Guarded_by_(m_guestDeviceLock) std::map<VirtioFsShare, std::shared_ptr<KernelVirtioFsShare>> m_kernelVirtioFsShares;
     _Guarded_by_(m_guestDeviceLock) std::optional<GUID> m_virtioFsDevice;
     _Guarded_by_(m_guestDeviceLock) std::optional<GUID> m_adminVirtioFsDevice;
     _Guarded_by_(m_guestDeviceLock) std::map<UINT32, wil::com_ptr<IPlan9FileSystem>> m_plan9Servers;
