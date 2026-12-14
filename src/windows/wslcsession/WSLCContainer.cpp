@@ -1312,7 +1312,13 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
     auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [this]() mutable {
         std::lock_guard processesLock{m_processesLock};
         m_initProcess.Reset();
-        m_initProcessControl = nullptr;
+
+        // Release the control so any caller holding the init process observes an exit instead of waiting forever.
+        if (auto* initProcessControl = std::exchange(m_initProcessControl, nullptr))
+        {
+            initProcessControl->OnContainerReleased();
+        }
+
         m_comWrapper->CacheState(m_state, m_initProcess);
     });
 
@@ -1377,13 +1383,29 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
         // The rejected run must not be brought back by the restart policy.
         m_exitRequests.RequestExit();
 
+        // The configured stop signal and timeout might never end the container, and the locks are held here.
+        bool killed = false;
         try
         {
-            m_runtime.Docker().StopContainer(m_id.c_str(), {}, {});
+            m_runtime.Docker().SignalContainer(m_id, WSLCSignalSIGKILL);
+            killed = true;
+        }
+        catch (const DockerHTTPException& e)
+        {
+            // The container may have already exited (409) or been removed externally (404).
+            killed = e.StatusCode() == 404 || e.StatusCode() == 409;
+            if (!killed)
+            {
+                LOG_CAUGHT_EXCEPTION();
+            }
         }
         catch (...)
         {
             LOG_CAUGHT_EXCEPTION();
+        }
+
+        if (!killed)
+        {
             EMIT_USER_WARNING(wsl::shared::Localization::MessageWslcContainerStopAfterPluginRejectionFailed(
                 wsl::shared::string::MultiByteToWide(m_id)));
         }
