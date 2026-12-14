@@ -2,6 +2,7 @@
 
 #include "precomp.h"
 #include "ComposeReconciler.h"
+#include "ComposeNormalizer.h"
 #include "WSLCSession.h"
 
 namespace wsl::windows::service::wslc {
@@ -26,7 +27,30 @@ ComposeExecutionResult ComposeReconciler::Execute(
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_BUSY), projectLockEntry->Active);
     projectLockEntry->Active = true;
     auto clearActive = wil::scope_exit([&]() { projectLockEntry->Active = false; });
-    auto containers = m_session.DiscoverComposeContainers(projectKey);
+    auto activity = m_session.CreateActivityToken();
+    auto observation = ComposeObservationRequest::ForAction(action, projectKey);
+    if (observation.Scope == ComposeObservationScope::Project)
+    {
+        THROW_HR_IF(E_INVALIDARG, !desiredProject);
+        observation.ExpectedResources.push_back(
+            {{.ProjectName = observation.ProjectName, .Kind = ComposeResourceKind::Network, .LogicalName = "default"},
+             ComposeNormalizer::DefaultNetworkName(projectKey)});
+        for (const auto& container : desiredProject->Containers)
+        {
+            observation.ExpectedResources.push_back(
+                {{.ProjectName = observation.ProjectName, .Kind = ComposeResourceKind::Container, .LogicalName = container.ServiceName, .ContainerNumber = 1},
+                 container.Name});
+            for (const auto& volume : container.Volumes)
+            {
+                if (!volume.HostPath)
+                {
+                    observation.ReferencedVolumes.insert(volume.Name);
+                }
+            }
+        }
+    }
+    const auto observed = m_session.ObserveComposeProject(observation, cancellation);
+    auto containers = m_session.ResolveComposeContainers(observed, cancellation);
     cancellation.Check();
 
     switch (action)
