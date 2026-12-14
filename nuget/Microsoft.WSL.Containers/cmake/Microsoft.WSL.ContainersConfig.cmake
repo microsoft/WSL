@@ -8,34 +8,30 @@ endif()
 
 # Determine target architecture
 if(CMAKE_GENERATOR_PLATFORM)
-    string(TOLOWER "${CMAKE_GENERATOR_PLATFORM}" _wslcsdk_platform)
-    if(_wslcsdk_platform STREQUAL "x64")
-        set(_wslcsdk_arch "x64")
-    elseif(_wslcsdk_platform STREQUAL "arm64")
-        set(_wslcsdk_arch "arm64")
-    else()
-        message(FATAL_ERROR
-            "Microsoft.WSL.Containers: Unsupported platform '${CMAKE_GENERATOR_PLATFORM}'."
-            " Supported: x64, ARM64.")
-    endif()
-    unset(_wslcsdk_platform)
+    set(_wslcsdk_platform "${CMAKE_GENERATOR_PLATFORM}")
+elseif(CMAKE_CXX_COMPILER_ARCHITECTURE_ID)
+    set(_wslcsdk_platform "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+elseif(CMAKE_C_COMPILER_ARCHITECTURE_ID)
+    set(_wslcsdk_platform "${CMAKE_C_COMPILER_ARCHITECTURE_ID}")
 elseif(CMAKE_SYSTEM_PROCESSOR)
-    string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _wslcsdk_platform)
-    if(_wslcsdk_platform MATCHES "amd64|x86_64|x64")
-        set(_wslcsdk_arch "x64")
-    elseif(_wslcsdk_platform MATCHES "arm64|aarch64")
-        set(_wslcsdk_arch "arm64")
-    else()
-        message(FATAL_ERROR
-            "Microsoft.WSL.Containers: Unsupported architecture '${CMAKE_SYSTEM_PROCESSOR}'."
-            " Supported: x64, ARM64.")
-    endif()
-    unset(_wslcsdk_platform)
+    set(_wslcsdk_platform "${CMAKE_SYSTEM_PROCESSOR}")
 else()
     message(FATAL_ERROR
         "Microsoft.WSL.Containers: Could not determine target architecture."
         " Set CMAKE_GENERATOR_PLATFORM or CMAKE_SYSTEM_PROCESSOR.")
 endif()
+
+string(TOLOWER "${_wslcsdk_platform}" _wslcsdk_arch)
+if(_wslcsdk_arch MATCHES "^(amd64|x86_64|x64)$")
+    set(_wslcsdk_arch "x64")
+elseif(_wslcsdk_arch MATCHES "^(arm64|aarch64)$")
+    set(_wslcsdk_arch "arm64")
+else()
+    message(FATAL_ERROR
+        "Microsoft.WSL.Containers: Unsupported architecture '${_wslcsdk_platform}'."
+        " Supported: x64, ARM64.")
+endif()
+unset(_wslcsdk_platform)
 
 # Compute paths relative to package root (<root>/cmake/ -> <root>/)
 get_filename_component(_wslcsdk_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
