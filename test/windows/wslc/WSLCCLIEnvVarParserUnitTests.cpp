@@ -114,6 +114,82 @@ class WSLCCLIEnvVarParserUnitTests
         VERIFY_ARE_EQUAL(L"WSLC_TEST_ENV_FROM_FILE=file_process_value", parsed[2]);
     }
 
+    TEST_METHOD(WSLCCLIEnvVarParser_ParseFileSkipsInitialUtf8Bom)
+    {
+        const std::vector<std::string> contents = {"KEY=value\n", "# comment\nKEY=value\n", "  # comment\nKEY=value\n"};
+        for (const auto& content : contents)
+        {
+            std::ofstream file(EnvTestFile, std::ios::binary);
+            VERIFY_IS_TRUE(file.is_open());
+            file << "\xEF\xBB\xBF" << content;
+            file.close();
+
+            const auto parsed = models::EnvironmentVariable::ParseFile(EnvTestFile.wstring());
+
+            VERIFY_ARE_EQUAL(1U, parsed.size());
+            VERIFY_ARE_EQUAL(L"KEY=value", parsed[0]);
+        }
+    }
+
+    TEST_METHOD(WSLCCLIEnvVarParser_ParseFileBomOnlyReturnsEmpty)
+    {
+        for (const auto& bom : {std::string{"\xEF\xBB\xBF"}, std::string{"\xFF\xFE"}})
+        {
+            std::ofstream file(EnvTestFile, std::ios::binary);
+            VERIFY_IS_TRUE(file.is_open());
+            file << bom;
+            file.close();
+
+            const auto parsed = models::EnvironmentVariable::ParseFile(EnvTestFile.wstring());
+            VERIFY_ARE_EQUAL(0U, parsed.size());
+        }
+    }
+
+    TEST_METHOD(WSLCCLIEnvVarParser_ParseFileDecodesUtf16Bom)
+    {
+        constexpr std::wstring_view content = L"\uFEFF# comment\r\n  KEY=caf\u00E9\r\nNEXT=\u4E16\u754C\U0001F680";
+        std::ofstream file(EnvTestFile, std::ios::binary);
+        VERIFY_IS_TRUE(file.is_open());
+        file.write(reinterpret_cast<const char*>(content.data()), static_cast<std::streamsize>(content.size() * sizeof(wchar_t)));
+        file.close();
+
+        const auto parsed = models::EnvironmentVariable::ParseFile(EnvTestFile.wstring());
+
+        VERIFY_ARE_EQUAL(2U, parsed.size());
+        VERIFY_ARE_EQUAL(L"KEY=caf\u00E9", parsed[0]);
+        VERIFY_ARE_EQUAL(L"NEXT=\u4E16\u754C\U0001F680", parsed[1]);
+    }
+
+    TEST_METHOD(WSLCCLIEnvVarParser_ParseFilePreservesBomOnLaterLine)
+    {
+        std::ofstream file(EnvTestFile, std::ios::binary);
+        VERIFY_IS_TRUE(file.is_open());
+        file << "FIRST=value\n\xEF\xBB\xBF"
+                "KEY=other\n";
+        file.close();
+
+        const auto parsed = models::EnvironmentVariable::ParseFile(EnvTestFile.wstring());
+
+        VERIFY_ARE_EQUAL(2U, parsed.size());
+        VERIFY_ARE_EQUAL(L"FIRST=value", parsed[0]);
+        VERIFY_ARE_EQUAL(L"\uFEFFKEY=other", parsed[1]);
+    }
+
+    TEST_METHOD(WSLCCLIEnvVarParser_ParseFilePreservesBomInValue)
+    {
+        std::ofstream file(EnvTestFile, std::ios::binary);
+        VERIFY_IS_TRUE(file.is_open());
+        file << "KEY=\xEF\xBB\xBF\n";
+        file << "NEXT=\xEF\xBB\xBF\n";
+        file.close();
+
+        const auto parsed = models::EnvironmentVariable::ParseFile(EnvTestFile.wstring());
+
+        VERIFY_ARE_EQUAL(2U, parsed.size());
+        VERIFY_ARE_EQUAL(L"KEY=\uFEFF", parsed[0]);
+        VERIFY_ARE_EQUAL(L"NEXT=\uFEFF", parsed[1]);
+    }
+
     TEST_METHOD(WSLCCLIEnvVarParser_ParseFileThrowsWhenMissing)
     {
         try

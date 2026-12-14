@@ -542,6 +542,13 @@ class Plan9Tests
 
     TEST_METHOD(DirectoryAddAccess)
     {
+        // 9P2000W support is required for this test to pass.
+        if (!IsWindowsServer() && !wsl::windows::common::helpers::IsWindows11OrAbove())
+        {
+            LogSkipped("This test is skipped on Windows 10");
+            return;
+        }
+
         VERIFY_ARE_EQUAL(
             0u,
             LxsstuLaunchWsl(L"-u root cd /data/p9_test && mkdir -m 555 read-only && mkdir -m 700 writable && "
