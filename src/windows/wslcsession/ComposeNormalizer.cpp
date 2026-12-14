@@ -64,7 +64,6 @@ ComposeSpec ComposeNormalizer::Normalize(const ComposeDocuments& documents, cons
     {
         THROW_HR_IF(E_INVALIDARG, document.SourcePath.empty());
         THROW_HR_IF(E_INVALIDARG, document.BaseDirectory.empty());
-        THROW_HR_IF(E_INVALIDARG, document.Content.empty());
 
         // Interpretation consumes the captured snapshot; source paths provide document context.
         // yaml-cpp detects the document encoding from the original bytes and any byte-order mark.

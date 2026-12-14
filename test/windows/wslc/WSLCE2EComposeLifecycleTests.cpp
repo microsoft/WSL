@@ -178,6 +178,25 @@ services:
         VERIFY_IS_TRUE(std::ranges::find(env, std::string{"SOURCE=base"}) == env.end());
     }
 
+    WSLC_TEST_METHOD(WSLCE2E_Compose_IgnoresEmptyDiscoveredOverrideFile)
+    {
+        const auto projectDirectory = std::filesystem::current_path() / ProjectName;
+        auto directoryCleanup = SetupTestDirectory(projectDirectory);
+        auto resourceCleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { Cleanup(); });
+
+        WriteTestFileContent(
+            projectDirectory / L"compose.yaml",
+            std::format(
+                "services:\n  owned:\n    container_name: {}\n    image: {}\n",
+                WideToMultiByte(ContainerName),
+                WideToMultiByte(AlpineTestImage().NameAndTag())));
+        WriteTestFileContent(projectDirectory / L"compose.override.yaml", "");
+
+        const auto result = RunWslc(std::format(L"compose --project-directory \"{}\" create", projectDirectory.wstring()));
+        VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
+        InspectContainer(ContainerName);
+    }
+
     WSLC_TEST_METHOD(WSLCE2E_Compose_UpInterruptEscalatesDuringNativeStop)
     {
         const auto projectDirectory = std::filesystem::current_path() / ProjectName;

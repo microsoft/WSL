@@ -2579,6 +2579,15 @@ services:
         WriteFileContent(overridePath, "# Nothing to override.\n");
         ComposeRequestStorage commentRequest{std::vector{composePath, overridePath}, WSLCComposeActionValidate};
         ExecuteCompose(*m_defaultSession, commentRequest);
+
+        // An empty document does not change the project.
+        WriteFileContent(overridePath, "");
+        ComposeRequestStorage emptyRequest{std::vector{composePath, overridePath}, WSLCComposeActionValidate};
+        ExecuteCompose(*m_defaultSession, emptyRequest);
+
+        // A project made only of empty documents has no services.
+        WriteFileContent(composePath, "");
+        verifyRejected("", wsl::shared::Localization::MessageWslcComposeServicesMapExpected(composePath.wstring()));
     }
 
     TEST_METHOD(ComposeMultipleDocumentsServicesMergeTags)
@@ -2622,11 +2631,6 @@ services:
 
         ComposeRequestStorage request{composePath, WSLCComposeActionValidate};
         ComposeResult rejected;
-        request.document.ContentSize = 0;
-        VERIFY_ARE_EQUAL(E_INVALIDARG, m_defaultSession->ExecuteComposeOperation(&request.request, nullptr, nullptr, &rejected.value));
-        VERIFY_IS_NULL(rejected.value.AffectedContainers);
-
-        request.document.ContentSize = gsl::narrow<ULONG>(request.content.size());
         request.document.BaseDirectory = nullptr;
         VERIFY_ARE_EQUAL(E_POINTER, m_defaultSession->ExecuteComposeOperation(&request.request, nullptr, nullptr, &rejected.value));
         VERIFY_IS_NULL(rejected.value.AffectedContainers);

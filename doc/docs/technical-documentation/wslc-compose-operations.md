@@ -52,7 +52,9 @@ Persisted resource metadata has its own version and validation.
 
 Document content is the original byte sequence, including any byte-order mark
 used by yaml-cpp for encoding detection. The service parses those captured bytes;
-it does not reopen the Compose source file.
+it does not reopen the Compose source file. Content may be empty; an empty or
+comment-only document leaves the merged project unchanged, but a project whose
+documents define no services is rejected.
 
 `SourcePath` supplies diagnostic context. Each document must also supply a
 nonempty `BaseDirectory`, which resolves relative bind mounts. Callers should
@@ -60,12 +62,12 @@ supply absolute paths so resolution is independent of the session process's
 working directory.
 
 The project name is chosen in this order: `ExplicitProjectName`, then the
-document's top-level `name` property, then the `ProjectDirectory` name. The
-top-level `name` must be a YAML string; plain scalars that resolve to null,
-boolean, or numeric values are rejected even when `ExplicitProjectName` is set.
-An empty `name` falls back to the project directory. Interpretation normalizes
-the chosen name and validates derived resource names before entering the
-reconciler.
+top-level `name` property of the last document that declares one, then the
+`ProjectDirectory` name. The top-level `name` must be a YAML string; plain
+scalars that resolve to null, boolean, or numeric values are rejected even when
+`ExplicitProjectName` is set. An empty `name` falls back to the project
+directory. Interpretation normalizes the chosen name and validates derived
+resource names before entering the reconciler.
 
 A project key is the exact normalized project name within the owning WSLC
 session. Key-backed requests validate that name without normalizing it again.
