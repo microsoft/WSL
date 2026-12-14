@@ -144,7 +144,7 @@
     <value>O Subsistema do Windows para Linux permite que os desenvolvedores executem um ambiente GNU/Linux -- incluindo a maioria das ferramentas, utilitários e aplicativos de linha de comando -- diretamente no Windows, sem modificações, sem a sobrecarga de uma máquina virtual tradicional ou configuração de inicialização dupla.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Falha ao desanexar o disco: {}. Para obter mais detalhes, execute 'dmesg' dentro do WSL2.
+    <value>Falha ao desanexar o disco: erro do Linux {}. Para obter mais detalhes, execute 'dmesg' dentro do WSL2.
 Para forçar o WSL2 a parar e desanexar o disco, execute 'wsl.exe {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
@@ -171,9 +171,9 @@ Para desmontar e desanexar o disco, execute 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>O disco foi anexado, mas falhou ao montar: {}.
-Para obter mais detalhes, execute 'dmesg' dentro do WSL2.
-Para desanexar o disco, execute 'wsl.exe {} {}'.</value>
+    <value>The disk was attached but failed to mount: Linux error {}.
+For more details, run 'dmesg' inside WSL2.
+To detach the disk, run 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">

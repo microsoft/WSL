@@ -144,8 +144,8 @@
     <value>Windows-undersystem til Linux giver udviklere mulighed for at køre et GNU/Linux environment – herunder de fleste kommandolinjeværktøjer, hjælpeprogrammer og programmer – direkte på Windows, uændret, uden spild af en traditionel virtuel maskine eller dualboot-konfiguration.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Disken kunne ikke fjernes: {}. Du kan få flere oplysninger ved at køre 'dmesg' i WSL2.
-Hvis du vil tvinge WSL2 til at stoppe og fjerne disken, skal du køre 'wsl.exe {}'.</value>
+    <value>The disk failed to detach: Linux error {}. For more details, please run 'dmesg' inside WSL2.
+To force WSL2 to stop and detach the disk, run 'wsl.exe {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,9 +171,9 @@ Hvis du vil frakoble disken og fjerne den, skal du køre 'wsl.exe {} {}'.</value
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Disken var tilsluttet, men kunne ikke tilsluttes: {}.
-Du kan få flere oplysninger ved at køre 'dmesg' i WSL2.
-Kør 'wsl.exe {} {}' for at fjerne disken.</value>
+    <value>The disk was attached but failed to mount: Linux error {}.
+For more details, run 'dmesg' inside WSL2.
+To detach the disk, run 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">

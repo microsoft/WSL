@@ -144,8 +144,8 @@
     <value>Windows-alijärjestelmä Linuxille -teknologian avulla kehittäjät voivat suorittaa GNU/Linux-ympäristön, mukaan lukien useimmat komentorivityökalut, apuohjelmat ja sovellukset, suoraan Windowsissa muokkaamattomana ja ilman perinteisen virtuaalikoneen tai kaksoiskäynnistysasennuksen aiheuttamaa kuormitusta.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Levyn irrottaminen epäonnistui: {}. Saat lisätietoja suorittamalla dmesg-komennon WSL2:ssa.
-Jos haluat pakottaa WSL2:n pysäyttämään levyn ja irrottamaan sen, suorita wsl.exe {}.</value>
+    <value>The disk failed to detach: Linux error {}. For more details, please run 'dmesg' inside WSL2.
+To force WSL2 to stop and detach the disk, run 'wsl.exe {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,9 +171,9 @@ Jos haluat poistaa levyn käytöstä ja irrottaa sen, suorita wsl.exe {} {}.</va
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Levy liitettiin, mutta käyttöönotto epäonnistui: {}.
-Saat lisätietoja suorittamalla dmesg-määrityksen WSL2:ssa.
-Jos haluat irrottaa levyn, suorita wsl.exe {} {}.</value>
+    <value>The disk was attached but failed to mount: Linux error {}.
+For more details, run 'dmesg' inside WSL2.
+To detach the disk, run 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">

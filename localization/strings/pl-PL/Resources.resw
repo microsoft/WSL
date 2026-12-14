@@ -144,8 +144,8 @@
     <value>Podsystem Windows dla systemu Linux umożliwia deweloperom uruchamianie środowiska GNU/Linux — a w tym większości narzędzi wiersza polecenia, narzędzi i aplikacji — bezpośrednio w systemie Windows, bez modyfikacji, bez obciążenia tradycyjnej maszyny wirtualnej lub konfiguracji uruchomienia jednego z kilku systemów operacyjnych.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Nie można odłączyć dysku: {}. Aby uzyskać więcej szczegółów, uruchom polecenie "dmesg" wewnątrz podsystemu WSL2.
-Aby wymusić zatrzymanie i odłączenie dysku w podsystemie WSL2, uruchom polecenie "wsl.exe {}".</value>
+    <value>Nie można odłączyć dysku: błąd systemu Linux {}. Aby uzyskać więcej informacji, uruchom polecenie "dmesg" w podsystemie WSL2.
+Aby wymusić zatrzymanie i odłączenie dysku przez podsystem WSL2, uruchom polecenie "wsl.exe {}".</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,9 +171,9 @@ Aby odinstalować i odłączyć dysk, uruchom polecenie „wsl.exe {} {}”.</va
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Dysk został dołączony, ale nie można go zainstalować: {}.
-Aby uzyskać więcej szczegółów, uruchom polecenie „dmesg” w podsystemie WSL2.
-Aby odłączyć dysk, uruchom polecenie „wsl.exe {} {}”.</value>
+    <value>The disk was attached but failed to mount: Linux error {}.
+For more details, run 'dmesg' inside WSL2.
+To detach the disk, run 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
