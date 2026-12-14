@@ -17,6 +17,28 @@ target_sources(wsltests PRIVATE
     ${WSLC_TEST_HEADERS}
 )
 
+set(COMPOSE_SAMPLE_FILES
+    "${CMAKE_SOURCE_DIR}/doc/samples/compose/README.md"
+    "${CMAKE_SOURCE_DIR}/doc/samples/compose/hello/compose.yaml"
+    "${CMAKE_SOURCE_DIR}/doc/samples/compose/hello/README.md"
+    "${CMAKE_SOURCE_DIR}/doc/samples/compose/network/compose.yaml"
+    "${CMAKE_SOURCE_DIR}/doc/samples/compose/network/README.md"
+    "${CMAKE_SOURCE_DIR}/doc/samples/compose/web/compose.yaml"
+    "${CMAKE_SOURCE_DIR}/doc/samples/compose/web/README.md"
+    "${CMAKE_SOURCE_DIR}/doc/samples/compose/web/site/index.html"
+)
+
+add_custom_target(compose-samples SOURCES ${COMPOSE_SAMPLE_FILES})
+set_target_properties(compose-samples PROPERTIES FOLDER samples)
+source_group(TREE "${CMAKE_SOURCE_DIR}/doc/samples/compose" FILES ${COMPOSE_SAMPLE_FILES})
+
+foreach(sample_file IN LISTS COMPOSE_SAMPLE_FILES)
+    file(RELATIVE_PATH sample_path "${CMAKE_SOURCE_DIR}/doc/samples/compose" "${sample_file}")
+    configure_file("${sample_file}"
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${CMAKE_BUILD_TYPE}/compose-samples/${sample_path}"
+        COPYONLY)
+endforeach()
+
 # N.B. These sources are compiled into wsltests, which is defined in the parent
 # directory. Source file properties are scoped to the directory that sets them,
 # so they would be ignored here. The precompiled header comes from the target

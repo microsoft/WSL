@@ -421,9 +421,13 @@ public:
     IFACEMETHOD(InterfaceSupportsErrorInfo)(REFIID riid);
 
     // Internal entry points share the caller's execution context.
+    HRESULT AttachImpl(BOOL AttachStdin, LPCSTR DetachKeys, WSLCHandle* Stdin, WSLCHandle* Stdout, WSLCHandle* Stderr);
+    HRESULT LogsImpl(WSLCLogsFlags Flags, WSLCHandle* Stdout, WSLCHandle* Stderr, LONGLONG Since, LONGLONG Until, ULONGLONG Tail);
     HRESULT StartImpl(WSLCContainerStartFlags Flags, const WSLCProcessStartOptions* StartOptions, IWSLCProcess** Process = nullptr);
     HRESULT StopImpl(WSLCSignal Signal, LONG TimeoutSeconds);
     HRESULT DeleteImpl(WSLCDeleteFlags Flags);
+    // S_FALSE means the container is ineligible for pruning.
+    HRESULT TryPruneImpl();
     HRESULT GetStateImpl(WSLCContainerState* State);
     HRESULT GetIdImpl(WSLCContainerId Id);
     HRESULT GetNameImpl(LPSTR* Name);

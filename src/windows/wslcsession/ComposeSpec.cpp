@@ -15,6 +15,9 @@ Abstract:
 #include "precomp.h"
 #include "ComposeSpec.h"
 #include <yaml-cpp/yaml.h>
+#include <charconv>
+#include <cmath>
+#include <regex>
 
 using wsl::shared::Localization;
 
@@ -48,6 +51,136 @@ namespace {
         }
 
         return ComposeMergeMode::Merge;
+    }
+
+    bool IsDigit(char value)
+    {
+        return value >= '0' && value <= '9';
+    }
+
+    // Each '_' must sit between two digits.
+    bool HasValidDigitSeparators(std::string_view value)
+    {
+        for (size_t i = 0; i < value.size(); ++i)
+        {
+            if (value[i] == '_' && (i == 0 || i + 1 == value.size() || !IsDigit(value[i - 1]) || !IsDigit(value[i + 1])))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Integer literal with an optional sign and 0x, 0o, 0b, or leading-0 octal prefix that fits in [-2^63, 2^64).
+    bool IsInteger(std::string_view value)
+    {
+        bool negative = false;
+        if (!value.empty() && (value.front() == '+' || value.front() == '-'))
+        {
+            negative = value.front() == '-';
+            value.remove_prefix(1);
+        }
+
+        int base = 10;
+        if (value.size() >= 3 && value[0] == '0')
+        {
+            switch (value[1])
+            {
+            case 'x':
+            case 'X':
+                base = 16;
+                break;
+            case 'o':
+            case 'O':
+                base = 8;
+                break;
+            case 'b':
+            case 'B':
+                base = 2;
+                break;
+            }
+        }
+
+        if (base != 10)
+        {
+            value.remove_prefix(2);
+        }
+        else if (value.starts_with('0'))
+        {
+            base = 8;
+        }
+
+        uint64_t magnitude{};
+        const auto end = value.data() + value.size();
+        const auto [next, error] = std::from_chars(value.data(), end, magnitude, base);
+        if (error != std::errc{} || next != end)
+        {
+            return false;
+        }
+
+        return !negative || magnitude <= (uint64_t{1} << 63);
+    }
+
+    // Overflowing floats resolve to strings; underflowing floats are still floats.
+    bool IsFloat(const std::string& value, const std::regex& syntax)
+    {
+        return std::regex_match(value, syntax) && !std::isinf(std::strtod(value.c_str(), nullptr));
+    }
+
+    // Plain scalars that the Compose reference parser (go-yaml v3) resolves to null, boolean, integer, or float.
+    bool IsNonStringPlainScalar(std::string_view value)
+    {
+        static constexpr std::array<std::string_view, 22> c_reserved{
+            "~",    "null", "Null", "NULL", "true", "True",  "TRUE",  "false", "False", "FALSE", ".nan",
+            ".NaN", ".NAN", ".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF", "-.inf", "-.Inf", "-.INF"};
+
+        if (value.empty() || std::ranges::find(c_reserved, value) != c_reserved.end())
+        {
+            return true;
+        }
+
+        const auto first = value.front();
+        if (first == '.')
+        {
+            if (!HasValidDigitSeparators(value))
+            {
+                return false;
+            }
+
+            static const std::regex c_fraction{R"(\.[0-9]+([eE][-+]?[0-9]+)?)"};
+            std::string fraction{value};
+            std::erase(fraction, '_');
+            return IsFloat(fraction, c_fraction);
+        }
+
+        if (first != '+' && first != '-' && !IsDigit(first))
+        {
+            return false;
+        }
+
+        // Separators are discarded without placement checks when the scalar starts with a sign or digit.
+        static const std::regex c_float{R"([-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?)"};
+        std::string number{value};
+        std::erase(number, '_');
+        return IsInteger(number) || IsFloat(number, c_float);
+    }
+
+    // True for quoted, block, or !!str-tagged scalars, and for plain scalars that do not resolve to another type.
+    bool IsStringScalar(const YAML::Node& node)
+    {
+        if (!node.IsScalar())
+        {
+            return false;
+        }
+
+        const auto& tag = node.Tag();
+        if (tag == "!" || tag == "tag:yaml.org,2002:str")
+        {
+            return true;
+        }
+
+        return tag == "?" && !IsNonStringPlainScalar(node.Scalar());
     }
 
     std::vector<std::string> ParseComposeStringList(
@@ -217,8 +350,8 @@ namespace {
         ComposeContainerDefinition Definition;
     };
 
-    constexpr std::array<std::string_view, 8> c_supportedServiceProperties{
-        "name", "container_name", "image", "environment", "working_dir", "command", "volumes", "ports"};
+    constexpr std::array<std::string_view, 7> c_supportedServiceProperties{
+        "container_name", "image", "environment", "working_dir", "command", "volumes", "ports"};
 
     std::string_view EnvironmentKey(std::string_view entry)
     {
@@ -367,7 +500,7 @@ namespace {
             }
         }
 
-        ApplyValue(settings["name"] ? settings["name"] : settings["container_name"], definition.Name, [&](const YAML::Node& node) {
+        ApplyValue(settings["container_name"], definition.Name, [&](const YAML::Node& node) {
             auto name = node.as<std::string>();
             if (name.empty())
             {
@@ -430,7 +563,7 @@ namespace {
             settings["ports"], definition.Ports, [&](const YAML::Node& node) { return ParseComposePorts(path, serviceName, node); }, PortKey);
     }
 
-    void ParseComposeDocument(const ComposeSpecDocument& document, std::vector<ComposeServiceState>& services)
+    void ParseComposeDocument(const ComposeSpecDocument& document, std::vector<ComposeServiceState>& services, std::string& declaredProjectName)
     {
         const auto& path = document.SourcePath;
         const auto root = YAML::Load(document.Content);
@@ -462,6 +595,17 @@ namespace {
                 }
 
                 // The version field is informational metadata.
+                continue;
+            }
+
+            if (key == "name")
+            {
+                if (!IsStringScalar(property.second))
+                {
+                    ThrowInvalidComposeFile(Localization::MessageWslcComposeNameStringExpected(path.wstring()));
+                }
+
+                declaredProjectName = property.second.Scalar();
                 continue;
             }
 
@@ -540,6 +684,9 @@ ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents
     // Documents merge in order: later documents override scalars, merge environment and volumes by key, and append ports.
     std::vector<ComposeServiceState> services;
 
+    // A later document's top-level name replaces an earlier one.
+    std::string declaredProjectName;
+
     // An empty project is reported against the document that removed the last service, or the first document if none was defined.
     std::filesystem::path emptyServicesSourcePath = documents.front().SourcePath;
     for (const auto& document : documents)
@@ -547,7 +694,7 @@ ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents
         const bool hadServices = !services.empty();
         try
         {
-            ParseComposeDocument(document, services);
+            ParseComposeDocument(document, services, declaredProjectName);
         }
         catch (const YAML::Exception& exception)
         {
@@ -567,6 +714,7 @@ ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents
     }
 
     ComposeSpec spec;
+    spec.DeclaredProjectName = std::move(declaredProjectName);
     spec.Containers.reserve(services.size());
     for (auto& service : services)
     {

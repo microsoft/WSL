@@ -51,14 +51,19 @@ ComposeExecutionResult ComposeReconciler::Execute(
         break;
 
     case WSLCComposeActionAttach:
-        // The caller uses the observed container identities to establish attachment.
+        // Stream handoff follows final observation and release of the project lock.
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), containers.empty());
         break;
 
     case WSLCComposeActionStop:
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), containers.empty());
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), containers.empty() && !actionOptions.Value.Stop.AllowEmptyProject);
         Stop(containers, actionOptions.Value.Stop.TimeoutSeconds, cancellation, progressReporter, primaryError);
         break;
+
+    case WSLCComposeActionRemove:
+        return {
+            .AffectedContainers = Remove(containers, cancellation, progressReporter),
+        };
 
     case WSLCComposeActionValidate:
     default:
@@ -67,6 +72,7 @@ ComposeExecutionResult ComposeReconciler::Execute(
 
     return {
         .AffectedContainers = ObserveContainers(containers),
+        .Containers = std::move(containers),
     };
 }
 
@@ -184,33 +190,85 @@ void ComposeReconciler::Stop(
 
     // Attempt the remaining stops while retaining the first container failure.
     HRESULT firstFailure = S_OK;
-    for (size_t index = 0; index < containers.size(); ++index)
+    const HRESULT operationResult = wil::ResultFromException([&]() {
+        for (size_t index = 0; index < containers.size(); ++index)
+        {
+            cancellation.Check();
+            const auto& container = containers[index];
+            if (progressReporter)
+            {
+                wil::unique_cotaskmem_ansistring name;
+                THROW_IF_FAILED(container->GetNameImpl(&name));
+                progressReporter("stop", name.get(), index + 1, containers.size(), "container");
+                cancellation.Check();
+            }
+
+            const HRESULT result = container->StopImpl(WSLCSignalNone, static_cast<LONG>(timeout));
+            // Docker Compose stop accepts containers that are already stopped.
+            if (FAILED(result) && result != WSLC_E_CONTAINER_NOT_RUNNING && SUCCEEDED(firstFailure))
+            {
+                firstFailure = result;
+                const auto* context = wsl::windows::common::ExecutionContext::Current();
+                if (context != nullptr && context->ReportedError().has_value() && context->ReportedError()->Code == result)
+                {
+                    // Later stops can update the thread's error context; retain the first failure's details.
+                    LOG_IF_FAILED(wil::ResultFromException([&]() { primaryError = context->ReportedError(); }));
+                }
+            }
+        }
+    });
+
+    THROW_IF_FAILED(firstFailure);
+    THROW_IF_FAILED(operationResult);
+}
+
+std::vector<WSLCContainerEntry> ComposeReconciler::Remove(
+    const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter)
+{
+    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> stoppedContainers;
+    for (const auto& container : containers)
+    {
+        WSLCContainerState state{};
+        THROW_IF_FAILED(container->GetStateImpl(&state));
+        if (state == WslcContainerStateCreated || state == WslcContainerStateExited)
+        {
+            stoppedContainers.emplace_back(container);
+        }
+    }
+
+    auto observed = ObserveContainers(stoppedContainers);
+    std::vector<WSLCContainerEntry> result;
+    result.reserve(stoppedContainers.size());
+    for (size_t index = 0; index < stoppedContainers.size(); ++index)
     {
         cancellation.Check();
-        const auto& container = containers[index];
+        const auto& container = stoppedContainers[index];
         if (progressReporter)
         {
             wil::unique_cotaskmem_ansistring name;
             THROW_IF_FAILED(container->GetNameImpl(&name));
-            progressReporter("stop", name.get(), index + 1, containers.size(), "container");
+            progressReporter("remove", name.get(), index + 1, stoppedContainers.size(), "container");
             cancellation.Check();
         }
 
-        const HRESULT result = container->StopImpl(WSLCSignalNone, static_cast<LONG>(timeout));
-        // Docker Compose stop accepts containers that are already stopped.
-        if (FAILED(result) && result != WSLC_E_CONTAINER_NOT_RUNNING && SUCCEEDED(firstFailure))
+        const HRESULT deleteResult = container->TryPruneImpl();
+        if (deleteResult == S_FALSE)
         {
-            firstFailure = result;
-            const auto* context = wsl::windows::common::ExecutionContext::Current();
-            if (context != nullptr && context->ReportedError().has_value() && context->ReportedError()->Code == result)
-            {
-                // Later stops can update the thread's error context; retain the first failure's details.
-                LOG_IF_FAILED(wil::ResultFromException([&]() { primaryError = context->ReportedError(); }));
-            }
+            continue;
         }
+
+        if (deleteResult == RPC_E_DISCONNECTED)
+        {
+            WSLCContainerState state{};
+            THROW_IF_FAILED(container->GetStateImpl(&state));
+            THROW_HR_IF(deleteResult, state != WslcContainerStateDeleted);
+        }
+        THROW_IF_FAILED_EXCEPT(deleteResult, RPC_E_DISCONNECTED);
+        observed[index].State = WslcContainerStateDeleted;
+        result.emplace_back(observed[index]);
     }
 
-    THROW_IF_FAILED(firstFailure);
+    return result;
 }
 
 } // namespace wsl::windows::service::wslc

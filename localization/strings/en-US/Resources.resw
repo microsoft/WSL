@@ -2703,40 +2703,114 @@ For privacy information about this product please visit https://aka.ms/privacy.<
     <comment>{Locked="WSL"}Product names should not be translated</comment>
   </data>
   <data name="WSLCCLI_ComposeCommandDesc" xml:space="preserve">
-    <value>Manage compose sessions.</value>
+    <value>Manage Compose projects.</value>
   </data>
   <data name="WSLCCLI_ComposeCommandLongDesc" xml:space="preserve">
-    <value>Create and manage containers declared by a compose file.</value>
+    <value>Create and manage containers declared by a Compose file.</value>
   </data>
   <data name="WSLCCLI_ComposeCreateDesc" xml:space="preserve">
-    <value>Create a compose session.</value>
+    <value>Create a Compose project.</value>
   </data>
   <data name="WSLCCLI_ComposeCreateLongDesc" xml:space="preserve">
-    <value>Create the containers declared by a compose file.</value>
+    <value>Create the containers declared by a Compose file.</value>
+  </data>
+  <data name="WSLCCLI_ComposeListDesc" xml:space="preserve">
+    <value>List running Compose projects.</value>
+  </data>
+  <data name="WSLCCLI_ComposeListLongDesc" xml:space="preserve">
+    <value>List Compose projects managed by WSLC.</value>
+    <comment>{Locked="WSLC"}Product names should not be translated</comment>
   </data>
   <data name="WSLCCLI_ComposeUpDesc" xml:space="preserve">
-    <value>Start and attach to a compose session.</value>
+    <value>Start and attach to a Compose project.</value>
   </data>
   <data name="WSLCCLI_ComposeUpLongDesc" xml:space="preserve">
-    <value>Start all containers in a compose session, then attach interactively and display their output.</value>
+    <value>Start all containers in a Compose project, then attach interactively and display their output.</value>
+  </data>
+  <data name="WSLCCLI_ComposeGracefullyStopping" xml:space="preserve">
+    <value>Gracefully stopping... Press Ctrl+C again to force termination.</value>
+    <comment>{Locked="Ctrl+C"}Key combination should not be translated</comment>
+  </data>
+  <data name="WSLCCLI_ComposeStopAfterCancellationFailed" xml:space="preserve">
+    <value>Failed to stop the Compose project after cancellation. Project containers may still be running.</value>
+  </data>
+  <data name="WSLCCLI_ComposeProgressStopping" xml:space="preserve">
+    <value>Stopping</value>
+  </data>
+  <data name="WSLCCLI_ComposeProgressCreating" xml:space="preserve">
+    <value>Creating</value>
+  </data>
+  <data name="WSLCCLI_ComposeProgressRemoving" xml:space="preserve">
+    <value>Removing</value>
+  </data>
+  <data name="WSLCCLI_ComposeProgressPulling" xml:space="preserve">
+    <value>Pulling</value>
+  </data>
+  <data name="WSLCCLI_ComposeProgressKilling" xml:space="preserve">
+    <value>Killing</value>
+  </data>
+  <data name="WSLCCLI_ComposeProgressStarting" xml:space="preserve">
+    <value>Starting</value>
+  </data>
+  <data name="WSLCCLI_ComposeResourceContainer" xml:space="preserve">
+    <value>Container</value>
+  </data>
+  <data name="WSLCCLI_ComposeResourceNetwork" xml:space="preserve">
+    <value>Network</value>
+  </data>
+  <data name="WSLCCLI_ComposeResourceImage" xml:space="preserve">
+    <value>Image</value>
+  </data>
+  <data name="MessageWslcComposeResource" xml:space="preserve">
+    <value>{0} {1}</value>
+    <comment>{Locked="{0}"}{Locked="{1}"}Resource type and resource name should not be translated</comment>
+  </data>
+  <data name="MessageWslcComposeProgress" xml:space="preserve">
+    <value>{0} {1} ({2}/{3})</value>
+    <comment>{Locked="{0}"}{Locked="{1}"}{Locked="{2}"}{Locked="{3}"}Progress operation, resource name, current count, and total count should not be translated</comment>
   </data>
   <data name="WSLCCLI_ComposeStartDesc" xml:space="preserve">
-    <value>Start a compose session.</value>
+    <value>Start a Compose project.</value>
   </data>
   <data name="WSLCCLI_ComposeStartLongDesc" xml:space="preserve">
-    <value>Start all containers in a compose session.</value>
+    <value>Start all containers in a Compose project.</value>
   </data>
   <data name="WSLCCLI_ComposeAttachDesc" xml:space="preserve">
-    <value>Attach to a compose session.</value>
+    <value>Attach to a Compose project.</value>
   </data>
   <data name="WSLCCLI_ComposeAttachLongDesc" xml:space="preserve">
-    <value>Attach interactively and display output from all containers in a compose session.</value>
+    <value>Attach interactively and display output from all containers in a Compose project.</value>
   </data>
   <data name="WSLCCLI_ComposeStopDesc" xml:space="preserve">
-    <value>Stop a compose session.</value>
+    <value>Stop a Compose project.</value>
   </data>
   <data name="WSLCCLI_ComposeStopLongDesc" xml:space="preserve">
-    <value>Stop all containers in a compose session.</value>
+    <value>Stop all containers in a Compose project.</value>
+  </data>
+  <data name="WSLCCLI_ComposeRemoveDesc" xml:space="preserve">
+    <value>Remove a Compose project.</value>
+  </data>
+  <data name="WSLCCLI_ComposeRemoveLongDesc" xml:space="preserve">
+    <value>Remove stopped containers in a Compose project.</value>
+  </data>
+  <data name="WSLCCLI_ComposeNoStoppedContainers" xml:space="preserve">
+    <value>No stopped containers</value>
+  </data>
+  <data name="WSLCCLI_ComposeLogsDesc" xml:space="preserve">
+    <value>Show logs from a compose session.</value>
+  </data>
+  <data name="WSLCCLI_ComposeLogsLongDesc" xml:space="preserve">
+    <value>Show output from all containers in a compose session.</value>
+  </data>
+  <data name="WSLCCLI_ComposePsDesc" xml:space="preserve">
+    <value>List containers in a compose session.</value>
+  </data>
+  <data name="WSLCCLI_ComposePsLongDesc" xml:space="preserve">
+    <value>List the containers in a compose session. Only running containers are shown unless --all is specified.</value>
+    <comment>{Locked="--all "}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="WSLCCLI_ComposeServicesArgDescription" xml:space="preserve">
+    <value>Display services</value>
   </data>
   <data name="WSLCCLI_ComposeFileArgDescription" xml:space="preserve">
     <value>Compose configuration files</value>
@@ -2837,6 +2911,10 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   <data name="MessageWslcComposeVersionScalarExpected" xml:space="preserve">
     <value>The Compose file '{0}' is invalid: the top-level 'version' property must be a scalar value.</value>
     <comment>{Locked="{0}"}{Locked="version"}File paths and the property name should not be translated</comment>
+  </data>
+  <data name="MessageWslcComposeNameStringExpected" xml:space="preserve">
+    <value>The Compose file '{0}' is invalid: the top-level 'name' property must be a string.</value>
+    <comment>{Locked="{0}"}{Locked="name"}File paths and the property name should not be translated</comment>
   </data>
   <data name="MessageWslcComposePropertyUnsupported" xml:space="preserve">
     <value>The Compose file '{0}' is invalid: the '{1}' property is not supported.</value>
@@ -4170,6 +4248,10 @@ On first run, creates the file with all settings commented out at their defaults
     <value>IMAGE</value>
     <comment>"Image" means a container image, as in Docker, not a picture or photo.</comment>
   </data>
+  <data name="WSLCCLI_TableHeaderService" xml:space="preserve">
+    <value>SERVICE</value>
+    <comment>A compose service name.</comment>
+  </data>
   <data name="WSLCCLI_TableHeaderCreated" xml:space="preserve">
     <value>CREATED</value>
   </data>
@@ -4243,6 +4325,10 @@ On first run, creates the file with all settings commented out at their defaults
   <data name="WSLCCLI_ContainerStateInvalid" xml:space="preserve">
     <value>invalid</value>
     <comment>Container state shown in the STATUS column of `wslc container list`.</comment>
+  </data>
+  <data name="WSLCCLI_ComposeProjectStateOther" xml:space="preserve">
+    <value>other</value>
+    <comment>Container states grouped outside created, exited, and running in the STATUS column of `wslc compose list`.</comment>
   </data>
   <data name="WSLCCLI_ContainerSizeWithVirtual" xml:space="preserve">
     <value>{} (virtual {})</value>

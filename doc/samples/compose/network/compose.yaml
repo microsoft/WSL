@@ -1,0 +1,15 @@
+# Copyright (C) Microsoft Corporation. All rights reserved.
+
+services:
+  server:
+    image: python:3.12-alpine
+    command:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /www &&
+        printf 'Hello from the Compose server!\n' > /www/index.html &&
+        exec python3 -m http.server 8080 --bind 0.0.0.0 --directory /www
+  client:
+    image: alpine:latest
+    command: ["sleep", "86400"]

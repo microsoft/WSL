@@ -60,6 +60,10 @@ struct ComposeSpecDocument
 struct ComposeSpec
 {
     std::vector<ComposeContainerDefinition> Containers;
+
+    // Top-level 'name' property from the last document that declares one; empty when none do.
+    std::string DeclaredProjectName;
+
     std::string ProjectName;
 
     static ComposeSpec Parse(const std::vector<ComposeSpecDocument>& documents);
