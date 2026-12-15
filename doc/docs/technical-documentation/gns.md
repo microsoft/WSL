@@ -13,4 +13,4 @@ Networking settings are shared by all WSL2 distributions. While WSL2 is running,
 
 When DNS tunneling is enabled, `gns` is also responsible for replying to DNS requests.
 
-See `src/linux/init/GnsEngine.cpp` and `src/windows/service/exe/GnsChannel.cpp`
+See `src/linux/init/GnsEngine.cpp` and `src/windows/common/GnsChannel.cpp`
