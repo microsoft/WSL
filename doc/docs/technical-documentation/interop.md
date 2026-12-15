@@ -13,7 +13,7 @@ To perform the registration, WSL writes to `/proc/sys/fs/binfmt_misc` and create
 
 Note: The `/init` executable is the entrypoint for different WSL processes ([init](init.md), [plan9](plan9.md), [localhost](localhost.md), etc). This executable looks at `argv[0]` to determine which logic to run. In the case of interop, `/init` will run the Windows process creation logic if its `argv[0]` value doesn't match any of the known entrypoints.
 
-See: `WslEntryPoint()` in `src/linux/init.cpp`.
+See: `WslEntryPoint()` in `src/linux/init/init.cpp`.
 
 ## Connecting to interop servers
 
