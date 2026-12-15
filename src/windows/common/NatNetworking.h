@@ -51,7 +51,7 @@ private:
     void RefreshGuestConnection(NL_NETWORK_CONNECTIVITY_HINT connectivityHint) noexcept;
     _Requires_lock_held_(m_lock)
     void UpdateDns(std::optional<PCWSTR> gatewayAddress = std::nullopt) noexcept;
-    void UpdateMtu();
+    void UpdateMtu() noexcept;
     void AttachEndpoint(networking::EphemeralHcnEndpoint&& endpoint, const wsl::shared::hns::HNSEndpoint& properties);
     void TelemetryConnectionCallback(NLM_CONNECTIVITY hostConnectivity, uint32_t telemetryCounter) noexcept;
 

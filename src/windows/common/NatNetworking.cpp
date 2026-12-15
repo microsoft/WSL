@@ -550,30 +550,32 @@ try
 }
 CATCH_LOG()
 
-void NatNetworking::UpdateMtu()
+void NatNetworking::UpdateMtu() noexcept
+try
 {
     const auto minMtu = GetMinimumConnectedInterfaceMtu();
 
     // Only send the update if the MTU changed.
     if (minMtu && minMtu.value() != m_networkMtu)
     {
-        m_networkMtu = minMtu.value();
-
         hns::ModifyGuestEndpointSettingRequest<hns::NetworkInterface> notification{};
         notification.ResourceType = hns::GuestEndpointResourceType::Interface;
         notification.RequestType = hns::ModifyRequestType::Update;
         notification.Settings.Connected = true;
-        notification.Settings.NlMtu = m_networkMtu;
+        notification.Settings.NlMtu = minMtu.value();
 
         WSL_LOG(
             "NatNetworking::UpdateMtu",
             TraceLoggingValue(m_config.NatNetworkId, "networkId"),
             TraceLoggingValue(m_endpoint.Id, "endpointId"),
-            TraceLoggingValue(m_networkMtu, "natMtu"));
+            TraceLoggingValue(notification.Settings.NlMtu, "natMtu"));
 
         m_gnsChannel.SendHnsNotification(ToJsonW(notification).c_str(), m_endpoint.Id);
+
+        m_networkMtu = notification.Settings.NlMtu;
     }
 }
+CATCH_LOG()
 
 void NatNetworking::TraceLoggingRundown() noexcept
 {
