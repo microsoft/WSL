@@ -123,7 +123,6 @@ parse_nuget_packages_versions()
 
 find_nuget_package(Microsoft.Direct3D.Linux DIRECT3D /build/native)
 find_nuget_package(Microsoft.Identity.MSAL.WSL.Proxy MSAL /build/native/bin)
-find_nuget_package(Microsoft.RemoteDesktop.Client.MSRDC.SessionHost MSRDC /build/native/bin)
 find_nuget_package(Microsoft.Taef TAEF /)
 find_nuget_package(Microsoft.Windows.ImplementationLibrary WIL /)
 find_nuget_package(Microsoft.WSL.Kernel KERNEL /build/native)
@@ -325,7 +324,6 @@ add_compile_definitions(UNICODE
                         WSL_DEVICE_HOST_VERSION="${WSL_DEVICE_HOST_VERSION}"
                         COMMIT_HASH="${COMMIT_HASH}"
                         WSL_PACKAGE_VERSION="${PACKAGE_VERSION}"
-                        MSRDC_VERSION="${MSRDC_VERSION}"
                         DIRECT3D_VERSION="${DIRECT3D_VERSION}"
                         DXCORE_VERSION="${DXCORE_VERSION}"
                         WSL_PACKAGE_VERSION_MAJOR=${PACKAGE_VERSION_MAJOR}

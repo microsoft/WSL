@@ -132,7 +132,6 @@ using namespace std::chrono_literals;
     TEST_CLASS_PROPERTY(L"BinaryUnderTest", L"wslconfig.exe") \
     TEST_CLASS_PROPERTY(L"BinaryUnderTest", L"wsl.exe") \
     TEST_CLASS_PROPERTY(L"BinaryUnderTest", L"wslg.exe") \
-    TEST_CLASS_PROPERTY(L"BinaryUnderTest", L"msrdc.exe") \
     TEST_CLASS_PROPERTY(L"BinaryUnderTest", L"msal.wsl.proxy.exe") \
     TEST_CLASS_PROPERTY(L"BinaryUnderTest", L"wslcsession.exe")
 

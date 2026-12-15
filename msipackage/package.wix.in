@@ -544,16 +544,12 @@
             </Component>
             <Component Id="wslg" Guid="F0C8D6BA-1502-41E7-BF72-D93DFA134731" UninstallWhenSuperseded="yes" DisableRegistryReflection="yes" Bitness="always64">
                 <?if "${WSL_DEV_BINARY_PATH}" = "" ?>
-                    <File Id="msrdc.exe" Source="${MSRDC_SOURCE_DIR}/${TARGET_PLATFORM}/msrdc.exe" />
                     <File Id="wslg.rdp" Source="${WSLG_SOURCE_DIR}/wslg.rdp" />
                     <File Id="wslg_desktop.rdp" Source="${WSLG_SOURCE_DIR}/wslg_desktop.rdp" />
-                    <File Id="rdclientax.dll" Source="${MSRDC_SOURCE_DIR}/${TARGET_PLATFORM}/rdclientax.dll" />
-                    <File Id="rdpnanoTransport.dll" Source="${MSRDC_SOURCE_DIR}/${TARGET_PLATFORM}/rdpnanoTransport.dll" />
-                    <File Id="RdpWinStlHelper.dll" Source="${MSRDC_SOURCE_DIR}/${TARGET_PLATFORM}/RdpWinStlHelper.dll" />
                 <?endif?>
                 <File Id="${WSLG_TS_PLUGIN_DLL}" Source="${PACKAGE_INPUT_DIR}/${WSLG_TS_PLUGIN_DLL}" />
 
-                <!-- MSRDC Plugin registration -->
+                <!-- MSTSC Plugin registration -->
                 <RegistryKey Root="HKLM" Key="SOFTWARE\Microsoft\Terminal Server Client\Default\OptionalAddIns\WSLDVC_PACKAGE">
                     <RegistryValue Name="Name" Value="[INSTALLDIR]WSLDVCPlugin.dll" Type="string" />
                 </RegistryKey>
@@ -588,14 +584,6 @@
                 <?endif?>
             </Component>
         </DirectoryRef>
-
-        <?if "${WSL_DEV_BINARY_PATH}" = "" ?>
-            <ComponentGroup Id="msrdc_localization" Directory="INSTALLDIR" Source="${MSRDC_SOURCE_DIR}/${TARGET_PLATFORM}">
-                <Component Id="msrdc_mui" Guid="EDBB5FC5-058D-45D7-BB03-FB1337B3B577" Bitness="always64"  UninstallWhenSuperseded="yes" />
-                <Files Include="**.mui" />
-            </ComponentGroup>
-        <?endif?>
-
 
         <?if "${WSL_BUILD_WSL_SETTINGS}" = "true" ?>
             <ComponentGroup Id="wslsettings" Directory="WSLSETTINGS" Source="${BIN}/wslsettings">
@@ -686,7 +674,6 @@
 
             <?if "${WSL_DEV_BINARY_PATH}" = "" ?>
                 <ComponentRef Id="msal" />
-                <ComponentGroupRef Id="msrdc_localization" />
                 <ComponentRef Id="directx" />
             <?endif?>
 

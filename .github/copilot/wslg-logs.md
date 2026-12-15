@@ -16,7 +16,7 @@ WSLg runs a **system distro** (a small Azure Linux VM, separate from the user di
 - **weston** (Wayland compositor) with the `rdp-backend.so` / `rdprail-shell.so` modules
 - **Xwayland** for X11 apps
 - **pulseaudio** with an RDP sink/source for audio
-- **FreeRDP** to stream the surfaces over an hvsocket to the Windows RDP client (`msrdc.exe`)
+- **FreeRDP** to stream the surfaces over an hvsocket to the inbox Windows RDP client (`mstsc.exe`)
 
 `weston.log` and `wlog.log` are written by weston/FreeRDP, `pulseaudio.log` by pulseaudio, and
 `stderr.log` is the combined stderr of `WSLGd` and the processes it launches.
@@ -64,12 +64,91 @@ WSLg runs a **system distro** (a small Azure Linux VM, separate from the user di
   [rdp-sink] RDP Sink - Trying to connect to /mnt/wslg/PulseAudioRDPSink
   [rdp-sink] Connected failed
   ```
-  If it persists while audio is actively broken, look at the RDP client (`msrdc`) audio channel.
+  If it persists while audio is actively broken, look at the RDP client (`mstsc`) audio channel.
 
 - **Mostly-benign startup noise** (not a root cause on its own):
   - `WSLGd: Exception: No such file or directory @FontMonitor.cpp:280` - font share not mounted.
   - `XDG_RUNTIME_DIR "/mnt/wslg/runtime-dir" ... mode 040777` (should be 0700) - common warning.
   - `dbus: Unknown username "pulse"` / `Option "-listen" is deprecated` - harmless.
+
+## Experimental inbox MSTSC migration
+
+Removing the bundled MSRDC client makes WSLGd select inbox `mstsc.exe`, but does not
+provide a complete replacement. Before shipping this migration, resolve:
+
+- **Unattended launch:** inbox MSTSC can block on the RDP-file first-launch consent
+  dialog even with `/wslg /silent`. The client stays alive without connecting, and
+  Weston can report `CreateWndow(): rdp_peer is not initalized`.
+- **Connection permissions:** acknowledging the first-launch dialog does not grant
+  publisher/resource-redirection permissions. Resolve this separate prompt without
+  changing account-wide consent or machine-wide RDP security policy in the installer.
+- **Window integration:** verify or port the MSRDC-only `WslgServerWindowId` and
+  taskbar/pinning integration; the fallback alone does not establish compatibility.
+
+The proposed production work is two independent changes: an authenticated WSL-service
+launch contract consumed by `mstsc.exe` for connection-scoped consent handling, and
+selective inclusion of the existing WSLg window-integration blocks in `mstscax.dll`.
+A public `/wslg` switch alone is not sufficient authorization. The launch contract must
+constrain the endpoint, configuration, and resources while preserving effective policy.
+WSL must negotiate support with the inbox client or require an appropriate Windows
+update before removing the bundled-client dependency in a shipping configuration.
+
+An OS-side prototype on `user/benhillis/wslg-inbox-prototype` suppresses both dialogs
+when `/wslg` is enabled, hvsocket is enabled, and the destination and service ID are
+nonzero GUIDs. It also enables the four existing WSLg window-integration blocks in
+`mstscax.dll`. The current WSLGd arguments and profiles already satisfy this predicate,
+so no WSL-side launch change is needed to exercise the prototype.
+
+This prototype is suitable for compatibility testing, but the predicate is based on
+caller-supplied configuration rather than authenticated WSL authorization. Do not ship
+it as the final trust boundary. The changed OS files compile, but no runnable binaries
+have been linked or deployed and the focused consent test has not run.
+
+For an explicitly approved local experiment only, the first-launch acknowledgment is:
+
+```powershell
+New-ItemProperty -Path 'HKCU:\Software\Microsoft\Terminal Server Client' `
+    -Name RdpLaunchConsentAccepted -PropertyType DWord -Value 1 -Force
+```
+
+This affects all RDP-file launches for that Windows account, not just WSLg. It requires
+a fresh client launch and does not dismiss an already-open dialog. Preserve the prior
+value and restore it after the experiment; if the value was originally absent, remove
+only `RdpLaunchConsentAccepted`. Do not change `RedirectionWarningDialogVersion` as a
+substitute: it selects the later dialog's version, not a WSLg-specific exemption.
+
+### Local validation
+
+With inbox `mstsc.exe`/`mstscax.dll` 10.0.26100.8875 and WSLg 1.0.79, a fresh client
+launched manually with WSLGd-equivalent arguments produced these results after consent:
+
+| Area | Result |
+|---|---|
+| Client/plugin selection | Loaded System32 `mstscax.dll` and the installed `WSLDVCPlugin.dll`; AppList v4 negotiated. |
+| X11 | `xeyes` created a visible, uncloaked Windows RemoteApp window. |
+| Native Wayland | `wayland-info` connected; `weston-simple-shm`, `weston-simple-egl`, and GTK with `GDK_BACKEND=wayland` created visible Windows windows. |
+| Start menu | Installing Mousepad created its Windows shortcut and icon; launching the shortcut opened the app. Uninstall removed the shortcut; reinstall restored it. |
+| Window close | Closing the Windows Mousepad window exited the Linux app and its `wslg.exe` launcher. |
+| Reconnection | A fresh client still showed **RemoteApp security warning**, even after the first-launch acknowledgment and a previously accepted connection. Accepting Connect allowed reconnection. |
+| Window association | Remoted windows lacked `WslgServerWindowId`, preventing the plugin's server-window-to-HWND association. Full WSLg taskbar/pinning integration is not established. |
+
+Mousepad's generic `Microsoft.RemoteApp.*` AppUserModelID is not itself a regression:
+the existing client assigns that form in both builds, and the supplied WSLg plugin
+sets relaunch/pinning metadata rather than an explicit AppUserModelID. Introducing
+matching explicit IDs for windows and shortcuts would be separate integration work.
+
+The connection warning identifies an unknown publisher and says resource choices apply
+only to that connection launch. The existing per-VM `LocalDevices` entry did not prevent
+it. Do not equate programmatically accepting this dialog during a local experiment with
+a supported unattended-launch solution.
+
+Client events reported a software framebuffer, and the EGL probe logged driver/device
+fallback warnings. These checks do not establish hardware acceleration or performance
+parity. Keyboard forwarding could not be established by the non-interactive harness
+(foreground activation was denied); clipboard, microphone, audible playback, multi-monitor,
+and DPI behavior remain unvalidated.
+
+See [RDP file security warnings](https://learn.microsoft.com/windows-server/remote/remote-desktop-services/remotepc/understanding-security-warnings).
 
 ## When to escalate to the WSLg repo
 

@@ -543,7 +543,7 @@ class InstallerTests
         VERIFY_ARE_EQUAL(WslcCreateSession(&sessionSettings, &session, nullptr), WSLC_E_SDK_UPDATE_NEEDED);*/
     }
 
-    TEST_METHOD(MsrdcPluginKey)
+    TEST_METHOD(MstscPluginKey)
     {
         // Remove the MSI package.
         UninstallMsi();
@@ -574,6 +574,12 @@ class InstallerTests
         VERIFY_ARE_EQUAL(value, pluginPath);
 
         VERIFY_IS_FALSE(wsl::windows::common::registry::IsKeyVolatile(pluginKey.get()));
+
+        VERIFY_IS_TRUE(std::filesystem::exists(pluginPath));
+        for (const auto* file : {L"msrdc.exe", L"rdclientax.dll", L"rdpnanoTransport.dll", L"RdpWinStlHelper.dll"})
+        {
+            VERIFY_IS_FALSE(std::filesystem::exists(m_installedPath / file));
+        }
     }
 
     TEST_METHOD(UninstallingMsiRemovesInstallerMsix)
