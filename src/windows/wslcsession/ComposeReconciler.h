@@ -3,6 +3,7 @@
 #pragma once
 
 #include "ComposeCancellation.h"
+#include "ComposeDiscovery.h"
 #include "ComposeSpec.h"
 #include "ExecutionContext.h"
 #include "wslc.h"
@@ -73,6 +74,13 @@ private:
         const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
         const ComposeCancellation& cancellation,
         const ComposeProgressReporter& progressReporter);
+    // Returns the running containers that were signaled.
+    static std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> Kill(
+        const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
+        WSLCSignal signal,
+        const ComposeCancellation& cancellation,
+        const ComposeProgressReporter& progressReporter,
+        std::optional<wsl::windows::common::Error>& primaryError);
 
     WSLCSession& m_session;
     std::mutex m_projectLocksLock;

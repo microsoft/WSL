@@ -97,16 +97,19 @@ as `image` are checked after merging.
 | `Start` | Documents or project key | Start discovered containers, accepting containers that are already running. |
 | `Attach` | Documents or project key | Return discovered container identities and hand off running containers' output streams when a callback is supplied. |
 | `Stop` | Documents or project key | Stop discovered containers with their configured default signal and the supplied per-container timeout, accepting containers that are already stopped. |
+| `Kill` | Documents or project key | Send the supplied signal to discovered containers that are running. Results contain only the signaled containers. |
 | `Remove` | Documents or project key | Remove stopped project containers, retaining running containers. |
 
 `Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
-`LONG_MAX`. All other actions require `WSLCComposeActionOptionsTypeNone`.
-`Start`, `Attach`, and explicit `Stop` requests fail with `ERROR_NOT_FOUND` when
-no containers match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an
+`LONG_MAX`. `Kill` requires `WSLCComposeActionOptionsTypeKill`. All other actions
+require `WSLCComposeActionOptionsTypeNone`.
+`Start`, `Attach`, `Kill`, and explicit `Stop` requests fail with `ERROR_NOT_FOUND`
+when no containers match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an
 empty project succeeds under the same project lock as discovery and stopping.
-Stop attempts the remaining containers after a container stop failure and retains
-the first such failure and its error details. Cancellation can interrupt the loop
-but does not replace an earlier stop failure.
+`Kill` succeeds with an empty result when containers match but none are running.
+`Stop` and `Kill` attempt the remaining containers after a container failure and
+retain the first such failure and its error details. Cancellation can interrupt
+the loop; for `Stop` it does not replace an earlier stop failure.
 Progress observer failures do not interrupt execution.
 
 Execution holds a per-project lock from discovery through final observation.
@@ -115,21 +118,65 @@ termination, and caller-process exit. Abandoned mutexes fail execution, and
 recursive acquisition rejects nested project execution. Interpretation happens
 before acquiring that lock, and `Validate` completes without acquiring it.
 
+Observation requirements are action-specific. `Create` and `Up` collect project
+containers, networks, labeled volumes, and referenced volumes. `Start`, `Attach`,
+`Stop`, and `Remove` observe only containers; they do not list or
+inspect networks or volumes, including volumes mounted by those containers.
+`Remove` deletes stopped containers and performs no network or volume cleanup.
+
 The lock coordinates operations using this reconciler. Direct Docker operations
 have independent synchronization.
 
+After normal session runtime initialization and recovery, the discovery collector
+takes an owned value snapshot through read-only Engine list and inspect operations.
+The collector does not open wrappers, reserve ports, recover processes, or clean
+up auto-remove containers. Public container and volume
+listing omit uncached resources and are not discovery authorities.
+
+The `Create` and `Up` snapshots contain project containers, networks, and labeled volumes,
+including network-only partial projects. A `ComposeResourceKey` consists of
+the normalized project name, resource kind, logical service/network/volume
+name, and a numeric replica for containers. It contains neither a physical
+Engine name nor an Engine ID. Physical IDs and inspected state are separate
+facts; replacement preserves the logical key.
+
 Discovery queries running and stopped containers with the project's
-`com.microsoft.wslc.compose.project` label. Every match must carry the supported
+`com.microsoft.wslc.compose.project` label. Every project match must carry the supported
 `com.microsoft.wslc.compose.metadata-version`, a nonempty
 `com.microsoft.wslc.compose.service` label, and a positive integer
 `com.microsoft.wslc.compose.container-number`. Unsupported metadata, malformed
-identities, and duplicate service/container-number pairs fail discovery.
+identities, and duplicate logical keys fail discovery. Networks and project-owned volumes
+use `com.microsoft.wslc.compose.network` and `com.microsoft.wslc.compose.volume`
+as their logical-name labels. The shared label codec validates identity for
+discovery and emits labels for created containers and default networks.
 Containers are ordered by service name and numeric container number for execution
 and results.
 
-Discovery and public container listing share typed Docker enumeration. Discovery
-also validates raw labels and recovers uncached containers; the public listing
-formats labels for display and omits uncached containers. Recovery rechecks
+`Create` and `Up` probe desired physical names before execution and reject
+foreign, malformed, or unsupported owners before deleting project resources.
+Referenced ordinary or foreign volumes are recorded without granting project
+ownership; missing references remain explicit. This does not add Compose-managed
+volume creation, naming, relabeling, or deletion.
+
+Inspected image IDs, image references, configuration, runtime status, health,
+mounts, network attachments, and Engine host configuration remain available
+as comparison evidence. Absent configuration hashes remain unknown. Optional
+`com.microsoft.wslc.compose.config-hash` and
+`com.microsoft.wslc.compose.config-hash-version` labels are recorded as versioned
+claims, not verified equivalence. Persisted WSLC metadata records host-side
+configuration but cannot establish live mount, reservation, or relay health.
+The snapshot does not recover the original intent of an ephemeral port from
+its allocated host-port value.
+
+A disappearing inspected resource or a changed enumerated resource set causes
+one complete rescan. Continued churn fails with `ERROR_RETRY`; transport,
+authorization, malformed-data, and cancellation errors do not become absence.
+This is not an atomic cross-resource transaction. Direct Engine changes can
+occur after observation, and execution must retain ownership checks and act
+on concrete resource IDs.
+
+After accepting the snapshot, execution resolves container wrappers separately,
+revalidates their logical identity, and recovers uncached containers. Recovery rechecks
 existence and state after subscribing to container events. A container deleted
 after enumeration is not published as a recovered container.
 
