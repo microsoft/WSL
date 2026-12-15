@@ -66,7 +66,7 @@ private:
     static void Start(const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
     static void Stop(
         const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
-        ULONG timeout,
+        LONG timeout,
         const ComposeCancellation& cancellation,
         const ComposeProgressReporter& progressReporter,
         std::optional<wsl::windows::common::Error>& primaryError);

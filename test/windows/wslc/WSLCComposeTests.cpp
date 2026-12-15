@@ -65,7 +65,7 @@ struct ComposeRequestStorage
         request.ActionOptions.Type = WSLCComposeActionOptionsTypeNone;
     }
 
-    void SetStopTimeout(ULONG timeout)
+    void SetStopTimeout(LONG timeout)
     {
         request.ActionOptions.Type = WSLCComposeActionOptionsTypeStop;
         request.ActionOptions.Value.Stop.TimeoutSeconds = timeout;
@@ -1326,7 +1326,7 @@ services:
         VERIFY_ARE_EQUAL(WSLCComposeOperationStatusSucceeded, cleanupResult.value.Status);
         VERIFY_ARE_EQUAL(0u, cleanupResult.value.AffectedContainersCount);
 
-        stopRequest.SetStopTimeout(MAXULONG);
+        stopRequest.SetStopTimeout(-2);
         const auto invalidTimeout = WaitForCompose(*m_defaultSession, stopRequest);
         VERIFY_ARE_EQUAL(E_INVALIDARG, invalidTimeout.value.Result);
     }

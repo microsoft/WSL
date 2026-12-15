@@ -83,12 +83,13 @@ The supported document input contains exactly one document.
 | `Up` | Documents | Remove discovered containers, replace the default network, create containers, and start them. |
 | `Start` | Documents or project key | Start discovered containers, accepting containers that are already running. |
 | `Attach` | Documents or project key | Return discovered container identities and hand off running containers' output streams when a callback is supplied. |
-| `Stop` | Documents or project key | Stop discovered containers with their configured default signal and the supplied per-container timeout, accepting containers that are already stopped. |
+| `Stop` | Documents or project key | Stop discovered containers with their configured default signal and the supplied per-container timeout, or each container's configured stop timeout for `WSLC_STOP_TIMEOUT_DEFAULT`, accepting containers that are already stopped. |
 | `Kill` | Documents or project key | Send the supplied signal to discovered containers that are running. Results contain only the signaled containers. |
 | `Remove` | Documents or project key | Remove stopped project containers, retaining running containers. |
 
-`Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
-`LONG_MAX`. `Kill` requires `WSLCComposeActionOptionsTypeKill`. All other actions
+`Stop` requires `WSLCComposeActionOptionsTypeStop` and a nonnegative timeout,
+`WSLC_STOP_TIMEOUT_NONE`, or `WSLC_STOP_TIMEOUT_DEFAULT`. `Kill` requires
+`WSLCComposeActionOptionsTypeKill`. All other actions
 require `WSLCComposeActionOptionsTypeNone`.
 `Start`, `Attach`, `Kill`, and explicit `Stop` requests fail with `ERROR_NOT_FOUND`
 when no containers match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an
