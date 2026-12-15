@@ -762,7 +762,7 @@ class WSLCTests
 
                     auto parsed = wsl::shared::FromJson<wsl::windows::common::wslc_schema::InspectImage>(json.get());
 
-                    for (const auto& repoTag : parsed.RepoDigests.value_or({}))
+                    for (const auto& repoTag : parsed.RepoDigests.value_or(std::vector<std::string>{}))
                     {
                         if (Image == repoTag)
                         {
