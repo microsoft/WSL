@@ -144,8 +144,8 @@
     <value>Il Sottosistema Windows per Linux consente agli sviluppatori di eseguire un ambiente GNU/Linux, inclusi la maggior parte degli strumenti da riga di comando, le utilità e le applicazioni, direttamente in Windows, senza modifiche, senza il sovraccarico di una macchina virtuale tradizionale o di una configurazione dualboot.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Impossibile scollegare il disco: {}. Per altri dettagli, eseguire 'dmesg' in WSL2.
-Per forzare l'arresto e lo scollegamento del disco in WSL2, eseguire 'wsl.exe {}'.</value>
+    <value>Non è stato possibile scollegare il disco: errore di Linux {}. Per altri dettagli, eseguire 'dmesg' all'interno di WSL2.
+Per forzare l'arresto di WSL2 e scollegare il disco, eseguire 'wsl.exe {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,9 +171,9 @@ Per smontare e scollegare il disco, eseguire 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Il disco è stato collegato ma non è stato possibile montarlo: {}.
-Per altri dettagli, eseguire 'dmesg' all'interno di WSL2.
-Per scollegare il disco, eseguire 'wsl.exe {} {}'.</value>
+    <value>Il disco è stato collegato, ma non è stato possibile montarlo: errore di Linux {}.
+Per altre informazioni, esegui 'dmesg' all'interno di WSL2.
+Per scollegare il disco, esegui 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -917,6 +917,14 @@ Per ulteriori informazioni su Admin Protection, visitare https://aka.ms/apdevgui
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>Non è stato possibile creare la rete virtuale con l'intervallo di indirizzi: '{}', è stata creata una nuova rete con intervallo: '{}', {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>Le impostazioni di rete NAT WSL salvate (intervallo: '{}', gateway: '{}') non sono valide. WSL proverà a selezionare un nuovo intervallo di rete.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>L'indirizzo IP NAT WSL salvato '{}' non è valido per l'intervallo di rete salvato '{}'. WSL proverà ad assegnare un nuovo indirizzo.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">

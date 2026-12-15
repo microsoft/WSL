@@ -144,7 +144,7 @@
     <value>Windows-undersystem til Linux giver udviklere mulighed for at køre et GNU/Linux environment – herunder de fleste kommandolinjeværktøjer, hjælpeprogrammer og programmer – direkte på Windows, uændret, uden spild af en traditionel virtuel maskine eller dualboot-konfiguration.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Disken kunne ikke fjernes: {}. Du kan få flere oplysninger ved at køre 'dmesg' i WSL2.
+    <value>Disken kunne ikke frakobles: Linux-fejl {}. Du kan få flere oplysninger ved at køre 'dmesg' i WSL2.
 Hvis du vil tvinge WSL2 til at stoppe og fjerne disken, skal du køre 'wsl.exe {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
@@ -171,9 +171,9 @@ Hvis du vil frakoble disken og fjerne den, skal du køre 'wsl.exe {} {}'.</value
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Disken var tilsluttet, men kunne ikke tilsluttes: {}.
-Du kan få flere oplysninger ved at køre 'dmesg' i WSL2.
-Kør 'wsl.exe {} {}' for at fjerne disken.</value>
+    <value>Disken blev tilsluttet, men kunne ikke monteres: Linux-fejl {}.
+Du kan få flere oplysninger ved at køre 'dmesg' inde i WSL2.
+Hvis du vil frakoble disken, skal du køre 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -911,6 +911,14 @@ Du kan få flere oplysninger om Admin Protection ved at besøge https://aka.ms/a
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>Virtuelt netværk med adresseområde: '{}' blev ikke oprettet. Der blev oprettet et nyt netværk med området: '{}', {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>De gemte WSL NAT-netværksindstillinger (område: '{}', gateway: '{}') er ugyldige. WSL prøver at vælge et nyt netværksområde.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Den gemte WSL NAT IP-adresse '{}' er ugyldig for det gemte netværksområde '{}'. WSL forsøger at tildele en ny adresse.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">

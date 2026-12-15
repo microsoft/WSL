@@ -144,8 +144,8 @@
     <value>Met Windows Subsystem for Linux kunnen ontwikkelaars een GNU/Linux-omgeving uitvoeren, inclusief de meeste opdrachtregelprogramma's, hulpprogramma's en toepassingen, rechtstreeks in Windows, ongewijzigd, zonder de overhead van een traditionele virtuele machine of dualboot-installatie.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>De schijf kan niet worden losgekoppeld: {}. Voer 'dmesg' uit in WSL2 voor meer informatie.
-Voer wsl.exe {} uit om WSL2 te dwingen de schijf te stoppen en los te koppelen.</value>
+    <value>De schijf kan niet worden losgekoppeld: Linux-fout {}. Voer 'dmesg' in WSL2 uit voor meer informatie.
+Als u WSL2 wilt forceren de schijf te stoppen en los te maken, voert u 'wsl.exe {} uit.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,9 +171,9 @@ Als u de schijf wilt ontkoppelen en ontkoppelen, voert u wsl.exe {} {} uit.</val
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>De schijf is gekoppeld, maar kan niet worden gekoppeld: {}.
-Voer 'dmesg' uit in WSL2 voor meer informatie.
-Als u de schijf wilt ontkoppelen, voert u wsl.exe {} {} uit.</value>
+    <value>De schijf is gekoppeld, maar het aankoppelen is mislukt: Linux-fout {}.
+Voer 'dmesg' in WSL2 uit voor meer informatie.
+Voer 'wsl.exe {} {}' uit om de schijf los te koppelen.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -911,6 +911,14 @@ Ga voor meer informatie over Admin Protection naar https://aka.ms/apdevguide</va
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>Kan geen virtueel netwerk maken met adresbereik: {}, nieuw netwerk gemaakt met bereik: {}, {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>Opgeslagen WSL NAT-netwerkinstellingen (bereik: {}, gateway: {}) zijn ongeldig. WSL probeert een nieuw netwerkbereik te selecteren.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Het opgeslagen WSL NAT-IP-adres {} is ongeldig voor het opgeslagen netwerkbereik {}. WSL probeert een nieuw adres toe te wijzen.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">

@@ -144,7 +144,7 @@
     <value>Windows-alijärjestelmä Linuxille -teknologian avulla kehittäjät voivat suorittaa GNU/Linux-ympäristön, mukaan lukien useimmat komentorivityökalut, apuohjelmat ja sovellukset, suoraan Windowsissa muokkaamattomana ja ilman perinteisen virtuaalikoneen tai kaksoiskäynnistysasennuksen aiheuttamaa kuormitusta.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Levyn irrottaminen epäonnistui: {}. Saat lisätietoja suorittamalla dmesg-komennon WSL2:ssa.
+    <value>Levyn irrottaminen epäonnistui: Linux-virhe {}. Saat lisätietoja suorittamalla dmesg-komennon WSL2:ssa.
 Jos haluat pakottaa WSL2:n pysäyttämään levyn ja irrottamaan sen, suorita wsl.exe {}.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
@@ -171,9 +171,9 @@ Jos haluat poistaa levyn käytöstä ja irrottaa sen, suorita wsl.exe {} {}.</va
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Levy liitettiin, mutta käyttöönotto epäonnistui: {}.
-Saat lisätietoja suorittamalla dmesg-määrityksen WSL2:ssa.
-Jos haluat irrottaa levyn, suorita wsl.exe {} {}.</value>
+    <value>Levy liitettiin, mutta sen liittäminen epäonnistui: Linux-virhe {}.
+Lisätietoja saat suorittamalla WSL2:ssa komennon dmesg.
+Irrota levy suorittamalla komento wsl.exe {} {}.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -911,6 +911,14 @@ Lisätietoja Admin Protection saat osoitteesta https://aka.ms/apdevguide</value>
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>Virtuaaliverkkoa, jonka osoitealue on {}, ei voitu luoda, luotiin uusi verkko, jonka alue on {}, {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>Tallennetut WSL:n NAT-verkon asetukset (alue: '{}', yhdyskäytävä: '{}') eivät kelpaa. WSL yrittää valita uuden verkkoalueen.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Tallennettu WSL:n NAT-verkon IP-osoite '{}' ei kelpaa tallennetulla verkkoalueella '{}'. WSL yrittää määrittää uuden osoitteen.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">
