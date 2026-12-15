@@ -118,7 +118,7 @@ def get_previous_release(version: tuple, token: str | None = None) -> str:
     response.raise_for_status()
 
     # Find the most recent release with a lower version number than this one
-    versions = [parse_tag(e['tag_name']) for e in response.json()]
+    versions = [parse_tag(e['tag_name']) for e in response.json() if not e['draft']]
     previous_versions = [e for e in versions if e < version]
 
     if not previous_versions:
