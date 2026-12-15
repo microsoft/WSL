@@ -690,8 +690,7 @@ int ListDistributionsHelper(_In_ ListOptions options)
 {
     // Handle invalid options.
     THROW_HR_IF(
-        WSL_E_INVALID_USAGE,
-        ((options.quiet && options.verbose) || (options.all && options.running)) || ((options.verbose || options.all) && options.online));
+        WSL_E_INVALID_USAGE, (options.quiet && options.verbose) || (options.all && options.running) || (options.verbose && options.online));
 
     // Query all registered distributions and sort the list so the default
     // (if present) is first.
@@ -828,7 +827,7 @@ int ListDistributionsHelper(_In_ ListOptions options)
                     {
                         if (!options.all && i > 3)
                         {
-                            break; // Only show 3 entries per distro unless --all is passed.
+                            break; // Only show 4 entries per distro unless --all is passed.
                         }
 
                         appendIfNotPresent(versions[i].Name, versions[i].FriendlyName);
