@@ -427,7 +427,7 @@ void WslCoreInstance::Initialize()
         fixedDrives = wsl::windows::common::filesystem::EnumerateFixedDrives().first;
     }
 
-    const auto timezone = wsl::windows::common::helpers::GetLinuxTimezone();
+    const auto timezone = wsl::windows::common::helpers::GetLinuxTimezone(m_userToken.get());
     auto config = wsl::windows::common::helpers::GenerateConfigurationMessage(
         m_configuration.Name, fixedDrives, m_defaultUid, timezone, {}, m_featureFlags, drvfsMount);
 
