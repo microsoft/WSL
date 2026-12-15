@@ -135,11 +135,13 @@ void WriteDockerDaemonConfig()
 try
 {
     constexpr auto c_daemonConfigPath = "/etc/docker/daemon.json";
+    constexpr auto c_networkMtu = 1280;
 
     THROW_ERRNO_IF(EEXIST, std::filesystem::exists(c_daemonConfigPath));
 
     nlohmann::json config = nlohmann::json::object();
     config["features"]["cdi"] = true;
+    config["mtu"] = c_networkMtu;
 
     THROW_LAST_ERROR_IF(UtilMkdirPath("/etc/docker", 0755) < 0);
     THROW_LAST_ERROR_IF(WriteToFile(c_daemonConfigPath, config.dump().c_str(), O_WRONLY | O_CLOEXEC | O_CREAT | O_TRUNC) < 0);
