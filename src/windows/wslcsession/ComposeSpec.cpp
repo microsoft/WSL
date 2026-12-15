@@ -631,6 +631,12 @@ namespace {
             return;
         }
 
+        // A null value keeps the inherited services.
+        if (servicesNode.IsNull() && !services.empty())
+        {
+            return;
+        }
+
         if (!servicesNode.IsMap())
         {
             ThrowInvalidComposeFile(Localization::MessageWslcComposeServicesMapExpected(path.wstring()));
@@ -655,6 +661,12 @@ namespace {
             }
 
             if (mode == ComposeMergeMode::Reset)
+            {
+                continue;
+            }
+
+            // A null value keeps the inherited service.
+            if (service.second.IsNull() && existing != services.end())
             {
                 continue;
             }
@@ -690,24 +702,23 @@ ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents
     std::filesystem::path emptyServicesSourcePath = documents.front().SourcePath;
     for (const auto& document : documents)
     {
-        const bool hadServices = !services.empty();
         try
         {
             // YAML documents separated by '---' within one file merge in order, like separate files.
             for (const auto& root : YAML::LoadAll(document.Content))
             {
+                const bool hadServices = !services.empty();
                 ParseComposeDocument(document, root, services, declaredProjectName);
+                if (hadServices && services.empty())
+                {
+                    emptyServicesSourcePath = document.SourcePath;
+                }
             }
         }
         catch (const YAML::Exception& exception)
         {
             ThrowInvalidComposeFile(Localization::MessageWslcComposeFileInvalid(
                 document.SourcePath.wstring(), wsl::shared::string::MultiByteToWide(exception.what())));
-        }
-
-        if (hadServices && services.empty())
-        {
-            emptyServicesSourcePath = document.SourcePath;
         }
     }
 

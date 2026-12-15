@@ -2844,6 +2844,17 @@ services:
         ComposeRequestStorage commentRequest{std::vector{composePath, overridePath}, WSLCComposeActionValidate};
         ExecuteCompose(*m_defaultSession, commentRequest);
 
+        // A null services map or service keeps what was inherited.
+        for (const auto* content : {"services:\n", "services:\n  web:\n"})
+        {
+            WriteFileContent(overridePath, content);
+            ComposeRequestStorage nullRequest{std::vector{composePath, overridePath}, WSLCComposeActionValidate};
+            ExecuteCompose(*m_defaultSession, nullRequest);
+        }
+
+        // A null service without an inherited definition is still rejected.
+        verifyRejected("services:\n  db:\n", wsl::shared::Localization::MessageWslcComposeServiceMapExpected(overridePath.wstring()));
+
         // An empty document does not change the project.
         WriteFileContent(overridePath, "");
         ComposeRequestStorage emptyRequest{std::vector{composePath, overridePath}, WSLCComposeActionValidate};
@@ -2852,6 +2863,11 @@ services:
         // A project made only of empty documents has no services.
         WriteFileContent(composePath, "");
         verifyRejected("", wsl::shared::Localization::MessageWslcComposeServicesMapExpected(composePath.wstring()));
+
+        // The YAML document that removes the last service is reported, even when an earlier document in the same file added it.
+        verifyRejected(
+            "services:\n  web:\n    image: alpine:latest\n---\nservices:\n  web: !reset null\n",
+            wsl::shared::Localization::MessageWslcComposeServicesMapExpected(overridePath.wstring()));
     }
 
     TEST_METHOD(ComposeMultipleYamlDocumentsInFileMerge)
