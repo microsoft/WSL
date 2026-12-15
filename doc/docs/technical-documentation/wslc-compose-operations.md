@@ -86,11 +86,10 @@ The supported document input contains exactly one document.
 | `Stop` | Documents or project key | Stop discovered containers with their configured default signal and the supplied per-container timeout, accepting containers that are already stopped. |
 | `Kill` | Documents or project key | Send the supplied signal to discovered containers that are running. Results contain only the signaled containers. |
 | `Remove` | Documents or project key | Remove stopped project containers, retaining running containers. |
-| `Restart` | Documents or project key | Restart discovered containers with their configured default signal and the supplied per-container timeout. Stopped containers are started. |
+| `Restart` | Documents or project key | Restart discovered containers with their configured default signal and the supplied per-container timeout, or each container's configured stop timeout for `WSLC_STOP_TIMEOUT_DEFAULT`. Stopped containers are started. |
 
-`Stop` and `Restart` require their matching options variant
-(`WSLCComposeActionOptionsTypeStop`, `WSLCComposeActionOptionsTypeRestart`) and a
-timeout no greater than `LONG_MAX`. `Kill` requires
+`Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
+`LONG_MAX`. `Restart` requires `WSLCComposeActionOptionsTypeRestart`. `Kill` requires
 `WSLCComposeActionOptionsTypeKill`. All other actions require
 `WSLCComposeActionOptionsTypeNone`.
 `Start`, `Attach`, `Kill`, `Restart`, and explicit `Stop` requests fail with

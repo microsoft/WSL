@@ -284,7 +284,7 @@ class WSLCCLICommandUnitTests
         VERIFY_ARE_EQUAL(ArgType::Signal, subcommands[2]->GetArguments()[0].Type());
         VERIFY_IS_TRUE(subcommands[6]->GetArguments().empty());
         VERIFY_ARE_EQUAL(1u, subcommands[7]->GetArguments().size());
-        VERIFY_ARE_EQUAL(ArgType::Time, subcommands[7]->GetArguments()[0].Type());
+        VERIFY_ARE_EQUAL(ArgType::Timeout, subcommands[7]->GetArguments()[0].Type());
         VERIFY_IS_TRUE(subcommands[8]->GetArguments().empty());
         VERIFY_ARE_EQUAL(1u, subcommands[9]->GetArguments().size());
         VERIFY_ARE_EQUAL(ArgType::Time, subcommands[9]->GetArguments()[0].Type());

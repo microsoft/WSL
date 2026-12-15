@@ -77,7 +77,7 @@ struct ComposeRequestStorage
         request.ActionOptions.Value.Kill.Signal = signal;
     }
 
-    void SetRestartTimeout(ULONG timeout)
+    void SetRestartTimeout(LONG timeout)
     {
         request.ActionOptions.Type = WSLCComposeActionOptionsTypeRestart;
         request.ActionOptions.Value.Restart.TimeoutSeconds = timeout;

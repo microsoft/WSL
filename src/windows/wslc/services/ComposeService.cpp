@@ -607,7 +607,7 @@ int ComposeService::Logs(models::Session& session, const std::vector<models::Con
     return io.Run({}) ? 0 : HRESULT_FROM_WIN32(ERROR_CANCELLED);
 }
 
-void ComposeService::Restart(Terminal& terminal, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent)
+void ComposeService::Restart(Terminal& terminal, models::Session& session, const models::ComposeProject& project, LONG timeout, HANDLE cancelEvent)
 {
     const auto options = RestartActionOptions({.TimeoutSeconds = timeout});
     Execute(terminal, session, project, WSLCComposeActionRestart, cancelEvent, options);

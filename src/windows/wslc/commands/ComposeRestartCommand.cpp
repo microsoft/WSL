@@ -26,7 +26,7 @@ namespace wsl::windows::wslc {
 std::vector<Argument> ComposeRestartCommand::GetArguments() const
 {
     return {
-        Argument::Create(ArgType::Time),
+        Argument::Create(ArgType::Timeout),
     };
 }
 

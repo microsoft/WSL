@@ -83,7 +83,7 @@ private:
         std::optional<wsl::windows::common::Error>& primaryError);
     static void Restart(
         const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
-        ULONG timeout,
+        LONG timeout,
         const ComposeCancellation& cancellation,
         const ComposeProgressReporter& progressReporter,
         std::optional<wsl::windows::common::Error>& primaryError);

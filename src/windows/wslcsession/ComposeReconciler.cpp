@@ -392,13 +392,11 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ComposeReconciler::Kill(
 
 void ComposeReconciler::Restart(
     const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
-    ULONG timeout,
+    LONG timeout,
     const ComposeCancellation& cancellation,
     const ComposeProgressReporter& progressReporter,
     std::optional<wsl::windows::common::Error>& primaryError)
 {
-    THROW_HR_IF(E_INVALIDARG, timeout > LONG_MAX);
-
     HRESULT firstFailure = S_OK;
     for (size_t index = 0; index < containers.size(); ++index)
     {
@@ -406,7 +404,7 @@ void ComposeReconciler::Restart(
         const auto& container = containers[index];
         ReportContainerProgress(progressReporter, cancellation, "restart", *container.Get(), index, containers.size());
 
-        RecordContainerFailure(container->RestartImpl(WSLCSignalNone, static_cast<LONG>(timeout)), firstFailure, primaryError);
+        RecordContainerFailure(container->RestartImpl(WSLCSignalNone, timeout), firstFailure, primaryError);
     }
 
     THROW_IF_FAILED(firstFailure);

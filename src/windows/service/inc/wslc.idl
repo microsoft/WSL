@@ -689,7 +689,8 @@ typedef struct _WSLCComposeKillOptions
 
 typedef struct _WSLCComposeRestartOptions
 {
-    ULONG TimeoutSeconds;
+    // WSLC_STOP_TIMEOUT_DEFAULT uses each container's configured stop timeout.
+    LONG TimeoutSeconds;
 } WSLCComposeRestartOptions;
 
 typedef struct _WSLCComposeActionOptions
