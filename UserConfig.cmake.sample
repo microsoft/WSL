@@ -23,6 +23,12 @@ if(WSL_DEV_BINARY_PATH)
         WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}
         COMMAND_ERROR_IS_FATAL ANY)
 
+    file(REMOVE
+        "${WSL_DEV_BINARY_PATH}/msrdc.exe"
+        "${WSL_DEV_BINARY_PATH}/rdclientax.dll"
+        "${WSL_DEV_BINARY_PATH}/rdpnanoTransport.dll"
+        "${WSL_DEV_BINARY_PATH}/RdpWinStlHelper.dll")
+
     file(CREATE_LINK "${WSLG_SOURCE_DIR}/wslg.rdp" "${WSL_DEV_BINARY_PATH}/wslg.rdp" SYMBOLIC)
     file(CREATE_LINK "${WSLG_SOURCE_DIR}/wslg_desktop.rdp" "${WSL_DEV_BINARY_PATH}/wslg_desktop.rdp" SYMBOLIC)
     file(CREATE_LINK "${MSAL_SOURCE_DIR}/${TARGET_PLATFORM}/msal.wsl.proxy.exe" "${WSL_DEV_BINARY_PATH}/msal.wsl.proxy.exe" SYMBOLIC)

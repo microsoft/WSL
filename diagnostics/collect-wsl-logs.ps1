@@ -406,8 +406,17 @@ if ($Dump)
     $dumpFolder = Join-Path (Resolve-Path "$folder") dumps
     New-Item -ItemType "directory" -Path "$dumpFolder"
 
-    $executables = "wsl", "wslservice", "wslhost", "wslcsession", "wslrelay", "wslg", "mstsc", "dllhost"
-    foreach($process in Get-Process | Where-Object { $executables -contains $_.ProcessName})
+    $executables = "wsl", "wslservice", "wslhost", "wslcsession", "wslrelay", "wslg", "dllhost"
+    $processes = Get-Process | Where-Object { $executables -contains $_.ProcessName}
+    $wslgMstscProcessIds = Get-CimInstance Win32_Process -Filter "Name = 'mstsc.exe'" |
+        Where-Object {
+            $_.CommandLine -match '(?i)(?:^|\s)/wslg(?:\s|$)' -and
+            $_.CommandLine -match '(?i)(?:^|\s)/hvsocketserviceid:00000001-FACB-11E6-BD58-64006A7986D3(?:\s|$)'
+        } |
+        Select-Object -ExpandProperty ProcessId
+    $processes += $wslgMstscProcessIds | ForEach-Object { Get-Process -Id $_ -ErrorAction Ignore }
+
+    foreach($process in $processes)
     {
         $dumpFile =  "$dumpFolder/$($process.ProcessName).$($process.Id).dmp"
         Write-Host "Writing $($dumpFile)"
