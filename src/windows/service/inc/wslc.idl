@@ -698,7 +698,8 @@ typedef enum _WSLCComposeImageRemoval
 
 typedef struct _WSLCComposeDownOptions
 {
-    ULONG TimeoutSeconds;
+    // WSLC_STOP_TIMEOUT_DEFAULT uses each container's configured stop timeout.
+    LONG TimeoutSeconds;
     // Removes containers whose service is absent from the project documents.
     BOOL RemoveOrphans;
     // Removes anonymous volumes attached to the removed containers.

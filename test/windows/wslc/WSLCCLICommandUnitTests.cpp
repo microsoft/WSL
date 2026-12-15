@@ -284,7 +284,7 @@ class WSLCCLICommandUnitTests
         VERIFY_ARE_EQUAL(4u, downArguments.size());
         VERIFY_ARE_EQUAL(ArgType::RemoveOrphans, downArguments[0].Type());
         VERIFY_ARE_EQUAL(ArgType::Rmi, downArguments[1].Type());
-        VERIFY_ARE_EQUAL(ArgType::Time, downArguments[2].Type());
+        VERIFY_ARE_EQUAL(ArgType::Timeout, downArguments[2].Type());
         VERIFY_ARE_EQUAL(ArgType::Volumes, downArguments[3].Type());
         VERIFY_ARE_EQUAL(1u, subcommands[3]->GetArguments().size());
         VERIFY_ARE_EQUAL(ArgType::Signal, subcommands[3]->GetArguments()[0].Type());

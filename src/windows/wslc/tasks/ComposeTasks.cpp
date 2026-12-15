@@ -276,12 +276,8 @@ void StopCompose(CLIExecutionContext& context)
 
 void DownCompose(CLIExecutionContext& context)
 {
-    constexpr LONG c_defaultTimeout = 10;
-    const LONG timeout = context.Args.Contains(ArgType::Time) ? context.Args.GetValue<ArgType::Time>() : c_defaultTimeout;
-    THROW_HR_IF(E_INVALIDARG, timeout < 0);
-
     const WSLCComposeDownOptions options{
-        .TimeoutSeconds = static_cast<ULONG>(timeout),
+        .TimeoutSeconds = context.Args.GetValue<ArgType::Timeout>(WSLC_STOP_TIMEOUT_DEFAULT),
         .RemoveOrphans = context.Args.GetValue<ArgType::RemoveOrphans>(),
         .RemoveVolumes = context.Args.GetValue<ArgType::Volumes>(),
         .RemoveImages = context.Args.GetValue<ArgType::Rmi>(WSLCComposeImageRemovalNone),
