@@ -406,6 +406,7 @@ std::vector<WSLCContainerEntry> ComposeReconciler::Down(
     std::optional<wsl::windows::common::Error>& primaryError)
 {
     THROW_HR_IF(E_UNEXPECTED, containers.size() != services.size());
+    THROW_HR_IF(E_INVALIDARG, options.TimeoutSeconds > LONG_MAX);
 
     // Containers whose service is absent from the documents are orphans, retained unless explicitly requested.
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> targets;
@@ -469,7 +470,7 @@ std::vector<WSLCContainerEntry> ComposeReconciler::Down(
                 cancellation.Check();
             }
 
-            HRESULT containerResult = container->StopImpl(WSLCSignalNone, options.TimeoutSeconds);
+            HRESULT containerResult = container->StopImpl(WSLCSignalNone, static_cast<LONG>(options.TimeoutSeconds));
             if (SUCCEEDED(containerResult) || containerResult == WSLC_E_CONTAINER_NOT_RUNNING)
             {
                 if (progressReporter)

@@ -88,9 +88,10 @@ The supported document input contains exactly one document.
 | `Remove` | Documents or project key | Remove stopped project containers, retaining running containers. |
 | `Down` | Documents or project key | Stop and force-remove project containers, then remove the default network and optionally the images used by services. |
 
-`Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
-`LONG_MAX`. `Kill` requires `WSLCComposeActionOptionsTypeKill` and `Down` requires
-`WSLCComposeActionOptionsTypeDown`. All other actions require
+`Stop` and `Down` require their matching options variant
+(`WSLCComposeActionOptionsTypeStop`, `WSLCComposeActionOptionsTypeDown`) and a
+timeout no greater than `LONG_MAX`. `Kill` requires
+`WSLCComposeActionOptionsTypeKill`. All other actions require
 `WSLCComposeActionOptionsTypeNone`.
 `Start`, `Attach`, `Kill`, and explicit `Stop` requests fail with `ERROR_NOT_FOUND`
 when no containers match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an

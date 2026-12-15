@@ -28,7 +28,7 @@ std::vector<Argument> ComposeDownCommand::GetArguments() const
     return {
         Argument::Create(ArgType::RemoveOrphans),
         Argument::Create(ArgType::Rmi),
-        Argument::Create(ArgType::Timeout),
+        Argument::Create(ArgType::Time),
         Argument::Create(ArgType::Volumes),
     };
 }
