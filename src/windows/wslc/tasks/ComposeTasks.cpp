@@ -417,6 +417,14 @@ void FormatComposePsOutput(CLIExecutionContext& context)
     }
 }
 
+void RestartCompose(CLIExecutionContext& context)
+{
+    const LONG timeout = context.Args.GetValue<ArgType::Timeout>(WSLC_STOP_TIMEOUT_DEFAULT);
+
+    auto& session = context.Data.Get<Data::Session>();
+    ComposeService::Restart(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), timeout, context.CreateCancelEvent());
+}
+
 void UpCompose(CLIExecutionContext& context)
 {
     auto& session = context.Data.Get<Data::Session>();

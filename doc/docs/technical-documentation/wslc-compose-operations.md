@@ -86,17 +86,21 @@ The supported document input contains exactly one document.
 | `Stop` | Documents or project key | Stop discovered containers with their configured default signal and the supplied per-container timeout, accepting containers that are already stopped. |
 | `Kill` | Documents or project key | Send the supplied signal to discovered containers that are running. Results contain only the signaled containers. |
 | `Remove` | Documents or project key | Remove stopped project containers, retaining running containers. |
+| `Restart` | Documents or project key | Restart discovered containers with their configured default signal and the supplied per-container timeout, or each container's configured stop timeout for `WSLC_STOP_TIMEOUT_DEFAULT`. Stopped containers are started. |
 
 `Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
-`LONG_MAX`. `Kill` requires `WSLCComposeActionOptionsTypeKill`. All other actions
-require `WSLCComposeActionOptionsTypeNone`.
-`Start`, `Attach`, `Kill`, and explicit `Stop` requests fail with `ERROR_NOT_FOUND`
-when no containers match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an
-empty project succeeds under the same project lock as discovery and stopping.
+`LONG_MAX`. `Restart` requires `WSLCComposeActionOptionsTypeRestart`. `Kill` requires
+`WSLCComposeActionOptionsTypeKill`. All other actions require
+`WSLCComposeActionOptionsTypeNone`.
+`Start`, `Attach`, `Kill`, `Restart`, and explicit `Stop` requests fail with
+`ERROR_NOT_FOUND` when no containers match. Cancellation cleanup sets
+`Stop.AllowEmptyProject` so an empty project succeeds under the same project
+lock as discovery and stopping.
 `Kill` succeeds with an empty result when containers match but none are running.
-`Stop` and `Kill` attempt the remaining containers after a container failure and
-retain the first such failure and its error details. Cancellation can interrupt
-the loop; for `Stop` it does not replace an earlier stop failure.
+`Stop`, `Kill`, and `Restart` attempt the remaining containers after a
+container failure and retain the first such failure and its error details.
+Cancellation can interrupt the loop; for `Stop` it does not replace an earlier
+stop failure.
 Progress observer failures do not interrupt execution.
 
 Execution holds a per-project lock from discovery through final observation.

@@ -265,7 +265,7 @@ class WSLCCLICommandUnitTests
         auto cmd = ComposeCommand(L"root");
         const auto& subcommands = cmd.GetCommands();
 
-        VERIFY_ARE_EQUAL(10u, subcommands.size());
+        VERIFY_ARE_EQUAL(11u, subcommands.size());
         VERIFY_ARE_EQUAL(ComposeAttachCommand::CommandName, subcommands[0]->Name());
         VERIFY_ARE_EQUAL(ComposeCreateCommand::CommandName, subcommands[1]->Name());
         VERIFY_ARE_EQUAL(ComposeKillCommand::CommandName, subcommands[2]->Name());
@@ -273,19 +273,22 @@ class WSLCCLICommandUnitTests
         VERIFY_ARE_EQUAL(ComposeLogsCommand::CommandName, subcommands[4]->Name());
         VERIFY_ARE_EQUAL(ComposePsCommand::CommandName, subcommands[5]->Name());
         VERIFY_ARE_EQUAL(ComposeRemoveCommand::CommandName, subcommands[6]->Name());
-        VERIFY_ARE_EQUAL(ComposeStartCommand::CommandName, subcommands[7]->Name());
-        VERIFY_ARE_EQUAL(ComposeStopCommand::CommandName, subcommands[8]->Name());
-        VERIFY_ARE_EQUAL(ComposeUpCommand::CommandName, subcommands[9]->Name());
+        VERIFY_ARE_EQUAL(ComposeRestartCommand::CommandName, subcommands[7]->Name());
+        VERIFY_ARE_EQUAL(ComposeStartCommand::CommandName, subcommands[8]->Name());
+        VERIFY_ARE_EQUAL(ComposeStopCommand::CommandName, subcommands[9]->Name());
+        VERIFY_ARE_EQUAL(ComposeUpCommand::CommandName, subcommands[10]->Name());
 
         VERIFY_IS_TRUE(subcommands[0]->GetArguments().empty());
         VERIFY_IS_TRUE(subcommands[1]->GetArguments().empty());
         VERIFY_ARE_EQUAL(1u, subcommands[2]->GetArguments().size());
         VERIFY_ARE_EQUAL(ArgType::Signal, subcommands[2]->GetArguments()[0].Type());
         VERIFY_IS_TRUE(subcommands[6]->GetArguments().empty());
-        VERIFY_IS_TRUE(subcommands[7]->GetArguments().empty());
-        VERIFY_ARE_EQUAL(1u, subcommands[8]->GetArguments().size());
-        VERIFY_ARE_EQUAL(ArgType::Time, subcommands[8]->GetArguments()[0].Type());
-        VERIFY_IS_TRUE(subcommands[9]->GetArguments().empty());
+        VERIFY_ARE_EQUAL(1u, subcommands[7]->GetArguments().size());
+        VERIFY_ARE_EQUAL(ArgType::Timeout, subcommands[7]->GetArguments()[0].Type());
+        VERIFY_IS_TRUE(subcommands[8]->GetArguments().empty());
+        VERIFY_ARE_EQUAL(1u, subcommands[9]->GetArguments().size());
+        VERIFY_ARE_EQUAL(ArgType::Time, subcommands[9]->GetArguments()[0].Type());
+        VERIFY_IS_TRUE(subcommands[10]->GetArguments().empty());
         VERIFY_ARE_EQUAL(2u, subcommands[6]->Aliases().size());
         VERIFY_ARE_EQUAL(std::wstring_view{L"delete"}, subcommands[6]->Aliases()[0]);
         VERIFY_ARE_EQUAL(std::wstring_view{L"rm"}, subcommands[6]->Aliases()[1]);

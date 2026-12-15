@@ -272,6 +272,8 @@ ComposeObservationRequest ComposeObservationRequest::ForAction(WSLCComposeAction
     case WSLCComposeActionAttach:
     case WSLCComposeActionStop:
     case WSLCComposeActionRemove:
+    case WSLCComposeActionKill:
+    case WSLCComposeActionRestart:
         result.Scope = ComposeObservationScope::Containers;
         break;
     case WSLCComposeActionValidate:

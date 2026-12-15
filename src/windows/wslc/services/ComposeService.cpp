@@ -290,6 +290,13 @@ namespace {
         return options;
     }
 
+    WSLCComposeActionOptions RestartActionOptions(const WSLCComposeRestartOptions& restartOptions)
+    {
+        WSLCComposeActionOptions options{.Type = WSLCComposeActionOptionsTypeRestart};
+        options.Value.Restart = restartOptions;
+        return options;
+    }
+
     int AttachContainers(const ComposeOperationResult& result, HANDLE cancelEvent)
     {
         THROW_HR_IF(E_UNEXPECTED, result.callback == nullptr);
@@ -598,6 +605,12 @@ int ComposeService::Logs(models::Session& session, const std::vector<models::Con
         common::io::MultiHandleWait::CancelOnCompleted | common::io::MultiHandleWait::NeedNotComplete);
 
     return io.Run({}) ? 0 : HRESULT_FROM_WIN32(ERROR_CANCELLED);
+}
+
+void ComposeService::Restart(Terminal& terminal, models::Session& session, const models::ComposeProject& project, LONG timeout, HANDLE cancelEvent)
+{
+    const auto options = RestartActionOptions({.TimeoutSeconds = timeout});
+    Execute(terminal, session, project, WSLCComposeActionRestart, cancelEvent, options);
 }
 
 } // namespace wsl::windows::wslc::services

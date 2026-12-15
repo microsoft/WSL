@@ -426,6 +426,7 @@ public:
     HRESULT StartImpl(WSLCContainerStartFlags Flags, const WSLCProcessStartOptions* StartOptions, IWSLCProcess** Process = nullptr);
     HRESULT StopImpl(WSLCSignal Signal, LONG TimeoutSeconds);
     HRESULT KillImpl(WSLCSignal Signal);
+    HRESULT RestartImpl(WSLCSignal Signal, LONG TimeoutSeconds);
     HRESULT DeleteImpl(WSLCDeleteFlags Flags);
     // S_FALSE means the container is ineligible for pruning.
     HRESULT TryPruneImpl();

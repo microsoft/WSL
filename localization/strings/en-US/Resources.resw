@@ -2752,6 +2752,9 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   <data name="WSLCCLI_ComposeProgressStarting" xml:space="preserve">
     <value>Starting</value>
   </data>
+  <data name="WSLCCLI_ComposeProgressRestarting" xml:space="preserve">
+    <value>Restarting</value>
+  </data>
   <data name="WSLCCLI_ComposeResourceContainer" xml:space="preserve">
     <value>Container</value>
   </data>
@@ -2817,6 +2820,12 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   <data name="WSLCCLI_ComposePsLongDesc" xml:space="preserve">
     <value>List the containers in a compose session. Only running containers are shown unless --all is specified.</value>
     <comment>{Locked="--all "}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="WSLCCLI_ComposeRestartDesc" xml:space="preserve">
+    <value>Restart a compose session.</value>
+  </data>
+  <data name="WSLCCLI_ComposeRestartLongDesc" xml:space="preserve">
+    <value>Restart all containers in a compose session.</value>
   </data>
   <data name="WSLCCLI_ComposeServicesArgDescription" xml:space="preserve">
     <value>Display services</value>

@@ -81,6 +81,12 @@ private:
         const ComposeCancellation& cancellation,
         const ComposeProgressReporter& progressReporter,
         std::optional<wsl::windows::common::Error>& primaryError);
+    static void Restart(
+        const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
+        LONG timeout,
+        const ComposeCancellation& cancellation,
+        const ComposeProgressReporter& progressReporter,
+        std::optional<wsl::windows::common::Error>& primaryError);
 
     WSLCSession& m_session;
     std::mutex m_projectLocksLock;
