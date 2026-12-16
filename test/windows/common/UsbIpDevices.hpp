@@ -34,13 +34,28 @@ consteval auto Configuration(uint8_t interfaces, const std::array<uint8_t, Size>
 }
 
 inline constexpr auto c_serialConfiguration = Configuration(
-    2, std::to_array<uint8_t>({9,    4, 0,    0, 1,    0x02, 0x02, 0, 0,  5, 0x24, 0, 0x10, 0x01, 5,  0x24, 1, 0, 1, 4,
-                               0x24, 2, 0x02, 5, 0x24, 6,    0,    1, 7,  5, 0x81, 3, 16,   0,    16, 9,    4, 1, 0, 2,
-                               0x0a, 0, 0,    0, 7,    5,    0x02, 2, 64, 0, 0,    7, 5,    0x82, 2,  64,   0, 0}));
+    2,
+    std::to_array<uint8_t>({
+        9, 4,    0,    0,    1,    0x02, 0x02, 0, 0, // Interface 0: CDC ACM control
+        5, 0x24, 0,    0x10, 0x01,                   // CDC header: version 1.10
+        5, 0x24, 1,    0,    1,                      // Call management: no capabilities, data interface 1
+        4, 0x24, 2,    0x02,                         // ACM: line coding and control line state
+        5, 0x24, 6,    0,    1,                      // Union: control interface 0, data interface 1
+        7, 5,    0x81, 3,    16,   0,    16,         // Endpoint 1: interrupt IN, 16 bytes every 16 ms
 
-inline constexpr auto c_audioConfiguration =
-    Configuration(1, std::to_array<uint8_t>({9, 4, 0, 0, 0, 0x01, 0x01, 0, 0, 8, 0x24, 1,    0, 1, 29, 0, 0, 12, 0x24,
-                                             2, 1, 1, 2, 0, 1,    0,    0, 0, 0, 9,    0x24, 3, 2, 1,  3, 0, 1,  0}));
+        9, 4,    1,    0,    2,    0x0a, 0,    0, 0, // Interface 1: CDC data
+        7, 5,    0x02, 2,    64,   0,    0,          // Endpoint 2: bulk OUT, 64-byte packets
+        7, 5,    0x82, 2,    64,   0,    0,          // Endpoint 2: bulk IN, 64-byte packets
+    }));
+
+inline constexpr auto c_audioConfiguration = Configuration(
+    1,
+    std::to_array<uint8_t>({
+        9,  4,    0, 0, 0, 0x01, 0x01, 0, 0,          // Interface 0: AudioControl
+        8,  0x24, 1, 0, 1, 29,   0,    0,             // AudioControl header: version 1.00, 29 class-specific bytes, no streams
+        12, 0x24, 2, 1, 1, 2,    0,    1, 0, 0, 0, 0, // Input terminal 1: mono microphone
+        9,  0x24, 3, 2, 1, 3,    0,    1, 0,          // Output terminal 2: speaker fed by terminal 1
+    }));
 
 struct Profile
 {
