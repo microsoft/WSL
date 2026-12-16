@@ -15,6 +15,6 @@ When DNS tunneling is enabled, `gns` is also responsible for replying to DNS req
 
 ## WSLC container networking
 
-WSLC's session VM receives its interface MTU through GNS, based on the minimum MTU of connected host interfaces. GNS writes Docker's default bridge MTU to match `eth0` after applying the host-derived interface MTU. Docker reads this value when it starts; subsequent guest MTU changes do not automatically update the daemon configuration.
+WSLC's session VM receives its interface MTU through GNS, based on the minimum MTU of connected host interfaces. GNS writes Docker's default bridge MTU to match `eth0` after applying the host-derived interface MTU. Docker reads this value when it starts. GNS updates the daemon configuration for later guest MTU changes, but a running daemon must be restarted to apply a change to the existing default bridge.
 
 See `src/linux/init/GnsEngine.cpp` and `src/windows/common/GnsChannel.cpp`
