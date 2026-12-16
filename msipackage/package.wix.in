@@ -874,8 +874,8 @@
             <Custom Action="UnregisterLspCategories" Before="RemoveRegistryValues" Condition='(REMOVE~="ALL") and (not UPGRADINGPRODUCTCODE) and (not SKIPLSP = 1)' />
 
             <?if "${WSL_BUILD_WSL_SETTINGS}" = "true" ?>
-                <!-- This needs to run before the registry is written because this action calculates registry key names and values -->
-                <Custom Action="CalculateWslSettingsProtocolIds" Before="WriteRegistryValues" Condition='(not REMOVE~="ALL")' />
+                <!-- RemoveRegistryValues runs before WriteRegistryValues, so calculating the registry key names and values here covers both actions. -->
+                <Custom Action="CalculateWslSettingsProtocolIds" Before="RemoveRegistryValues" />
             <?endif?>
 
             <Custom Action="FinalizeInstall" After="PublishFeatures"/>

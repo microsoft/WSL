@@ -197,24 +197,22 @@ function(wslc_add_image _target_name)
     endif()
     list(APPEND _build_options -f "${_dockerfile_path}")
 
-    # Track the effective build command as an input. file(GENERATE) preserves
-    # the timestamp when content is unchanged, so only option changes make the
-    # custom command out of date.
+    # Track source paths because timestamp checks miss deleted files and
+    # newly added files that were last modified before the tar was created.
+    # file(GENERATE) preserves the timestamp when the signature is unchanged.
     set(_build_signature_file "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${_target_name}-$<CONFIG>.wslc-options")
-    string(JOIN "\n" _build_signature ${_build_options} "${_context_path}")
+    string(JOIN "\n" _build_signature ${_build_options} "${_context_path}" ${_resolved_sources})
     file(GENERATE OUTPUT "${_build_signature_file}" CONTENT "${_build_signature}\n")
 
     set(_prune_command "")
     set(_prune_comment "")
     if(WSLC_PRUNE_AFTER_BUILD)
         if(WSLC_TREAT_PRUNE_FAILURE_AS_ERROR)
-            set(_prune_command COMMAND "${WSLC_CLI_PATH}" image prune)
+            set(_prune_command COMMAND "${WSLC_CLI_PATH}" image prune --force)
         else()
             set(_prune_wrapper "${CMAKE_CURRENT_BINARY_DIR}/wslc_prune_ignore_failure.cmake")
-            if(NOT EXISTS "${_prune_wrapper}")
-                file(WRITE "${_prune_wrapper}"
-                    "execute_process(COMMAND \"\${WSLC}\" image prune)\n")
-            endif()
+            file(WRITE "${_prune_wrapper}"
+                "execute_process(COMMAND \"\${WSLC}\" image prune --force)\n")
             set(_prune_command COMMAND "${CMAKE_COMMAND}" "-DWSLC=${WSLC_CLI_PATH}" -P "${_prune_wrapper}")
         endif()
         set(_prune_comment ", and pruning dangling images")

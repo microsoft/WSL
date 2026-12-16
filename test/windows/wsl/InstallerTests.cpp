@@ -1596,7 +1596,37 @@ class InstallerTests
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
         VerifyWslSettingsProtocolAssociationExistsWithRetry();
 
+        const auto applications = OpenKey(HKEY_LOCAL_MACHINE, L"Software\\RegisteredApplications", KEY_READ);
+        const auto executable = std::format(L"\"{}\"", (m_installedPath / L"wslsettings\\wslsettings.exe").native());
+        std::wstring appId;
+        std::wstring associationsKey;
+        std::wstring commandKey;
+        for (const auto& [name, capabilities] : EnumStringValues(applications.get()))
+        {
+            associationsKey = capabilities + L"\\UrlAssociations";
+            const auto progId = ReadOptionalString(HKEY_LOCAL_MACHINE, associationsKey.c_str(), L"wsl-settings");
+            if (!progId)
+            {
+                continue;
+            }
+
+            commandKey = std::format(L"Software\\Classes\\{}\\shell\\open\\command", *progId);
+            const auto command = ReadOptionalString(HKEY_LOCAL_MACHINE, commandKey.c_str(), nullptr);
+            if (command && command->starts_with(executable))
+            {
+                appId = name;
+                break;
+            }
+        }
+
+        VERIFY_IS_FALSE(appId.empty());
+
         UninstallMsi();
+        auto reinstall = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { InstallMsi(); });
+        VERIFY_IS_FALSE(ReadOptionalString(applications.get(), nullptr, appId.c_str()).has_value());
+        VERIFY_IS_FALSE(ReadOptionalString(HKEY_LOCAL_MACHINE, associationsKey.c_str(), L"wsl-settings").has_value());
+        VERIFY_IS_FALSE(ReadOptionalString(HKEY_LOCAL_MACHINE, commandKey.c_str(), nullptr).has_value());
+
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
 
         wil::com_ptr<IEnumAssocHandlers> enumAssocHandlers;
@@ -1610,7 +1640,7 @@ class InstallerTests
             VERIFY_IS_FALSE(WslSettingsProtocolAssociationExists());
         }
 
-        InstallMsi();
+        reinstall.reset();
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
         VerifyWslSettingsProtocolAssociationExistsWithRetry();
     }
