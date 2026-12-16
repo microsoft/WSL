@@ -1133,8 +1133,14 @@ int WriteFileAtomic(const std::filesystem::path& Path, const gsl::span<gsl::byte
 
     const auto name = Path.filename();
     struct stat existingStat{};
-    const bool preserveMetadata =
-        fstatat(directory.get(), name.c_str(), &existingStat, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(existingStat.st_mode);
+    const auto statResult = fstatat(directory.get(), name.c_str(), &existingStat, AT_SYMLINK_NOFOLLOW);
+    if (statResult == 0 && S_ISLNK(existingStat.st_mode))
+    {
+        // Replacing a symlink would write the contents read through it into a new
+        // file at the link path, potentially with broader permissions.
+        return ELOOP;
+    }
+    const bool preserveMetadata = statResult == 0 && S_ISREG(existingStat.st_mode);
     if (preserveMetadata)
     {
         Permissions = existingStat.st_mode & 07777;
