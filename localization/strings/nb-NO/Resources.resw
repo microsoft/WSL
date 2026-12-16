@@ -144,7 +144,7 @@
     <value>Med Windows-undersystem for Linux kan utviklere kjøre et GNU/Linux-miljø – inkludert de fleste kommandolinjeverktøy, verktøy og programmer – direkte på Windows, uendret, uten kostnadene ved en tradisjonell virtuell maskin eller konfigurasjon av dobbeltoppstart.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Kan ikke koble fra disken: {}. Hvis du vil ha mer informasjon, kan du kjøre dmesg i WSL2.
+    <value>Disken kunne ikke kobles fra: Linux-feil {}. Hvis du vil ha mer informasjon, kan du kjøre «dmesg» i WSL2.
 Hvis du vil tvinge WSL2 til å stoppe og koble fra disken, kjører du wsl.exe {}.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
@@ -171,9 +171,9 @@ Kjør wsl.exe {} {} for å koble fra disken.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Disken ble koblet til, men kan ikke monteres: {}.
-Hvis du vil ha mer informasjon, kan du kjøre dmesg i WSL2.
-Kjør wsl.exe {} {} for å koble fra disken.</value>
+    <value>Disken ble koblet til, men kunne ikke monteres: Linux-feil {}.
+Hvis du vil ha mer informasjon, kjører du «dmesg» i WSL2.
+Hvis du vil koble fra disken, kjører du «wsl.exe {} {}».</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -911,6 +911,14 @@ Hvis du vil ha mer informasjon om Admin Protection, kan du gå til https://aka.m
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>Kan ikke opprette virtuelt nettverk med adresseområde: {}, opprettet nytt nettverk med området: {}, {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>Lagrede WSL NAT-nettverksinnstillinger (område: {}, gateway: {}) er ugyldige. WSL prøver å velge et nytt nettverksområde.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Den lagrede WSL NAT-IP-adressen {} er ugyldig for det lagrede nettverksområdet {}. WSL prøver å tilordne en ny adresse.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">

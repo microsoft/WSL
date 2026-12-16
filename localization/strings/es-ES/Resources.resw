@@ -144,8 +144,8 @@
     <value>El subsistema de Windows para Linux permite a los desarrolladores ejecutar un entorno GNU/Linux, que incluye la mayoría de las herramientas, utilidades y aplicaciones de la línea de comandos, directamente en Windows, sin modificar, sin la sobrecarga de una máquina virtual tradicional o una instalación de arranque dual.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>El disco no se pudo desasociar: {}. Para obtener más detalles, ejecute 'dmesg' dentro de WSL2.
-Para forzar que WSL2 detenga y desasocia el disco, ejecute 'wsl.exe {}'.</value>
+    <value>No se pudo desasociar el disco: error de Linux {}. Para obtener más información, ejecute "dmesg" dentro de WSL2.
+Para forzar la detención de WSL2 y desasociar el disco, ejecute "wsl.exe {}".</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,9 +171,9 @@ Para desmontar y desasociar el disco, ejecute 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>El disco se conectó, pero no se pudo montar: {}.
-Para obtener más detalles, ejecute 'dmesg' dentro de WSL2.
-Para desasociar el disco, ejecute 'wsl.exe {} {}'.</value>
+    <value>El disco se ha conectado, pero no se ha podido montar: error de Linux {}.
+Para obtener más información, ejecuta "dmesg" en WSL2.
+Para desconectar el disco, ejecuta "wsl.exe {} {}".</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -917,6 +917,14 @@ Para obtener más información sobre Admin Protection, visite https://aka.ms/apd
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>No se pudo crear la red virtual con el intervalo de direcciones "{}", se creó una nueva red con el intervalo "{}", {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>La configuración de red NAT de WSL guardada (intervalo: "{}", puerta de enlace: "{}") no es válida. WSL intentará seleccionar un nuevo intervalo de redes.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>La dirección IP NAT de WSL guardada "{}" no es válida para el intervalo de red "{}" guardado. WSL intentará asignar una nueva dirección.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">

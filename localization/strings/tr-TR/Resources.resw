@@ -144,8 +144,8 @@
     <value>Windows Subsystem for Linux, geliştiricilerin bir GNU/Linux ortamını -- çoğu komut satırı aracı, yardımcı program ve uygulama dahil -- doğrudan Windows üzerinde, değiştirilmeden, geleneksel bir sanal makine veya çift önyükleme kurulumunun ek yükü olmadan çalıştırmasını sağlar.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Disk ayrılamadı: {}. Daha fazla ayrıntı için lütfen WSL2 içinde 'dmesg' çalıştırın.
-WSL2'yi diski durdurmaya ve ayırmaya zorlamak için 'wsl.exe {}' çalıştırın.</value>
+    <value>Disk ayrılamadı: Linux hatası {}. Daha fazla ayrıntı için lütfen WSL2 içinde 'dmesg' komutunu çalıştırın.
+WSL2’yi durmaya zorlamak ve diski ayırmak için 'wsl.exe {}' komutunu çalıştırın.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,9 +171,9 @@ Diski çıkarıp ayırmak için '{} {}' wsl.exe çalıştırın.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Disk eklendi ancak bağlanamadı: {}.
-Daha fazla ayrıntı için WSL2 içinde 'dmesg' çalıştırın.
-Diski ayırmak için '{} {}' wsl.exe çalıştırın.</value>
+    <value>Disk takıldı ancak bağlanamadı: Linux hatası {}.
+Daha fazla ayrıntı için WSL2 içinde 'dmesg' komutunu çalıştırın.
+Diski ayırmak için 'wsl.exe {} {}' komutunu çalıştırın.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -911,6 +911,14 @@ Admin Protection hakkında daha fazla bilgi için lütfen https://aka.ms/apdevgu
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>Adres aralığı '{}' olan sanal ağ oluşturulamadı, şu aralıkla yeni ağ oluşturuldu: '{}', {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>Kaydedilen WSL NAT ağ ayarları (aralık: '{}', ağ geçidi: '{}') geçersiz. WSL, yeni bir ağ aralığı seçmeye çalışacak.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Kaydedilen '{}' WSL NAT IP adresi, kaydedilen '{}' ağ aralığı için geçersiz. WSL yeni bir adres atamaya çalışacak.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">
