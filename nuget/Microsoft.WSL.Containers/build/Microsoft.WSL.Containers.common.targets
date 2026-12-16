@@ -118,7 +118,8 @@
             <_WslcBuildSignature Include="NoCache=$(_WslcNoCache)" />
             <_WslcBuildSignature Include="BuildArg=%(_WslcBuildArgItems.Identity)" />
             <_WslcBuildSignature Include="Label=%(_WslcLabelItems.Identity)" />
-            <!-- MSBuild sorts each glob. Track membership too: timestamps miss deletions and backdated additions. -->
+            <!-- Track source paths because timestamp checks miss deleted files and
+                 newly added files that were last modified before the tar was created. -->
             <_WslcBuildSignature Include="@(_WslcSourceFiles->'Source=%(Identity)')" />
         </ItemGroup>
 

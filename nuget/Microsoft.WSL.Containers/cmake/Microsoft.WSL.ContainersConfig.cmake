@@ -197,8 +197,9 @@ function(wslc_add_image _target_name)
     endif()
     list(APPEND _build_options -f "${_dockerfile_path}")
 
-    # Include the sorted glob results so deletions and backdated additions invalidate
-    # the tar. file(GENERATE) preserves the timestamp when the signature is unchanged.
+    # Track source paths because timestamp checks miss deleted files and
+    # newly added files that were last modified before the tar was created.
+    # file(GENERATE) preserves the timestamp when the signature is unchanged.
     set(_build_signature_file "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${_target_name}-$<CONFIG>.wslc-options")
     string(JOIN "\n" _build_signature ${_build_options} "${_context_path}" ${_resolved_sources})
     file(GENERATE OUTPUT "${_build_signature_file}" CONTENT "${_build_signature}\n")
