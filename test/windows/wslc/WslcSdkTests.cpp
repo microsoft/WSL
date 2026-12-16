@@ -2527,6 +2527,86 @@ class WslcSdkTests
         }
     }
 
+    WSLC_TEST_METHOD(ProcessUser)
+    {
+        // Unit: setting and clearing a user returns S_OK.
+        {
+            WslcProcessSettings procSettings;
+            VERIFY_SUCCEEDED(WslcInitProcessSettings(&procSettings));
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsUser(&procSettings, "nobody"));
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsUser(&procSettings, nullptr));
+        }
+
+        // Negative: null processSettings must fail.
+        VERIFY_ARE_EQUAL(WslcSetProcessSettingsUser(nullptr, "nobody"), E_POINTER);
+
+        // Functional: without a user, the init process runs as the image's default user.
+        {
+            auto output = RunContainerAndCapture(m_defaultSession, "debian:latest", {"/usr/bin/id", "-un"});
+            VERIFY_ARE_EQUAL(output.stdoutOutput, "root\n");
+        }
+
+        // Functional: the init process runs as a user name from the image.
+        {
+            WslcProcessSettings procSettings;
+            VERIFY_SUCCEEDED(WslcInitProcessSettings(&procSettings));
+            const char* argv[] = {"/usr/bin/id", "-un"};
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsCmdLine(&procSettings, argv, ARRAYSIZE(argv)));
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsUser(&procSettings, "nobody"));
+
+            WslcContainerSettings containerSettings;
+            VERIFY_SUCCEEDED(WslcInitContainerSettings("debian:latest", &containerSettings));
+            VERIFY_SUCCEEDED(WslcSetContainerSettingsInitProcess(&containerSettings, &procSettings));
+
+            auto output = RunContainerAndCapture(m_defaultSession, containerSettings);
+            VERIFY_ARE_EQUAL(output.stdoutOutput, "nobody\n");
+        }
+
+        // Functional: the init process runs as a numeric uid:gid that is not in the image.
+        {
+            WslcProcessSettings procSettings;
+            VERIFY_SUCCEEDED(WslcInitProcessSettings(&procSettings));
+            const char* argv[] = {"/bin/sh", "-c", "echo $(id -u):$(id -g)"};
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsCmdLine(&procSettings, argv, ARRAYSIZE(argv)));
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsUser(&procSettings, "1234:5678"));
+
+            WslcContainerSettings containerSettings;
+            VERIFY_SUCCEEDED(WslcInitContainerSettings("debian:latest", &containerSettings));
+            VERIFY_SUCCEEDED(WslcSetContainerSettingsInitProcess(&containerSettings, &procSettings));
+
+            auto output = RunContainerAndCapture(m_defaultSession, containerSettings);
+            VERIFY_ARE_EQUAL(output.stdoutOutput, "1234:5678\n");
+        }
+
+        // Functional: an exec'd process runs as its own user, independent of the init process.
+        {
+            WslcProcessSettings initProcSettings;
+            VERIFY_SUCCEEDED(WslcInitProcessSettings(&initProcSettings));
+            const char* initArgv[] = {"/bin/sleep", "99"};
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsCmdLine(&initProcSettings, initArgv, ARRAYSIZE(initArgv)));
+
+            WslcContainerSettings containerSettings;
+            VERIFY_SUCCEEDED(WslcInitContainerSettings("debian:latest", &containerSettings));
+            VERIFY_SUCCEEDED(WslcSetContainerSettingsInitProcess(&containerSettings, &initProcSettings));
+
+            UniqueContainer container;
+            VERIFY_SUCCEEDED(WslcCreateContainer(m_defaultSession, &containerSettings, &container, nullptr));
+            VERIFY_SUCCEEDED(WslcStartContainer(container.get(), WSLC_CONTAINER_START_FLAG_NONE, nullptr));
+
+            WslcProcessSettings execProcSettings;
+            VERIFY_SUCCEEDED(WslcInitProcessSettings(&execProcSettings));
+            const char* execArgv[] = {"/usr/bin/id", "-u"};
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsCmdLine(&execProcSettings, execArgv, ARRAYSIZE(execArgv)));
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsUser(&execProcSettings, "1234"));
+
+            UniqueProcess execProcess;
+            VERIFY_SUCCEEDED(WslcCreateContainerProcess(container.get(), &execProcSettings, &execProcess, nullptr));
+
+            auto output = WaitForProcessOutput(execProcess.get());
+            VERIFY_ARE_EQUAL(output.stdoutOutput, "1234\n");
+        }
+    }
+
     WSLC_TEST_METHOD(GetVersion)
     {
         // Positive: returns S_OK and fills in a non-zero version.

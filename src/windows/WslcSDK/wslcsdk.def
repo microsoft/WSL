@@ -75,6 +75,7 @@ WslcSetProcessSettingsCallbacks
 WslcSetProcessSettingsWorkingDirectory
 WslcSetProcessSettingsCmdLine
 WslcSetProcessSettingsEnvVariables
+WslcSetProcessSettingsUser
 WslcSetProcessSettingsFlags
 WslcGetProcessPid
 WslcGetProcessExitEvent
