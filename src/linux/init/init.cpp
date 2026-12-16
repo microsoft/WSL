@@ -3537,7 +3537,7 @@ unsigned int StartGns(int Argc, char** Argv)
 {
     constexpr auto* Usage =
         "Usage: gns [" LX_INIT_GNS_SOCKET_ARG " fd] [" LX_INIT_GNS_DNS_SOCKET_ARG " fd] [" LX_INIT_GNS_ADAPTER_ARG
-        " guid] [" LX_INIT_GNS_MESSAGE_TYPE_ARG " int] [" LX_INIT_GNS_DNS_TUNNELING_IP " ip]\n";
+        " guid] [" LX_INIT_GNS_MESSAGE_TYPE_ARG " int] [" LX_INIT_GNS_DNS_TUNNELING_IP " ip] [" LX_INIT_GNS_WSLC_ARG "]\n";
 
     UtilSetThreadName("GNS");
 
@@ -3549,6 +3549,7 @@ unsigned int StartGns(int Argc, char** Argv)
     std::optional<GUID> AdapterId;
     std::optional<LX_MESSAGE_TYPE> MessageType;
     std::string DnsTunnelingIp;
+    bool Wslc = false;
     wil::unique_fd Socket;
 
     ArgumentParser parser(Argc, Argv);
@@ -3557,6 +3558,7 @@ unsigned int StartGns(int Argc, char** Argv)
     parser.AddArgument(AdapterId, LX_INIT_GNS_ADAPTER_ARG);
     parser.AddArgument(Integer{MessageType}, LX_INIT_GNS_MESSAGE_TYPE_ARG);
     parser.AddArgument(DnsTunnelingIp, LX_INIT_GNS_DNS_TUNNELING_IP);
+    parser.AddArgument(Wslc, LX_INIT_GNS_WSLC_ARG);
 
     try
     {
@@ -3687,7 +3689,7 @@ unsigned int StartGns(int Argc, char** Argv)
 
     RoutingTable routingTable(RT_TABLE_MAIN);
     NetworkManager manager(routingTable);
-    GnsEngine engine(channel, readNotification, returnStatus, manager, DnsFd, DnsTunnelingIp);
+    GnsEngine engine(channel, readNotification, returnStatus, manager, DnsFd, DnsTunnelingIp, Wslc);
 
     engine.run();
 

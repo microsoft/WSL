@@ -222,6 +222,7 @@ Abstract:
 #define LX_INIT_GNS_DNS_SOCKET_ARG "--dns_socket"
 #define LX_INIT_GNS_DNS_TUNNELING_IP "--dns_tunneling_ip"
 #define LX_INIT_GNS_MESSAGE_TYPE_ARG "--msg_type"
+#define LX_INIT_GNS_WSLC_ARG "--wslc"
 
 //
 // Plan9 arguments

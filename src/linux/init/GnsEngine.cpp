@@ -32,8 +32,9 @@ GnsEngine::GnsEngine(
     const StatusRoutine& statusRoutine,
     NetworkManager& manager,
     std::optional<int> dnsTunnelingFd,
-    const std::string& dnsTunnelingIpAddress) :
-    channel(channel), notificationRoutine(notificationRoutine), statusRoutine(statusRoutine), manager(manager)
+    const std::string& dnsTunnelingIpAddress,
+    bool wslc) :
+    channel(channel), notificationRoutine(notificationRoutine), statusRoutine(statusRoutine), manager(manager), m_wslc(wslc)
 {
     if (dnsTunnelingFd.has_value())
     {
@@ -353,7 +354,7 @@ void GnsEngine::ProcessLinkChange(Interface& interface, const wsl::shared::hns::
     {
         GNS_LOG_INFO("Setting MTU to {} on interfaceName {} ", link.NlMtu, interface.Name().c_str());
         interface.SetMtu(link.NlMtu);
-        if (interface.Name() == "eth0")
+        if (m_wslc && interface.Name() == "eth0")
         {
             SetDockerDaemonMtu(link.NlMtu);
         }
