@@ -145,7 +145,8 @@ try
     config["features"]["cdi"] = true;
 
     THROW_LAST_ERROR_IF(UtilMkdirPath("/etc/docker", 0755) < 0);
-    THROW_LAST_ERROR_IF(WriteFileAtomic(c_daemonConfigPath, config.dump(), 0644) < 0);
+    const auto result = WriteFileAtomic(c_daemonConfigPath, config.dump(), 0644);
+    THROW_ERRNO_IF(result != 0, result);
 }
 CATCH_LOG()
 
@@ -171,7 +172,8 @@ try
 
     config["mtu"] = NetworkMtu;
     THROW_LAST_ERROR_IF(UtilMkdirPath("/etc/docker", 0755) < 0);
-    THROW_LAST_ERROR_IF(WriteFileAtomic(c_daemonConfigPath, config.dump(), 0644) < 0);
+    const auto result = WriteFileAtomic(c_daemonConfigPath, config.dump(), 0644);
+    THROW_ERRNO_IF(result != 0, result);
 }
 CATCH_LOG()
 
