@@ -144,8 +144,8 @@
     <value>Windows Subsystem for Linux를 사용하면 개발자가 -- 대부분의 명령줄 도구, 유틸리티 및 응용 프로그램을 포함한 -- GNU/Linux 환경을 수정하지 않고 기존 가상 머신이나 이중 부팅 설정의 오버헤드 없이 Windows에서 직접 실행할 수 있습니다.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>디스크를 분리하지 못함: {}. 자세한 내용은 WSL2 내에서 'dmesg'를 실행하세요.
-WSL2가 강제로 디스크를 중지하고 분리하려면 'wsl.exe {}'을(를) 실행합니다.</value>
+    <value>디스크를 분리하지 못했습니다: Linux 오류 {}. 자세한 내용은 WSL2 내에서 'dmesg'를 실행하세요.
+WSL2를 강제로 중지하고 디스크를 분리하려면 'wsl.exe {}'을(를) 실행하세요.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,9 +171,9 @@ WSL2가 강제로 디스크를 중지하고 분리하려면 'wsl.exe {}'을(를)
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>디스크가 연결되었지만 탑재하지 못함: {}.
-자세한 내용은 WSL2 내에서 'dmesg'를 실행합니다.
-디스크를 분리하려면 'wsl.exe {} {}'을(를) 실행합니다.</value>
+    <value>디스크가 연결되었지만 탑재하지 못했습니다: Linux 오류 {}.
+자세한 내용은 WSL2 내에서 'dmesg'를 실행하세요.
+디스크를 분리하려면 'wsl.exe {} {}'을(를) 실행하세요.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -917,6 +917,14 @@ Admin Protection에 대해 자세히 알아보려면 https://aka.ms/apdevguide�
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>주소 범위가 '{}'인 가상 네트워크를 만들지 못했습니다. 범위가 '{}', {}인 새 네트워크를 만들었습니다.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>저장된 WSL NAT 네트워크 설정(범위: '{}', 게이트웨이: '{}')이 잘못되었습니다. WSL에서 새 네트워크 범위를 선택하려고 합니다.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>저장된 WSL NAT IP 주소 '{}'이(가) 저장된 네트워크 범위 '{}'에 적합하지 않습니다. WSL에서 새 주소를 할당하려고 시도합니다.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">

@@ -422,7 +422,7 @@ try
         }
     }
 }
-CATCH_LOG(); // Catch to avoid throwing from a destructor
+CATCH_LOG_RETURN(); // Catch to avoid throwing from a destructor
 
 bool COMServiceExecutionContext::CanCollectUserErrorMessage()
 {

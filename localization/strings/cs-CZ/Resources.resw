@@ -144,7 +144,7 @@
     <value>Subsystém Windows pro Linux umožňuje vývojářům spouštět prostředí GNU/Linux - včetně většiny nástrojů příkazového řádku, nástrojů a aplikací - přímo ve Windows, bez úprav, bez režie tradičního virtuálního počítače nebo nastavení duálního spouštění.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Odpojení disku se nezdařilo: {}. Pro více podrobností prosím spusťte 'dmesg' uvnitř WSL2.
+    <value>Odpojení disku se nezdařilo: chyba Linuxu {}. Pro více podrobností prosím spusťte 'dmesg' uvnitř WSL2.
 Chcete-li přinutit WSL2 zastavit a odpojit disk, spusťte 'wsl.exe {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
@@ -171,9 +171,9 @@ Pokud chcete disk odpojit a odpojit, spusťte příkaz wsl.exe {} {}.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Disk se připojil, ale nepovedlo se ho připojit: {}.
-Další podrobnosti získáte spuštěním příkazu dmesg v rámci WSL2.
-Pokud chcete disk odpojit, spusťte wsl.exe {} {}.</value>
+    <value>Disk byl připojen, ale nepodařilo se ho připojit k systému souborů: chyba Linuxu {}.
+Další podrobnosti získáte spuštěním příkazu „dmesg“ v prostředí WSL2.
+Disk odpojíte spuštěním příkazu „wsl.exe {} {}“.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -911,6 +911,14 @@ Další informace o Admin Protection najdete na https://aka.ms/apdevguide</value
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>Nepovedlo se vytvořit virtuální síť s rozsahem adres '{}', vytvořila se nová síť s rozsahem: '{}', {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>Uložené nastavení sítě NAT pro WSL (rozsah: '{}', brána: '{}') je neplatné. WSL se pokusí vybrat nový rozsah sítě.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Uložená IP adresa NAT WSL {} je pro uložený rozsah sítě {} neplatná. WSL se pokusí přiřadit novou adresu.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">

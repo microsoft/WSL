@@ -17,6 +17,8 @@ constexpr int c_epollWaitMaxEvents = 100;
 constexpr int c_maxUdpDnsBufferSize = 4096;
 // Maximum time to wait for a tunneled UDP DNS response
 constexpr auto c_udpRequestTimeout = std::chrono::seconds{60};
+// High-bit tag in epoll_event.data.u64 to distinguish TCP connection IDs from fixed listen/pipe fds
+constexpr uint64_t c_epollTcpConnectionTag = 1ULL << 63;
 // Max number of pending connections in the TCP listen queue
 constexpr int c_maxListenBacklog = 1000;
 
@@ -126,6 +128,11 @@ try
         m_udpRequests.erase(it);
     });
 
+    if (dnsBuffer.empty())
+    {
+        return;
+    }
+
     sockaddr_in& remoteAddr = it->second.m_remoteAddress;
 
     // Send DNS response buffer back to the Linux DNS client
@@ -159,6 +166,16 @@ try
         return;
     }
 
+    // An empty buffer signals a DNS resolution failure on the Windows side; close the TCP connection.
+    if (dnsBuffer.empty())
+    {
+        GNS_LOG_INFO("Closing TCP connection id: {} after DNS resolution failure", dnsClientIdentifier.DnsClientId);
+        m_tcpConnectionContexts.erase(it);
+        return;
+    }
+
+    auto removeConnectionOnError = wil::scope_exit([&] { m_tcpConnectionContexts.erase(it); });
+
     auto tcpConnection = it->second->m_tcpConnection.get();
 
     // Send DNS response buffer back to the Linux DNS client.
@@ -173,6 +190,8 @@ try
         int bytesSent = Syscall(send, tcpConnection, dnsBuffer.data() + totalBytesSent, bufferSize - totalBytesSent, MSG_NOSIGNAL);
         totalBytesSent += bytesSent;
     }
+
+    removeConnectionOnError.release();
 }
 CATCH_LOG()
 
@@ -188,24 +207,25 @@ try
     const auto connectionId = m_currentTcpConnectionId++;
 
     // Track the new connection
-    auto [it, _] = m_tcpConnectionContexts.emplace(
+    auto [it, inserted] = m_tcpConnectionContexts.emplace(
         connectionId, std::make_unique<DnsServer::TcpConnectionContext>(connectionId, std::move(connectionFd)));
+    THROW_UNEXPECTED_IF(!inserted);
     auto& localContext = it->second;
 
-    auto removeContextOnError = wil::scope_exit([&] { m_tcpConnectionContexts.erase(connectionId); });
+    auto removeContextOnError = wil::scope_exit([&] { m_tcpConnectionContexts.erase(it); });
 
     // Register the new connection with epoll. EPOLLIN is used to get epoll notifications
     // whenever there is new data on the TCP connection.
     epoll_event event{};
     event.events = EPOLLIN;
-    event.data.ptr = localContext.get();
+    event.data.u64 = c_epollTcpConnectionTag | connectionId;
     Syscall(epoll_ctl, m_epollFd.get(), EPOLL_CTL_ADD, localContext->m_tcpConnection.get(), &event);
 
     removeContextOnError.release();
 }
 CATCH_LOG();
 
-void DnsServer::HandleNewTcpData(TcpConnectionContext* context) noexcept
+void DnsServer::HandleNewTcpData(uint32_t connectionId) noexcept
 try
 {
     std::vector<gsl::byte> dnsRequest;
@@ -215,9 +235,17 @@ try
     {
         std::scoped_lock<std::mutex> lock{m_tcpLock};
 
+        auto it = m_tcpConnectionContexts.find(connectionId);
+        if (it == m_tcpConnectionContexts.end())
+        {
+            return;
+        }
+
+        auto* context = it->second.get();
+
         // In case of any failure reading data, close the connection and stop tracking it.
         // Note: Closing the connection automatically unregisters it from epoll.
-        auto removeConnectionOnError = wil::scope_exit([&] { m_tcpConnectionContexts.erase(context->m_connectionId); });
+        auto removeConnectionOnError = wil::scope_exit([&] { m_tcpConnectionContexts.erase(it); });
 
         // Read the remaining bytes of the current DNS request
         int bytesReceived = Syscall(
@@ -245,6 +273,11 @@ try
                 memcpy(&dnsRequestLength, context->m_currentDnsRequest.data(), c_byteCountTcpRequestLength);
                 // The request length is stored in network byte order
                 dnsRequestLength = ntohs(dnsRequestLength);
+                if (dnsRequestLength == 0)
+                {
+                    GNS_LOG_ERROR("Received 0-length TCP DNS request, closing TCP connection id: {}", context->m_connectionId);
+                    return;
+                }
 
                 context->m_currentDnsRequest.resize(c_byteCountTcpRequestLength + dnsRequestLength);
             }
@@ -346,8 +379,13 @@ void DnsServer::ServerLoop() noexcept
 
             for (size_t index = 0; index < numReadyEvents; index++)
             {
+                // Tagged TCP connection events must be checked before comparing data.fd, since data.fd aliases the low 32 bits.
+                if ((events[index].data.u64 & c_epollTcpConnectionTag) != 0)
+                {
+                    HandleNewTcpData(static_cast<uint32_t>(events[index].data.u64 & ~c_epollTcpConnectionTag));
+                }
                 // Notification for the shutdown pipe == the server needs to exit
-                if (events[index].data.fd == m_shutdownServerLoopPipe.read().get())
+                else if (events[index].data.fd == m_shutdownServerLoopPipe.read().get())
                 {
                     return;
                 }
@@ -360,11 +398,6 @@ void DnsServer::ServerLoop() noexcept
                 else if (events[index].data.fd == m_udpSocket.get())
                 {
                     HandleUdpDnsRequest();
-                }
-                // Other notifications == new data was received on one of the active TCP connections
-                else
-                {
-                    HandleNewTcpData(static_cast<TcpConnectionContext*>(events[index].data.ptr));
                 }
             }
         }

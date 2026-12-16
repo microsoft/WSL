@@ -1,6 +1,6 @@
 # Session leader
 
-A session leader is a linux process, which is forked from [init](init.md) after receiving a `LxInitMessageCreateSession` message (see `src/linux/init.cpp`)
+A session leader is a linux process, which is forked from [init](init.md) after receiving a `LxInitMessageCreateSession` message (see `src/linux/init/init.cpp`)
 
 ## Creating linux processes
 

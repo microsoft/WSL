@@ -44,7 +44,7 @@ try
         }
     }
 }
-CATCH_LOG()
+CATCH_LOG_RETURN()
 
 bool BuildImageCallback::IsCancelled() const
 {

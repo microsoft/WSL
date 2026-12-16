@@ -144,7 +144,7 @@
     <value>Подсистема Windows для Linux позволяет разработчикам запускать среду GNU/Linux (включая большинство программ командной строки, служебных программ и приложений) непосредственно в Windows без изменений, без накладных расходов традиционной виртуальной машины или настройки двойной загрузки.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Не удалось отключить диск: {}. Для получения дополнительных сведений запустите dmesg в WSL2.
+    <value>Не удалось отключить диск: ошибка Linux {}. Для получения дополнительных сведений выполните команду "dmesg" в WSL2.
 Чтобы принудительно остановить и отключить диск WSL2, выполните команду "wsl.exe {}".</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
@@ -171,9 +171,9 @@
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Диск был подключен, но подключить его не удалось: {}.
-Для получения дополнительных сведений выполните команду "dmesg" в WSL2.
-Чтобы отключить диск, выполните команду "wsl.exe {} {}".</value>
+    <value>Диск присоединен, но не удалось его подключить: ошибка Linux {}.
+Для получения дополнительных сведений запустите "dmesg" в WSL2.
+Чтобы отключить диск, запустите "wsl.exe {} {}".</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -918,6 +918,14 @@
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>Не удалось создать виртуальную сеть с диапазоном адресов "{}", создана новая сеть с диапазоном: "{}", {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>Сохраненные параметры сети NAT WSL (диапазон: "{}", шлюз: "{}") недопустимы. WSL попытается выбрать новый диапазон сети.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Сохраненный IP-адрес NAT WSL "{}" недопустим для сохраненного диапазона сети "{}". WSL попытается назначить новый адрес.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">

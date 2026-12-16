@@ -729,12 +729,12 @@ void ConsommeNetworking::UpdateMtu(std::optional<ULONG> mtu)
         return;
     }
 
-    m_networkMtu = mtu.value();
-
     hns::ModifyGuestEndpointSettingRequest<hns::NetworkInterface> notification{};
     notification.ResourceType = hns::GuestEndpointResourceType::Interface;
     notification.RequestType = hns::ModifyRequestType::Update;
     notification.Settings.Connected = true;
-    notification.Settings.NlMtu = m_networkMtu;
+    notification.Settings.NlMtu = mtu.value();
     m_gnsChannel.SendHnsNotification(ToJsonW(notification).c_str(), m_adapterId.value());
+
+    m_networkMtu = notification.Settings.NlMtu;
 }

@@ -41,7 +41,7 @@ def main(version: str, previous: str, max_message_lines: int, publish: bool, ass
             raise RuntimeError(f'Asset not found: {e}')
 
     if previous is None:
-        previous = get_previous_release(parse_tag(version))
+        previous = get_previous_release(parse_tag(version), github_token)
 
     current_ref = '<current-commit>' if use_current_ref else version
     print(f'Creating release notes for: {previous} -> {current_ref}', file=sys.stderr)
@@ -107,12 +107,18 @@ def parse_tag(tag: str) -> list:
 
     return tuple(int(e) for e in version)
 
-def get_previous_release(version: tuple) -> str:
-    response = requests.get('https://api.github.com/repos/Microsoft/WSL/releases');
+def get_previous_release(version: tuple, token: str | None = None) -> str:
+    headers = {'Accept': 'application/vnd.github+json',
+               'X-GitHub-Api-Version': '2022-11-28'}
+
+    if token is not None:
+        headers['Authorization'] = 'Bearer ' + token
+
+    response = requests.get('https://api.github.com/repos/Microsoft/WSL/releases', headers=headers)
     response.raise_for_status()
 
     # Find the most recent release with a lower version number than this one
-    versions = [parse_tag(e['tag_name']) for e in response.json()]
+    versions = [parse_tag(e['tag_name']) for e in response.json() if not e['draft']]
     previous_versions = [e for e in versions if e < version]
 
     if not previous_versions:

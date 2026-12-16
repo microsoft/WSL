@@ -690,8 +690,7 @@ int ListDistributionsHelper(_In_ ListOptions options)
 {
     // Handle invalid options.
     THROW_HR_IF(
-        WSL_E_INVALID_USAGE,
-        ((options.quiet && options.verbose) || (options.all && options.running)) || ((options.verbose || options.all) && options.online));
+        WSL_E_INVALID_USAGE, (options.quiet && options.verbose) || (options.all && options.running) || (options.verbose && options.online));
 
     // Query all registered distributions and sort the list so the default
     // (if present) is first.
@@ -828,7 +827,7 @@ int ListDistributionsHelper(_In_ ListOptions options)
                     {
                         if (!options.all && i > 3)
                         {
-                            break; // Only show 3 entries per distro unless --all is passed.
+                            break; // Only show 4 entries per distro unless --all is passed.
                         }
 
                         appendIfNotPresent(versions[i].Name, versions[i].FriendlyName);
@@ -1008,8 +1007,7 @@ int Mount(_In_ std::wstring_view commandLine)
 
         if (mountResult.Result != 0)
         {
-            wsl::windows::common::wslutil::PrintMessage(
-                Localization::MessageDiskMountFailed(strerror(-mountResult.Result), WSL_UNMOUNT_ARG, disk), stdout);
+            wsl::windows::common::wslutil::PrintMessage(Localization::MessageDiskMountFailed(-mountResult.Result, WSL_UNMOUNT_ARG, disk), stdout);
             return 1;
         }
         else
@@ -1224,7 +1222,7 @@ int Unmount(_In_ const std::wstring& arg)
 
     if (value.first != 0)
     {
-        wsl::windows::common::wslutil::PrintMessage(Localization::MessageDetachFailed(strerror(-value.first), WSL_SHUTDOWN_ARG), stdout);
+        wsl::windows::common::wslutil::PrintMessage(Localization::MessageDetachFailed(-value.first, WSL_SHUTDOWN_ARG), stdout);
         return -1;
     }
 

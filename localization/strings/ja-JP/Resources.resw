@@ -144,7 +144,7 @@
     <value>Linux 用 Windows サブシステムを使用すると、開発者は、ほとんどのコマンドライン ツール、ユーティリティ、アプリケーションを含む GNU/Linux 環境を、従来の仮想マシンやデュアル ブート セットアップのオーバーヘッドなしに、変更せずに Windows 上で直接実行できます。</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>ディスクをデタッチできませんでした: {}詳細については、WSL2 内で 'dmesg' を実行してください。
+    <value>ディスクをデタッチできませんでした: Linux エラー {}。詳細については、WSL2 内で 'dmesg' を実行してください。
 WSL2 でディスクを強制的に停止してデタッチするには、'wsl.exe {}' を実行します。</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
@@ -171,7 +171,7 @@ WSL2 でディスクを強制的に停止してデタッチするには、'wsl.e
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>ディスクがアタッチされましたが、マウントできませんでした: {}。
+    <value>ディスクがアタッチされましたが、マウントできませんでした: Linux エラー {}。
 詳細については、WSL2 内で 'dmesg' を実行してください。
 ディスクをデタッチするには、'wsl.exe {} {}' を実行します。</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
@@ -919,6 +919,14 @@ Admin Protection の詳細については、https://aka.ms/apdevguide をご覧�
     <value>アドレス範囲 '{}' を使用して仮想ネットワークを作成できませんでした。範囲 '{}'、{} を使用して新しいネットワークを作成しました</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>保存された WSL NAT ネットワーク設定 (範囲: '{}'、ゲートウェイ: '{}') が無効です。WSL は新しいネットワーク範囲の選択を試みます。</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>保存された WSL NAT IP アドレス '{}' は、保存されたネットワーク範囲 '{}' に対して無効です。WSL は新しいアドレスの割り当てを試みます。</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">
     <value>WSL の NAT ネットワーク ({}) が Docker の既定のネットワークと競合しています</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1287,7 +1295,7 @@ WSL を修復するには任意のキーを押すか、取り消すには CTRL-C
     <value>オート メモリ再利用</value>
   </data>
   <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
-    <value>Choose the virtual machine host backing page size. The default small value preserves existing memory behavior. Setting experimental.memoryPageSize to medium uses 2 MiB backing pages and may improve performance at the cost of increased host memory usage and allocation latency. The large value is reserved for future support and is not currently accepted.</value>
+    <value>仮想マシンのホストのバッキング ページ サイズを選択します。既定の small 値では、既存のメモリ動作が維持されます。experimental.memoryPageSize を medium に設定すると、2 MiB のバッキング ページが使用され、ホストのメモリ使用量と割り当ての待機時間が増加する代わりに、パフォーマンスが向上する可能性があります。large 値は将来のサポート用に予約されており、現在は受け付けられません。</value>
     <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
