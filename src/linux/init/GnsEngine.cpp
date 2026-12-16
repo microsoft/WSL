@@ -18,6 +18,8 @@ using wsl::shared::hns::GuestEndpointResourceType;
 using wsl::shared::hns::ModifyGuestEndpointSettingRequest;
 using wsl::shared::hns::ModifyRequestType;
 
+extern void SetDockerDaemonMtu(unsigned int NetworkMtu);
+
 constexpr auto c_interfaceLookupTimeout = std::chrono::seconds(30);
 constexpr auto c_interfaceLookupRetryPeriod = std::chrono::milliseconds(100);
 constexpr auto c_ipStrings = {"ip", "ip6"};
@@ -351,6 +353,10 @@ void GnsEngine::ProcessLinkChange(Interface& interface, const wsl::shared::hns::
     {
         GNS_LOG_INFO("Setting MTU to {} on interfaceName {} ", link.NlMtu, interface.Name().c_str());
         interface.SetMtu(link.NlMtu);
+        if (interface.Name() == "eth0")
+        {
+            SetDockerDaemonMtu(link.NlMtu);
+        }
     }
 
     if (link.Connected && link.Metric != 0)
