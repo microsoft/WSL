@@ -481,8 +481,9 @@ std::vector<WSLCContainerEntry> ComposeReconciler::Down(
                 containerResult = container->DeleteImpl(deleteFlags);
             }
 
-            // Auto-remove containers delete themselves when stopped.
-            if (containerResult == RPC_E_DISCONNECTED && IsContainerDeleted(*container.Get()))
+            // Auto-remove containers delete themselves when stopped, and a concurrent removal can win the race with stopping.
+            if ((containerResult == WSLC_E_CONTAINER_DELETED || containerResult == RPC_E_DISCONNECTED) &&
+                IsContainerDeleted(*container.Get()))
             {
                 containerResult = S_OK;
             }

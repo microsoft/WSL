@@ -153,6 +153,19 @@ private:
     wsl::windows::service::wslc::DockerHTTPClient& m_docker;
 };
 
+bool IsComposeDefaultNetwork(const docker_schema::Network& network, std::string_view projectKey)
+{
+    using wsl::windows::service::wslc::ComposeResourceIdentity;
+    using wsl::windows::service::wslc::ComposeResourceKind;
+
+    const auto expectedLabels = ComposeResourceIdentity::Labels(
+        {.ProjectName = std::string{projectKey}, .Kind = ComposeResourceKind::Network, .LogicalName = "default"});
+    return std::ranges::all_of(expectedLabels, [&](const auto& entry) {
+        const auto label = network.Labels.find(entry.first);
+        return label != network.Labels.end() && label->second == entry.second;
+    });
+}
+
 // Validates the target path for a NEW session (one with no existing storage VHD): if the path
 // already exists it must be an empty directory, so session storage is never mixed with unrelated
 // user files. A non-existent path is fine (it will be created). Enforced eagerly at session
@@ -2713,21 +2726,12 @@ bool WSLCSession::HasComposeNetwork(std::string_view projectKey)
 {
     const auto networkName = ComposeNormalizer::DefaultNetworkName(projectKey);
     auto lease = AcquireLease();
-    std::lock_guard networksLock(m_networksLock);
-    const auto network = m_networks.find(networkName);
-    if (network == m_networks.end())
-    {
-        return false;
-    }
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_STATE), !m_runtime.HasDocker());
 
-    const auto& labels = network->second.Labels;
-    const auto hasLabel = [&](const std::string& key, std::string_view expected) {
-        const auto label = labels.find(key);
-        return label != labels.end() && label->second == expected;
-    };
-
-    return hasLabel(compose::label::c_project, projectKey) && hasLabel(compose::label::c_network, "default") &&
-           hasLabel(compose::label::c_metadataVersion, compose::label::c_metadataVersionValue);
+    // Docker is the source of truth: Compose-labeled networks can exist without a session cache entry.
+    DockerComposeResourceReader reader{m_runtime.Docker()};
+    const auto network = reader.InspectNetwork(networkName);
+    return network.has_value() && network->Name == networkName && IsComposeDefaultNetwork(*network, projectKey);
 }
 
 bool WSLCSession::HasImage(const std::string& Image)
@@ -3973,13 +3977,10 @@ try
             m_networks.erase(nameOrId);
             THROW_HR_WITH_USER_ERROR(WSLC_E_NETWORK_NOT_FOUND, Localization::MessageWslcNetworkNotFound(nameOrId));
         }
-        const auto expectedLabels = ComposeResourceIdentity::Labels(
-            {.ProjectName = std::string{*ExpectedComposeProject}, .Kind = ComposeResourceKind::Network, .LogicalName = "default"});
-        const bool owned = std::ranges::all_of(expectedLabels, [&](const auto& entry) {
-            const auto label = current->Labels.find(entry.first);
-            return label != current->Labels.end() && label->second == entry.second;
-        });
-        THROW_HR_WITH_USER_ERROR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), Localization::MessageWslcComposeNetworkConflict(nameOrId), !owned);
+        THROW_HR_WITH_USER_ERROR_IF(
+            HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS),
+            Localization::MessageWslcComposeNetworkConflict(nameOrId),
+            !IsComposeDefaultNetwork(*current, *ExpectedComposeProject));
         network = {.Name = current->Name, .Id = current->Id, .Managed = true};
     }
     else
