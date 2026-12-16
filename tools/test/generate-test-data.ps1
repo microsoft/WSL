@@ -100,6 +100,22 @@ function Download-TestDataRpms {
     }
 }
 
+function Download-UsbIpInstallers {
+    $usbipVersion = "0.9.8.1"
+
+    foreach ($architecture in @("x64", "arm64")) {
+        $fileName = "USBip-$usbipVersion-$architecture.exe"
+        $url = "https://github.com/vadimgrn/usbip-win2/releases/download/v.$usbipVersion/$fileName"
+        $installer = Join-Path $WorkingDirectory "$architecture\$fileName"
+
+        Write-Host "[$architecture] Downloading $fileName"
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+        if ((Get-AuthenticodeSignature -LiteralPath $installer).Status -ne 'Valid') {
+            throw "Invalid signature for $fileName"
+        }
+    }
+}
+
 function Export-DockerImage {
     param (
         [Parameter(Mandatory = $true)][string]$Image,
@@ -227,6 +243,8 @@ try {
 
     Download-TestDataRpms -NugetArchitecture "x64" -DockerArchitecture "amd64"
     Download-TestDataRpms -NugetArchitecture "arm64" -DockerArchitecture "arm64"
+
+    Download-UsbIpInstallers
 
     $nuspecPath = Join-Path $WorkingDirectory "Microsoft.WSL.TestData.nuspec"
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Microsoft.WSL.TestData.nuspec") -Destination $nuspecPath -Force
