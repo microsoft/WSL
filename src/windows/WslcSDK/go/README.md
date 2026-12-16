@@ -8,6 +8,10 @@ Requires Go 1.23 or later and the WSL runtime prerequisites required by the
 native SDK. No cgo, C compiler, WinRT projection, or COM registration is needed.
 Applications using it must run on Windows.
 
+Automatic bundled-DLL distribution through a single `go get` is not implemented.
+See the [SDK team distribution handoff](DISTRIBUTION_HANDOFF.md) for the proposed
+design, external setup, remaining engineering, and release acceptance criteria.
+
 ## Consume and distribute
 
 The module path is:
