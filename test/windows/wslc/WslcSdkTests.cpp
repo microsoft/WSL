@@ -2578,12 +2578,13 @@ class WslcSdkTests
             VERIFY_ARE_EQUAL(output.stdoutOutput, "1234:5678\n");
         }
 
-        // Functional: an exec'd process runs as its own user, independent of the init process.
+        // Functional: an exec'd process runs as its own user, or inherits the init process's user if none is set.
         {
             WslcProcessSettings initProcSettings;
             VERIFY_SUCCEEDED(WslcInitProcessSettings(&initProcSettings));
             const char* initArgv[] = {"/bin/sleep", "99"};
             VERIFY_SUCCEEDED(WslcSetProcessSettingsCmdLine(&initProcSettings, initArgv, ARRAYSIZE(initArgv)));
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsUser(&initProcSettings, "nobody"));
 
             WslcContainerSettings containerSettings;
             VERIFY_SUCCEEDED(WslcInitContainerSettings("debian:latest", &containerSettings));
@@ -2604,6 +2605,17 @@ class WslcSdkTests
 
             auto output = WaitForProcessOutput(execProcess.get());
             VERIFY_ARE_EQUAL(output.stdoutOutput, "1234\n");
+
+            WslcProcessSettings inheritProcSettings;
+            VERIFY_SUCCEEDED(WslcInitProcessSettings(&inheritProcSettings));
+            const char* inheritArgv[] = {"/usr/bin/id", "-un"};
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsCmdLine(&inheritProcSettings, inheritArgv, ARRAYSIZE(inheritArgv)));
+
+            UniqueProcess inheritProcess;
+            VERIFY_SUCCEEDED(WslcCreateContainerProcess(container.get(), &inheritProcSettings, &inheritProcess, nullptr));
+
+            output = WaitForProcessOutput(inheritProcess.get());
+            VERIFY_ARE_EQUAL(output.stdoutOutput, "nobody\n");
         }
     }
 

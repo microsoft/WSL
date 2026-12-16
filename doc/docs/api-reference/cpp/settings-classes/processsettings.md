@@ -15,7 +15,7 @@
 - `Process::Start()` later requires a **non-empty** `CommandLine()`.
 - `ProcessOutputMode::Event` installs C callbacks; `ProcessOutputMode::Stream` expects stream access; `Discard` is the default.
 - `EnableStandardInput()` defaults to `false`. Must be set before `Process::Start()` or `Session::CreateContainer()` to have effect.
-- `User()` takes `user`, `user:group`, `uid` or `uid:gid`. Empty (the default) uses the image's default user.
+- `User()` takes `user`, `user:group`, `uid` or `uid:gid`. Empty (the default) uses the image's default user. For `Container::CreateProcess()`, empty uses the init process's user.
 
 ```cpp
 using namespace winrt::Windows::Foundation::Collections;
