@@ -34,7 +34,7 @@ GnsEngine::GnsEngine(
     std::optional<int> dnsTunnelingFd,
     const std::string& dnsTunnelingIpAddress,
     bool wslc) :
-    channel(channel), notificationRoutine(notificationRoutine), statusRoutine(statusRoutine), manager(manager), m_wslc(wslc)
+    m_wslc(wslc), channel(channel), notificationRoutine(notificationRoutine), statusRoutine(statusRoutine), manager(manager)
 {
     if (dnsTunnelingFd.has_value())
     {
