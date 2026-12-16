@@ -51,9 +51,12 @@ class WSLCComposePlannerUnitTests
     TEST_METHOD(HashMatchesDockerCompose)
     {
         auto service = Service("web");
-        // docker compose v5.8.1 config --hash=web
+        // Both expected digests come from `docker compose config --hash=web` with Compose v5.8.1.
+        // For `web: {image: alpine}`, Compose omits the generated container name from the hash.
         VERIFY_ARE_EQUAL(
             std::string{"1401a92039735b8870d9d445faadb5d72e9aa67ac7e0da35dfd665f96546bc41"}, ComposePlanner::ServiceHash(service).Value);
+
+        // A declared container_name participates in the hash. Compose sorts environment keys and hashes "0:80" as declared.
         service.Name = "custom";
         service.HasExplicitName = true;
         service.Command = {"echo", "hello"};
@@ -75,6 +78,7 @@ class WSLCComposePlannerUnitTests
             Container(project.Containers[2], "running"),
             Container(project.Containers[3], "exited"),
             Container(Service("old"), "exited")};
+        // With the default recreation policy, a missing hash makes even a running db a replacement candidate.
         observed.Containers.front().DeclaredConfigurationHash.reset();
         for (const auto scope : {ComposePlanScope::Create, ComposePlanScope::CreateStart})
         {
@@ -124,6 +128,7 @@ class WSLCComposePlannerUnitTests
             VERIFY_ARE_EQUAL(size_t{5}, plan.Nodes.size());
             VERIFY_IS_TRUE(plan.Nodes[0].Operation == Op::CreateContainer && plan.Nodes[3].Operation == Op::RenameContainer);
         };
+        // The service hash stays fixed: a changed image ID, stale network ID, or missing named volume each triggers recreation.
         state.Image = "old";
         verifyReplacement();
         state.Image = "image-id";
@@ -146,6 +151,7 @@ class WSLCComposePlannerUnitTests
         observed.Scope = ComposeObservationScope::Containers;
         VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), wil::ResultFromException([&] { ComposePlanner::Start(observed); }));
         observed.Containers = {Container(web, "exited"), Container(Service("worker"), "running")};
+        // Compose start uses the existing container ID even when its configuration hash is missing.
         observed.Containers[0].DeclaredConfigurationHash.reset();
         const auto start = ComposePlanner::Start(observed);
         VERIFY_ARE_EQUAL(size_t{1}, start.Nodes.size());

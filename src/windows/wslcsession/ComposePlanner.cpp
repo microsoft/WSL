@@ -13,7 +13,7 @@ namespace {
     std::string HashJson(const Json& value)
     {
         std::string bytes = value.dump();
-        // Go encoding/json escapes HTML-sensitive characters and Unicode line separators.
+        // The digest covers the exact UTF-8 bytes emitted by Go's encoding/json, including these escapes.
         for (const auto& [from, to] :
              {std::pair<std::string_view, std::string_view>{"&", "\\u0026"},
               {"<", "\\u003c"},
@@ -55,6 +55,7 @@ namespace {
         const std::optional<std::string_view> networkId,
         const ComposeObservedState& observed)
     {
+        // The hash covers the image reference. A tag can resolve to a different Engine image ID.
         const auto expected = ComposePlanner::ServiceHash(service);
         const auto& actual = container.DeclaredConfigurationHash;
         if (!actual || actual->Version != expected.Version || actual->Value != expected.Value || container.State.Image != imageId)
@@ -98,11 +99,18 @@ namespace {
 
 } // namespace
 
+// Fingerprints the normalized configuration requested for one service. The planner compares this digest
+// with the container's recorded hash to decide whether a configuration change requires recreation.
+// A matching hash still requires separate checks of the resolved image and network and volume attachments.
 ComposeConfigurationHash ComposePlanner::ServiceHash(const ComposeContainerDefinition& service)
 {
-    // Docker Compose v5.8.1 pins root field order; command and entrypoint include null defaults.
+    // Docker Compose v5.8.1 pins the root key order in confighash.ServiceHash. ordered_json preserves insertion order.
+    // Hash generation: https://github.com/docker/compose/blob/60046ef6022f64924562cb01806aaee0353ea5a1/internal/confighash/hash.go#L181-L199
+    // Container label: https://github.com/docker/compose/blob/60046ef6022f64924562cb01806aaee0353ea5a1/pkg/compose/create.go#L335-L339
     Json value;
+    // A null command inherits the image command; an explicit empty array clears it.
     value["command"] = service.HasExplicitCommand || !service.Command.empty() ? Json(service.Command) : Json(nullptr);
+    // Normalization also fills Name for unnamed containers. Only a declared container_name participates in the hash.
     if (service.HasExplicitName)
     {
         value["container_name"] = service.Name;
@@ -111,6 +119,7 @@ ComposeConfigurationHash ComposePlanner::ServiceHash(const ComposeContainerDefin
     value["entrypoint"] = nullptr;
     if (!service.Environment.empty())
     {
+        // Go marshals environment map keys in sorted order regardless of their order in the Compose file.
         std::map<std::string, Json> env;
         for (const auto& entry : service.Environment)
         {
@@ -220,6 +229,7 @@ ComposePlan ComposePlanner::Build(
                 continue;
             }
 
+            // The temporary name lets the replacement be created while the existing container still owns the service name.
             result.Nodes.push_back({ComposePlanOperation::CreateContainer, key, {}, id.substr(0, 12) + "_" + service.Name, infrastructure});
             result.Nodes.push_back({ComposePlanOperation::StopContainer, key, id, {}, {created}});
             result.Nodes.push_back({ComposePlanOperation::RemoveContainer, key, id, {}, {created + 1}});
