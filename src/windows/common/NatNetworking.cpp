@@ -401,6 +401,11 @@ void NatNetworking::Initialize()
     // Send the endpoint state (ip address & link) to gns
     m_gnsChannel.SendEndpointState(endpointProperties);
 
+    // Apply the initial host-derived MTU before ConfigureNetworking returns. WSLC starts dockerd
+    // after VM initialization, so relying on the asynchronous connectivity callback can leave
+    // Docker's bridge at its default MTU during startup.
+    UpdateMtu();
+
     // Send the default route to gns
 
     hns::ModifyGuestEndpointSettingRequest<hns::Route> request;
