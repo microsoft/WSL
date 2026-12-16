@@ -27,6 +27,8 @@ Abstract:
 
 namespace {
 
+std::wstring BuildEnvironment(gsl::span<gsl::byte> EnvironmentData);
+
 std::string FormatCommandLine(gsl::span<gsl::byte> CommandLineData, USHORT CommandLineCount);
 
 struct CreateProcessResult;
@@ -34,7 +36,7 @@ DWORD ProcessInteropMessages(_In_ HANDLE CommunicationChannel, _Inout_ CreatePro
 
 struct CreateProcessParsed
 {
-    CreateProcessParsed(_In_ const gsl::span<gsl::byte>& Common, _In_opt_ const GUID* VmId = nullptr)
+    CreateProcessParsed(_In_ const gsl::span<gsl::byte>& Common)
     {
         // Validate the message size and get spans to the various buffers. Note
         // that the spans will be larger than the actual data since the message
@@ -56,16 +58,14 @@ struct CreateProcessParsed
             CwdBuffer = wsl::shared::string::MultiByteToWide(Cwd);
         }
 
-        // Build the environment for every interop launch so the reserved marker
-        // cannot leak in from either the Linux or host environment.
-        gsl::span<gsl::byte> EnvironmentData;
+        // Construct an environment if one was provided.
+
         if (Params->EnvironmentOffset > 0)
         {
             THROW_HR_IF(E_INVALIDARG, Common.size() < Params->EnvironmentOffset);
-            EnvironmentData = Common.subspan(Params->EnvironmentOffset);
+
+            EnvironmentBuffer = BuildEnvironment(Common.subspan(Params->EnvironmentOffset));
         }
-        EnvironmentBuffer = wsl::windows::common::interop::BuildEnvironment(
-            EnvironmentData, VmId && wsl::windows::common::interop::IsMstscExecutable(ApplicationName) ? VmId : nullptr);
 
         Rows = Params->Rows;
         Columns = Params->Columns;
@@ -110,15 +110,7 @@ struct CreateProcessVmModeContext
     std::vector<gsl::byte> Buffer{};
 };
 
-} // namespace
-
-bool wsl::windows::common::interop::IsMstscExecutable(std::wstring_view ApplicationName)
-{
-    const auto filename = ApplicationName.substr(ApplicationName.find_last_of(L"\\/") + 1);
-    return CompareStringOrdinal(filename.data(), static_cast<int>(filename.size()), L"mstsc.exe", -1, TRUE) == CSTR_EQUAL;
-}
-
-std::wstring wsl::windows::common::interop::BuildEnvironment(gsl::span<gsl::byte> EnvironmentData, const GUID* VmId)
+std::wstring BuildEnvironment(gsl::span<gsl::byte> EnvironmentData)
 {
     auto caseInsensitiveEnvNameOrder = [](const std::wstring& left, const std::wstring& right) {
         return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_LESS_THAN;
@@ -130,7 +122,7 @@ std::wstring wsl::windows::common::interop::BuildEnvironment(gsl::span<gsl::byte
     PCZZWSTR CurrentEnvironment = EnvironmentStrings.get();
     while (*CurrentEnvironment)
     {
-        const PCWSTR Divider = wcschr(CurrentEnvironment + (*CurrentEnvironment == L'='), '=');
+        const PCWSTR Divider = wcschr(CurrentEnvironment, '=');
         THROW_HR_IF_NULL(E_UNEXPECTED, Divider);
         std::wstring Key(CurrentEnvironment, Divider);
         Environment[Key] = Divider + 1;
@@ -138,7 +130,7 @@ std::wstring wsl::windows::common::interop::BuildEnvironment(gsl::span<gsl::byte
     }
 
     // Update the map with the Linux environment data.
-    while (!EnvironmentData.empty())
+    for (;;)
     {
         std::string_view Variable = wsl::shared::string::FromSpan(EnvironmentData);
         if (Variable.empty())
@@ -162,13 +154,6 @@ std::wstring wsl::windows::common::interop::BuildEnvironment(gsl::span<gsl::byte
         EnvironmentData = EnvironmentData.subspan(Variable.size() + 1);
     }
 
-    Environment.erase(c_vmInteropVmIdEnvironmentVariable);
-    if (VmId)
-    {
-        Environment[c_vmInteropVmIdEnvironmentVariable] =
-            wsl::shared::string::GuidToString<wchar_t>(*VmId, wsl::shared::string::GuidToStringFlags::None);
-    }
-
     // Construct a new environment block.
     std::wstring Block;
     for (const auto& Variable : Environment)
@@ -179,14 +164,8 @@ std::wstring wsl::windows::common::interop::BuildEnvironment(gsl::span<gsl::byte
         Block += L'\0';
     }
 
-    if (Block.empty())
-    {
-        Block += L'\0';
-    }
     return Block;
 }
-
-namespace {
 
 HRESULT GetProcessImageSubSystem(_In_ HANDLE Process, _Out_ ULONG* ImageSubsystem)
 {
@@ -299,7 +278,7 @@ void CreateProcessVmMode(_In_ const GUID& VmId, _In_ const gsl::span<gsl::byte>&
             THROW_HR_IF(E_INVALIDARG, !Params || (Params->Header.MessageType != LxInitMessageCreateProcessUtilityVm));
 
             // Parse the message.
-            CreateProcessParsed Parsed(Message.subspan(offsetof(LX_INIT_CREATE_NT_PROCESS_UTILITY_VM, Common)), &Arguments->VmId);
+            CreateProcessParsed Parsed(Message.subspan(offsetof(LX_INIT_CREATE_NT_PROCESS_UTILITY_VM, Common)));
 
             // Establish connections on the specified port.
             static_assert(LX_INIT_CREATE_NT_PROCESS_SOCKETS == 4);
