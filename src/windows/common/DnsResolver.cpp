@@ -268,12 +268,31 @@ try
             TraceLoggingValue(requestId, "requestId"),
             TraceLoggingValue(result, "result"),
             TraceLoggingValue("DnsQueryRaw", "executionStep"));
+
+        SendTcpFailureNotification(dnsClientIdentifier);
         return;
     }
 
     removeContextOnError.release();
 
     m_allRequestsFinished.ResetEvent();
+}
+CATCH_LOG()
+
+void DnsResolver::SendTcpFailureNotification(const LX_GNS_DNS_CLIENT_IDENTIFIER& dnsClientIdentifier) noexcept
+try
+{
+    if (dnsClientIdentifier.Protocol != IPPROTO_TCP)
+    {
+        return;
+    }
+
+    WSL_LOG_DEBUG(
+        "DnsResolver::SendTcpFailureNotification - notifying Linux to close TCP connection",
+        TraceLoggingValue(dnsClientIdentifier.DnsClientId, "DNS client id"));
+
+    // An empty payload signals Linux DnsServer to close the TCP connection instead of leaving the client hanging.
+    m_dnsResponseQueue.submit([this, dnsClientIdentifier]() { m_dnsChannel.SendDnsMessage({}, dnsClientIdentifier); });
 }
 CATCH_LOG()
 
@@ -334,22 +353,30 @@ try
         m_queriesWithNullResult++;
     }
 
-    if (!m_stopped && queryResults != nullptr && queryResults->queryRawResponse != nullptr)
+    if (!m_stopped)
     {
-        // Copy DNS response buffer
-        std::vector<gsl::byte> dnsResponse(queryResults->queryRawResponseSize);
-        CopyMemory(dnsResponse.data(), queryResults->queryRawResponse, queryResults->queryRawResponseSize);
+        if (queryResults != nullptr && queryResults->queryRawResponse != nullptr && queryResults->queryRawResponseSize > 0)
+        {
+            // Copy DNS response buffer
+            std::vector<gsl::byte> dnsResponse(queryResults->queryRawResponseSize);
+            CopyMemory(dnsResponse.data(), queryResults->queryRawResponse, queryResults->queryRawResponseSize);
 
-        WSL_LOG_DEBUG(
-            "DnsResolver::HandleDnsQueryCompletion - received new DNS response",
-            TraceLoggingValue(dnsResponse.size(), "DNS buffer size"),
-            TraceLoggingValue(queryContext->m_dnsClientIdentifier.Protocol == IPPROTO_UDP ? "UDP" : "TCP", "Protocol"),
-            TraceLoggingValue(queryContext->m_dnsClientIdentifier.DnsClientId, "DNS client id"));
+            WSL_LOG_DEBUG(
+                "DnsResolver::HandleDnsQueryCompletion - received new DNS response",
+                TraceLoggingValue(dnsResponse.size(), "DNS buffer size"),
+                TraceLoggingValue(queryContext->m_dnsClientIdentifier.Protocol == IPPROTO_UDP ? "UDP" : "TCP", "Protocol"),
+                TraceLoggingValue(queryContext->m_dnsClientIdentifier.DnsClientId, "DNS client id"));
 
-        // Schedule the DNS response to be sent to Linux
-        m_dnsResponseQueue.submit([this, dnsResponse = std::move(dnsResponse), dnsClientIdentifier = queryContext->m_dnsClientIdentifier]() mutable {
-            m_dnsChannel.SendDnsMessage(gsl::make_span(dnsResponse), dnsClientIdentifier);
-        });
+            // Schedule the DNS response to be sent to Linux
+            m_dnsResponseQueue.submit(
+                [this, dnsResponse = std::move(dnsResponse), dnsClientIdentifier = queryContext->m_dnsClientIdentifier]() mutable {
+                    m_dnsChannel.SendDnsMessage(gsl::make_span(dnsResponse), dnsClientIdentifier);
+                });
+        }
+        else if (queryResults == nullptr || queryResults->queryStatus != ERROR_CANCELLED)
+        {
+            SendTcpFailureNotification(queryContext->m_dnsClientIdentifier);
+        }
     }
 }
 CATCH_LOG()
