@@ -151,15 +151,24 @@ void SetDockerDaemonMtu(unsigned int NetworkMtu)
 try
 {
     constexpr auto c_daemonConfigPath = "/etc/docker/daemon.json";
-    if (NetworkMtu == 0 || !std::filesystem::exists(c_daemonConfigPath))
+    if (NetworkMtu == 0)
     {
         return;
     }
 
-    std::ifstream configFile(c_daemonConfigPath);
-    nlohmann::json config;
-    configFile >> config;
+    nlohmann::json config = nlohmann::json::object();
+    if (std::filesystem::exists(c_daemonConfigPath))
+    {
+        std::ifstream configFile(c_daemonConfigPath);
+        configFile >> config;
+    }
+    else
+    {
+        config["features"]["cdi"] = true;
+    }
+
     config["mtu"] = NetworkMtu;
+    THROW_LAST_ERROR_IF(UtilMkdirPath("/etc/docker", 0755) < 0);
     THROW_LAST_ERROR_IF(WriteToFile(c_daemonConfigPath, config.dump().c_str(), O_WRONLY | O_CLOEXEC | O_TRUNC) < 0);
 }
 CATCH_LOG()
