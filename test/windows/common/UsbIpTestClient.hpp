@@ -22,12 +22,13 @@ public:
     ScopedImport& operator=(const ScopedImport&) = delete;
 
 private:
-    void Detach() const;
+    void Detach();
 
     std::filesystem::path m_cli;
     const Server& m_server;
     Device m_device;
     std::string m_busId;
+    bool m_detached{false};
 };
 
 } // namespace wsl::test::usbip

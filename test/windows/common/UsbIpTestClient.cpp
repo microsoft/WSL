@@ -62,8 +62,13 @@ ScopedImport::ScopedImport(const std::filesystem::path& cli, const Server& serve
     rollback.release();
 }
 
-void ScopedImport::Detach() const
+void ScopedImport::Detach()
 {
+    if (m_detached)
+    {
+        return;
+    }
+
     m_server.WithdrawImport(m_device, m_busId);
     const auto bus = wsl::shared::string::MultiByteToWide(m_busId);
     const auto uri = std::format(L"usbip://127.0.0.1:{}/{}", m_server.Port(), bus);
@@ -81,6 +86,7 @@ void ScopedImport::Detach() const
         std::chrono::milliseconds(100),
         std::chrono::seconds(15),
         [] { return wil::ResultFromCaughtException() == E_PENDING; });
+    m_detached = true;
 }
 
 ScopedImport::~ScopedImport()
