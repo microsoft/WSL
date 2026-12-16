@@ -406,9 +406,11 @@ namespace {
                 .Name = name,
                 .Image = imageName,
                 .Environment = ParseComposeEnvironment(path, serviceName, settings["environment"]),
+                .HasExplicitName = nameNode.IsDefined(),
             };
 
             const auto command = settings["command"];
+            definition.HasExplicitCommand = command.IsDefined() && !command.IsNull();
             if (command && command.IsScalar())
             {
                 // TODO: Implement proper parsing
