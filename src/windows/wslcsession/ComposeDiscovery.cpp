@@ -262,23 +262,9 @@ std::map<std::string, std::string> ComposeResourceIdentity::Labels(const Compose
 
 ComposeObservationRequest ComposeObservationRequest::ForAction(WSLCComposeAction action, std::string_view projectName)
 {
-    ComposeObservationRequest result{.ProjectName = std::string{projectName}};
-    switch (action)
-    {
-    case WSLCComposeActionCreate:
-    case WSLCComposeActionUp:
-        break;
-    case WSLCComposeActionStart:
-    case WSLCComposeActionAttach:
-    case WSLCComposeActionStop:
-    case WSLCComposeActionRemove:
-        result.Scope = ComposeObservationScope::Containers;
-        break;
-    case WSLCComposeActionValidate:
-    default:
-        THROW_HR(E_INVALIDARG);
-    }
-    return result;
+    const auto entry = std::ranges::find(c_composeActionObservations, action, &ComposeActionObservation::Action);
+    THROW_HR_IF(E_INVALIDARG, entry == c_composeActionObservations.end());
+    return {.ProjectName = std::string{projectName}, .Scope = entry->Scope};
 }
 
 ComposeObservedState ComposeDiscovery::Observe(

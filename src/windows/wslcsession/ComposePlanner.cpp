@@ -43,6 +43,7 @@ namespace {
         {
             std::format_to(std::back_inserter(result), "{:02x}", byte);
         }
+
         return result;
     }
 
@@ -82,6 +83,7 @@ namespace {
             {
                 continue;
             }
+
             const auto found = std::ranges::find(observed.Volumes, volume.Name, &ComposeObservedVolume::Name);
             if (found != observed.Volumes.end() && found->State && std::ranges::none_of(container.State.Mounts, [&](const auto& mount) {
                     return mount.Type == "volume" && mount.Name == found->State->Name;
@@ -90,6 +92,7 @@ namespace {
                 return true;
             }
         }
+
         return false;
     }
 
@@ -104,6 +107,7 @@ ComposeConfigurationHash ComposePlanner::ServiceHash(const ComposeContainerDefin
     {
         value["container_name"] = service.Name;
     }
+
     value["entrypoint"] = nullptr;
     if (!service.Environment.empty())
     {
@@ -113,8 +117,10 @@ ComposeConfigurationHash ComposePlanner::ServiceHash(const ComposeContainerDefin
             const auto equals = entry.find('=');
             env[entry.substr(0, equals)] = equals == std::string::npos ? Json(nullptr) : Json(entry.substr(equals + 1));
         }
+
         value["environment"] = env;
     }
+
     value["image"] = service.Image;
     value["networks"] = {{"default", nullptr}};
     for (const auto& port : service.Ports)
@@ -125,6 +131,7 @@ ComposeConfigurationHash ComposePlanner::ServiceHash(const ComposeContainerDefin
              {"published", std::to_string(port.HostPort)},
              {"protocol", "tcp"}});
     }
+
     for (const auto& mount : service.Volumes)
     {
         Json volume = {
@@ -135,13 +142,16 @@ ComposeConfigurationHash ComposePlanner::ServiceHash(const ComposeContainerDefin
         {
             volume["read_only"] = true;
         }
+
         volume[mount.HostPath ? "bind" : "volume"] = Json::object();
         value["volumes"].push_back(std::move(volume));
     }
+
     if (!service.WorkingDirectory.empty())
     {
         value["working_dir"] = service.WorkingDirectory;
     }
+
     return {.Version = "1", .Value = HashJson(value)};
 }
 
@@ -206,6 +216,7 @@ ComposePlan ComposePlanner::Build(
                         starts.push_back(std::move(start));
                     }
                 }
+
                 continue;
             }
 
@@ -215,11 +226,13 @@ ComposePlan ComposePlanner::Build(
             ready = result.Nodes.size();
             result.Nodes.push_back({ComposePlanOperation::RenameContainer, key, created, service.Name, {ready - 1}});
         }
+
         if (scope == ComposePlanScope::CreateStart)
         {
             starts.push_back({ComposePlanOperation::StartContainer, key, created, {}, {ready}});
         }
     }
+
     for (const auto& [key, container] : existing)
     {
         THROW_HR_IF(
@@ -227,6 +240,7 @@ ComposePlan ComposePlanner::Build(
             std::ranges::find(project.Containers, key.LogicalName, &ComposeContainerDefinition::ServiceName) != project.Containers.end());
         result.Orphans.push_back(key);
     }
+
     result.StartPhaseIndex = result.Nodes.size();
     result.Nodes.insert(result.Nodes.end(), starts.begin(), starts.end());
     return result;
@@ -243,6 +257,7 @@ ComposePlan ComposePlanner::Start(const ComposeObservedState& observed)
             result.Nodes.push_back({ComposePlanOperation::StartContainer, container.Key, container.State.Id, {}, {}});
         }
     }
+
     return result;
 }
 

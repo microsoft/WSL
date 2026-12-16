@@ -395,8 +395,13 @@ class WSLCComposeDiscoveryUnitTests
 
     TEST_METHOD(ContainerActionsDoNotReadNetworksOrVolumes)
     {
-        for (const auto action : {WSLCComposeActionStart, WSLCComposeActionAttach, WSLCComposeActionStop, WSLCComposeActionRemove})
+        for (const auto& [action, scope] : c_composeActionObservations)
         {
+            if (scope != ComposeObservationScope::Containers)
+            {
+                continue;
+            }
+
             Reader reader;
             reader.Containers.emplace_back(Container("container", 1, "running"));
             reader.Containers.front().Mounts.push_back(
@@ -415,8 +420,13 @@ class WSLCComposeDiscoveryUnitTests
 
     TEST_METHOD(CreateAndUpRequireNetworkAndVolumeReads)
     {
-        for (const auto action : {WSLCComposeActionCreate, WSLCComposeActionUp})
+        for (const auto& [action, scope] : c_composeActionObservations)
         {
+            if (scope != ComposeObservationScope::Project)
+            {
+                continue;
+            }
+
             for (const auto denied : {"list-networks", "inspect-network", "list-volumes", "inspect-volume"})
             {
                 Reader reader;
@@ -437,8 +447,7 @@ class WSLCComposeDiscoveryUnitTests
         Reader reader;
         reader.Containers = {Container("supported"), Container("unsupported", 2)};
         reader.Containers.back().Config.Labels->at(label::c_metadataVersion) = "2";
-        for (const auto action :
-             {WSLCComposeActionCreate, WSLCComposeActionUp, WSLCComposeActionStart, WSLCComposeActionAttach, WSLCComposeActionStop, WSLCComposeActionRemove})
+        for (const auto& [action, scope] : c_composeActionObservations)
         {
             VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), wil::ResultFromException([&] {
                                  Observe(reader, ComposeObservationRequest::ForAction(action, c_project));
@@ -446,8 +455,7 @@ class WSLCComposeDiscoveryUnitTests
         }
 
         reader.Containers.front().Config.Labels->erase(label::c_service);
-        for (const auto action :
-             {WSLCComposeActionCreate, WSLCComposeActionUp, WSLCComposeActionStart, WSLCComposeActionAttach, WSLCComposeActionStop, WSLCComposeActionRemove})
+        for (const auto& [action, scope] : c_composeActionObservations)
         {
             VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), wil::ResultFromException([&] {
                                  Observe(reader, ComposeObservationRequest::ForAction(action, c_project));
