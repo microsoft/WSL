@@ -572,8 +572,9 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
                 }
                 else if (FAILED(result))
                 {
-                    EMIT_USER_WARNING(wsl::shared::Localization::MessagedFailedToCreateSwapVhd(
-                        m_vmConfig.SwapFilePath.c_str(), wsl::windows::common::wslutil::GetSystemErrorString(result).c_str()));
+                    EMIT_USER_WARNING(
+                        wsl::shared::Localization::MessagedFailedToCreateSwapVhd(
+                            m_vmConfig.SwapFilePath.c_str(), wsl::windows::common::wslutil::GetSystemErrorString(result).c_str()));
 
                     THROW_HR(result);
                 }
@@ -637,8 +638,9 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
             }
             if (!natNetwork)
             {
-                EMIT_USER_WARNING(wsl::shared::Localization::MessageNetworkInitializationFailedFallback2(
-                    ToString(m_vmConfig.NetworkingMode), ToString(NetworkingMode::Consomme)));
+                EMIT_USER_WARNING(
+                    wsl::shared::Localization::MessageNetworkInitializationFailedFallback2(
+                        ToString(m_vmConfig.NetworkingMode), ToString(NetworkingMode::Consomme)));
 
                 m_vmConfig.NetworkingMode = NetworkingMode::Consomme;
             }
@@ -750,8 +752,9 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
             }
 
             // Fall back to no networking.
-            EMIT_USER_WARNING(wsl::shared::Localization::MessageNetworkInitializationFailedFallback2(
-                ToString(m_vmConfig.NetworkingMode), ToString(NetworkingMode::None)));
+            EMIT_USER_WARNING(
+                wsl::shared::Localization::MessageNetworkInitializationFailedFallback2(
+                    ToString(m_vmConfig.NetworkingMode), ToString(NetworkingMode::None)));
 
             m_vmConfig.NetworkingMode = NetworkingMode::None;
             m_networkingEngine.reset();
@@ -1621,9 +1624,11 @@ void WslCoreVm::InitializeGuest()
     message->EnableInboxGpuLibs = m_enableInboxGpuLibs;
     try
     {
-        const auto enabled = securityaudit::ProcessExecutionEnabled();
-        message->IncludeAuditCommandLine = enabled && securityaudit::IncludeProcessCommandLine();
-        message->EnableSecurityAudit = enabled;
+        const auto categories = securityaudit::QueryEnabledCategories();
+        message->SecurityAuditCategories = categories;
+        message->EnableSecurityAudit = categories != LxSecurityAuditNone;
+        message->IncludeAuditCommandLine =
+            (categories & LxSecurityAuditProcessExecution) != 0 && securityaudit::IncludeProcessCommandLine();
     }
     CATCH_LOG();
 
@@ -1681,7 +1686,8 @@ void WslCoreVm::InitializeGuest()
     {
         // This listener is shared: a failed accept must not leave a late connection for the next operation.
         auto socket = AcceptConnection(m_vmConfig.KernelBootTimeout);
-        m_securityAuditThread = std::thread(&WslCoreVm::SecurityAuditWorker, this, std::move(socket), message->IncludeAuditCommandLine);
+        m_securityAuditThread =
+            std::thread(&WslCoreVm::SecurityAuditWorker, this, std::move(socket), message->SecurityAuditCategories, message->IncludeAuditCommandLine);
     }
 }
 
@@ -2360,11 +2366,29 @@ void WslCoreVm::UnregisterAuditDistribution(uint64_t PidNamespace)
     m_auditDistributions.erase(PidNamespace);
 }
 
-void WslCoreVm::SecurityAuditWorker(wil::unique_socket socket, bool includeCommandLine)
+void WslCoreVm::SecurityAuditWorker(wil::unique_socket socket, uint32_t categories, bool includeCommandLine)
 try
 {
     auto self = wil::run_as_self();
     securityaudit::EventSource source;
+    const auto hostDeviceId = securityaudit::GetHostDeviceId();
+    const auto wslDeviceId = wsl::shared::string::GuidToString<char>(m_runtimeId);
+    const auto buildAttribution = [&](uint32_t pidNamespace) {
+        securityaudit::AuditAttribution attribution;
+        attribution.HostDeviceId = hostDeviceId;
+        attribution.WslDeviceId = wslDeviceId;
+        if (pidNamespace != 0)
+        {
+            auto lock = m_auditDistributionLock.lock_shared();
+            if (const auto found = m_auditDistributions.find(pidNamespace); found != m_auditDistributions.end())
+            {
+                attribution.DistroId = found->second.Id;
+                attribution.DistroName = found->second.Name;
+            }
+        }
+        return attribution;
+    };
+
     wsl::shared::SocketChannel channel{std::move(socket), "SecurityAudit", {m_terminatingEvent.get()}};
     for (;;)
     {
@@ -2374,7 +2398,10 @@ try
         {
             const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED>(bytes);
             THROW_HR_IF(E_INVALIDARG, !event || bytes.size() != sizeof(*event));
-            securityaudit::ReportProcessExecution(source, event->Pid);
+            if ((categories & LxSecurityAuditProcessExecution) != 0)
+            {
+                securityaudit::ReportProcessExecution(source, event->Pid);
+            }
             continue;
         }
         THROW_HR_IF(
@@ -2382,32 +2409,61 @@ try
             header.MessageType != LxInitMessageProcessCreated && header.MessageType != LxInitMessageProcessExecutedDetails &&
                 header.MessageType != LxInitMessageNetworkAudit && header.MessageType != LxInitMessageSystemAudit);
         std::wstring details;
+        bool shouldReport = true;
         try
         {
             switch (header.MessageType)
             {
             case LxInitMessageProcessCreated:
-                details = securityaudit::FormatProcessCreation(bytes);
+            {
+                const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_CREATED>(bytes);
+                THROW_HR_IF(E_INVALIDARG, !event);
+                if ((categories & LxSecurityAuditProcessCreation) == 0)
+                {
+                    shouldReport = false;
+                    break;
+                }
+                const auto attribution = buildAttribution(event->PidNamespace);
+                details = securityaudit::FormatProcessCreation(bytes, &attribution);
                 break;
+            }
             case LxInitMessageNetworkAudit:
-                details = securityaudit::FormatNetworkAudit(bytes);
+            {
+                const auto* event = gslhelpers::try_get_struct<LX_INIT_NETWORK_AUDIT>(bytes);
+                THROW_HR_IF(E_INVALIDARG, !event);
+                if (!securityaudit::ShouldReportNetworkAudit(categories, *event))
+                {
+                    shouldReport = false;
+                    break;
+                }
+                const auto attribution = buildAttribution(event->PidNamespace);
+                details = securityaudit::FormatNetworkAudit(bytes, &attribution);
                 break;
+            }
             case LxInitMessageSystemAudit:
-                details = securityaudit::FormatSystemAudit(bytes);
+            {
+                const auto* event = gslhelpers::try_get_struct<LX_INIT_SYSTEM_AUDIT>(bytes);
+                THROW_HR_IF(E_INVALIDARG, !event);
+                if (!securityaudit::ShouldReportSystemAudit(categories, *event))
+                {
+                    shouldReport = false;
+                    break;
+                }
+                const auto attribution = buildAttribution(event->PidNamespace);
+                details = securityaudit::FormatSystemAudit(bytes, &attribution);
                 break;
+            }
             case LxInitMessageProcessExecutedDetails:
             {
                 const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes);
                 THROW_HR_IF(E_INVALIDARG, !event);
-                std::optional<securityaudit::ProcessExecutionDistribution> distribution;
+                if ((categories & LxSecurityAuditProcessExecution) == 0)
                 {
-                    auto lock = m_auditDistributionLock.lock_shared();
-                    if (const auto found = m_auditDistributions.find(event->PidNamespace); found != m_auditDistributions.end())
-                    {
-                        distribution = found->second;
-                    }
+                    shouldReport = false;
+                    break;
                 }
-                details = securityaudit::FormatProcessExecution(bytes, includeCommandLine, distribution ? &*distribution : nullptr);
+                const auto attribution = buildAttribution(event->PidNamespace);
+                details = securityaudit::FormatProcessExecution(bytes, includeCommandLine, &attribution);
                 break;
             }
             }
@@ -2416,6 +2472,10 @@ try
         {
             THROW_HR_IF(error.GetErrorCode(), error.GetErrorCode() != E_INVALIDARG);
             LOG_CAUGHT_EXCEPTION();
+            continue;
+        }
+        if (!shouldReport)
+        {
             continue;
         }
         switch (header.MessageType)
@@ -2659,8 +2719,8 @@ void WslCoreVm::ValidateNetworkingMode()
         if (disabledComponents == c_ipv6Disabled)
         {
             m_vmConfig.NetworkingMode = NetworkingMode::Nat;
-            EMIT_USER_WARNING(Localization::MessageMirroredNetworkingNotSupportedReason(
-                Localization::MessageMirroredNetworkingNotSupportedIpv6Disabled()));
+            EMIT_USER_WARNING(
+                Localization::MessageMirroredNetworkingNotSupportedReason(Localization::MessageMirroredNetworkingNotSupportedIpv6Disabled()));
         }
     }
 
@@ -2670,14 +2730,16 @@ void WslCoreVm::ValidateNetworkingMode()
         if ((m_kernelVersion < std::make_tuple(5u, 10u, 0u)) || !m_seccompAvailable)
         {
             m_vmConfig.NetworkingMode = NetworkingMode::Nat;
-            EMIT_USER_WARNING(Localization::MessageMirroredNetworkingNotSupportedReason(
-                Localization::MessageMirroredNetworkingNotSupportedKernel()));
+            EMIT_USER_WARNING(
+                Localization::MessageMirroredNetworkingNotSupportedReason(Localization::MessageMirroredNetworkingNotSupportedKernel()));
         }
         else if (!wsl::core::networking::IsFlowSteeringSupportedByHns() || !m_vmConfig.FirewallConfig.Enabled())
         {
             m_vmConfig.NetworkingMode = NetworkingMode::Nat;
-            EMIT_USER_WARNING(Localization::MessageMirroredNetworkingNotSupportedReason(Localization::MessageMirroredNetworkingNotSupportedWindowsVersion(
-                m_windowsVersion.BuildNumber, m_windowsVersion.UpdateBuildRevision)));
+            EMIT_USER_WARNING(
+                Localization::MessageMirroredNetworkingNotSupportedReason(
+                    Localization::MessageMirroredNetworkingNotSupportedWindowsVersion(
+                        m_windowsVersion.BuildNumber, m_windowsVersion.UpdateBuildRevision)));
         }
     }
 

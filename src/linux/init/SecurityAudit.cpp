@@ -13,6 +13,7 @@
 #include <poll.h>
 #include <sys/mount.h>
 #include <sys/vfs.h>
+#include <vector>
 #include <linux/types.h>
 #include "ebpf_plugin_loader.h"
 #include "ebpf_arch_macros.h"
@@ -22,8 +23,100 @@ struct AuditContext
 {
     wsl::shared::SocketChannel channel;
     std::atomic<bool> failed{};
+    uint32_t categories = LxSecurityAuditNone;
     bool includeCommandLine = false;
 };
+
+bool ShouldForwardOutcome(bool allowSuccess, bool allowFailure, bool hasResult, int64_t result)
+{
+    if (!allowSuccess && !allowFailure)
+    {
+        return false;
+    }
+    if (allowSuccess && allowFailure)
+    {
+        return true;
+    }
+    if (!hasResult)
+    {
+        return false;
+    }
+    return result >= 0 ? allowSuccess : allowFailure;
+}
+
+bool ShouldForwardNetworkAudit(uint32_t categories, const LX_INIT_NETWORK_AUDIT& message)
+{
+    return ShouldForwardOutcome(
+        (categories & LxSecurityAuditNetworkSuccess) != 0,
+        (categories & LxSecurityAuditNetworkFailure) != 0,
+        (message.Fields & LxNetworkAuditResult) != 0,
+        message.Result);
+}
+
+bool ShouldForwardSystemAudit(uint32_t categories, const LX_INIT_SYSTEM_AUDIT& message)
+{
+    const bool hasResult = (message.Fields & LxSystemAuditResult) != 0;
+    switch (message.Operation)
+    {
+    case LX_SYSTEM_AUDIT_OPERATION::InitModule:
+    case LX_SYSTEM_AUDIT_OPERATION::FinitModule:
+        return ShouldForwardOutcome((categories & LxSecurityAuditKernelModuleSuccess) != 0, false, hasResult, message.Result);
+    case LX_SYSTEM_AUDIT_OPERATION::SetUid:
+    case LX_SYSTEM_AUDIT_OPERATION::SetGid:
+    case LX_SYSTEM_AUDIT_OPERATION::SetResGid:
+        return ShouldForwardOutcome((categories & LxSecurityAuditPrivilegeSuccess) != 0, false, hasResult, message.Result);
+    case LX_SYSTEM_AUDIT_OPERATION::SetNamespace:
+    case LX_SYSTEM_AUDIT_OPERATION::Unshare:
+        return ShouldForwardOutcome(
+            (categories & LxSecurityAuditNamespaceSuccess) != 0,
+            (categories & LxSecurityAuditNamespaceFailure) != 0,
+            hasResult,
+            message.Result);
+    default:
+        return false;
+    }
+}
+
+std::vector<syscall_config> BuildSyscallConfig(uint32_t categories)
+{
+    std::vector<syscall_config> syscalls;
+    if ((categories & LxSecurityAuditProcessExecution) != 0)
+    {
+        syscalls.push_back({__NR_execve, true});
+    }
+    if ((categories & LxSecurityAuditProcessCreation) != 0)
+    {
+        // The SDK's fork selector controls task_newtask for clone/fork/vfork/clone3, excluding CLONE_THREAD.
+        syscalls.push_back({__NR_fork, true});
+    }
+    if ((categories & (LxSecurityAuditNetworkSuccess | LxSecurityAuditNetworkFailure)) != 0)
+    {
+        const bool requireSuccess = (categories & LxSecurityAuditNetworkFailure) == 0;
+        syscalls.push_back({__NR_socket, requireSuccess});
+        syscalls.push_back({__NR_connect, requireSuccess});
+        syscalls.push_back({__NR_bind, requireSuccess});
+        syscalls.push_back({__NR_accept, requireSuccess});
+        syscalls.push_back({__NR_accept4, requireSuccess});
+    }
+    if ((categories & LxSecurityAuditKernelModuleSuccess) != 0)
+    {
+        syscalls.push_back({__NR_init_module, true});
+        syscalls.push_back({__NR_finit_module, true});
+    }
+    if ((categories & LxSecurityAuditPrivilegeSuccess) != 0)
+    {
+        syscalls.push_back({__NR_setuid, true});
+        syscalls.push_back({__NR_setgid, true});
+        syscalls.push_back({__NR_setresgid, true});
+    }
+    if ((categories & (LxSecurityAuditNamespaceSuccess | LxSecurityAuditNamespaceFailure)) != 0)
+    {
+        const bool requireSuccess = (categories & LxSecurityAuditNamespaceFailure) == 0;
+        syscalls.push_back({__NR_setns, requireSuccess});
+        syscalls.push_back({__NR_unshare, requireSuccess});
+    }
+    return syscalls;
+}
 
 // The SDK invokes event callbacks serially on its polling thread.
 void ProcessEvent(void* context, int, void* data, unsigned int size)
@@ -89,6 +182,10 @@ void ProcessEvent(void* context, int, void* data, unsigned int size)
 
         if (header.event_type == event_type_fork_process)
         {
+            if ((audit.categories & LxSecurityAuditProcessCreation) == 0)
+            {
+                return;
+            }
             auto message = decode(wsl::linux::securityaudit::DecodeProcessCreation);
             if (message)
             {
@@ -100,12 +197,22 @@ void ProcessEvent(void* context, int, void* data, unsigned int size)
         {
             if (auto message = decode(wsl::linux::securityaudit::DecodeNetworkAudit))
             {
-                audit.channel.SendMessage(*message);
+                if (ShouldForwardNetworkAudit(audit.categories, *message))
+                {
+                    audit.channel.SendMessage(*message);
+                }
             }
             else if (auto message = decode(wsl::linux::securityaudit::DecodeSystemAudit))
             {
-                audit.channel.SendMessage(*message);
+                if (ShouldForwardSystemAudit(audit.categories, *message))
+                {
+                    audit.channel.SendMessage(*message);
+                }
             }
+            return;
+        }
+        if ((audit.categories & LxSecurityAuditProcessExecution) == 0)
+        {
             return;
         }
         auto message = decode(wsl::linux::securityaudit::DecodeProcessExecution, audit.includeCommandLine);
@@ -133,9 +240,16 @@ void PollError(void* context, int error)
 }
 } // namespace
 
-int RunSecurityAudit(int socket, bool includeCommandLine)
+int RunSecurityAudit(int socket, uint32_t categories, bool includeCommandLine)
 {
+    const auto syscalls = BuildSyscallConfig(categories);
+    if (syscalls.empty())
+    {
+        return 0;
+    }
+
     AuditContext audit{wsl::shared::SocketChannel{wil::unique_fd{socket}, "SecurityAudit"}};
+    audit.categories = categories;
     audit.includeCommandLine = includeCommandLine;
     THROW_LAST_ERROR_IF(signal(SIGPIPE, SIG_IGN) == SIG_ERR);
 
@@ -166,28 +280,12 @@ int RunSecurityAudit(int socket, bool includeCommandLine)
     });
 
     std::array<char, 8192> error{};
-    // The SDK's fork selector controls task_newtask for clone/fork/vfork/clone3, excluding CLONE_THREAD.
-    const syscall_config syscalls[] = {
-        {__NR_execve, true},
-        {__NR_fork, true},
-        {__NR_socket, false},
-        {__NR_connect, false},
-        {__NR_bind, false},
-        {__NR_accept, false},
-        {__NR_accept4, false},
-        {__NR_init_module, false},
-        {__NR_finit_module, false},
-        {__NR_setuid, false},
-        {__NR_setgid, false},
-        {__NR_setresgid, false},
-        {__NR_setns, false},
-        {__NR_unshare, false}};
     const auto info = ebpf_plugin_start(
         "/wsl-security-audit",
         PERF_FEATURES_BTF | FEATURE_RINGBUFF | FEATURE_ENRICHMENT_AT_SOURCE | FEATURE_RUNTIME_MAP_FLIGHTING | FEATURE_PID_NS_ID_QUERY,
         FEATURE_SYSCALL_EXTENDED_DATA | FEATURE_CONTAINER_RUNTIME_METADATA | FEATURE_CONNECT_ENDPOINT_ENRICHMENT | FEATURE_ACCEPT_ENDPOINT_ENRICHMENT,
-        syscalls,
-        COUNT_OF(syscalls),
+        syscalls.data(),
+        static_cast<int>(syscalls.size()),
         nullptr,
         0,
         (8 * 1024 * 1024) / 512,
@@ -209,8 +307,7 @@ int RunSecurityAudit(int socket, bool includeCommandLine)
         THROW_ERRNO(EIO);
     }
 
-    LOG_INFO(
-        "Security audit collecting ProcessExecuted fields, ProcessCreated, network and system events; command line enabled: {}", includeCommandLine);
+    LOG_INFO("Security audit collecting categories {:#x}; command line enabled: {}", categories, includeCommandLine);
 
     // Terminal failures stop this collector, not mini-init or the distributions.
     while (!audit.failed)

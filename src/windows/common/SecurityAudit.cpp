@@ -3,6 +3,9 @@
 #include "precomp.h"
 #include "SecurityAudit.h"
 #include "WslSecurity.h"
+#include "registry.hpp"
+#include "stringshared.h"
+#include "wslpolicies.h"
 #include "wslutil.h"
 #include "wslsecurityaudit.h"
 // precomp.h already supplies winternl's STRING and UNICODE_STRING definitions.
@@ -50,17 +53,185 @@ namespace {
             THROW_WIN32_IF(error, error != ERROR_OBJECT_ALREADY_EXISTS);
         }
     }
+    bool ShouldReportOutcome(bool allowSuccess, bool allowFailure, bool hasResult, int64_t result)
+    {
+        if (!allowSuccess && !allowFailure)
+        {
+            return false;
+        }
+        if (allowSuccess && allowFailure)
+        {
+            return true;
+        }
+        if (!hasResult)
+        {
+            return false;
+        }
+        return result >= 0 ? allowSuccess : allowFailure;
+    }
 } // namespace
+
+uint32_t QueryEnabledCategories()
+{
+    auto self = wil::run_as_self();
+    // Both category policy and Object Access -> Application Generated (required by Authz) must be enabled.
+    GUID categories[] = {
+        c_applicationGeneratedAuditSubcategory,
+        c_processCreationAuditSubcategory,
+        c_filteringPlatformConnectionAuditSubcategory,
+        c_securitySystemExtensionAuditSubcategory,
+        c_authorizationPolicyChangeAuditSubcategory};
+    wil::unique_any<PAUDIT_POLICY_INFORMATION, decltype(&AuditFree), AuditFree> policy;
+    THROW_LAST_ERROR_IF(!AuditQuerySystemPolicy(categories, ARRAYSIZE(categories), &policy));
+
+    if ((policy.get()[0].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) == 0)
+    {
+        return LxSecurityAuditNone;
+    }
+
+    uint32_t enabled = LxSecurityAuditNone;
+    if ((policy.get()[1].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
+    {
+        enabled |= LxSecurityAuditProcessExecution | LxSecurityAuditProcessCreation;
+    }
+    if ((policy.get()[2].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
+    {
+        enabled |= LxSecurityAuditNetworkSuccess;
+    }
+    if ((policy.get()[2].AuditingInformation & POLICY_AUDIT_EVENT_FAILURE) != 0)
+    {
+        enabled |= LxSecurityAuditNetworkFailure;
+    }
+    if ((policy.get()[3].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
+    {
+        enabled |= LxSecurityAuditKernelModuleSuccess;
+    }
+    if ((policy.get()[4].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
+    {
+        enabled |= LxSecurityAuditPrivilegeSuccess;
+    }
+
+    const auto policiesKey = wsl::windows::policies::OpenPoliciesKey();
+    const auto mountNamespacePolicy = wsl::windows::policies::GetAuditMountNamespaceChangesPolicy(policiesKey.get());
+    if ((mountNamespacePolicy & wsl::windows::policies::c_auditMountNamespaceSuccess) != 0)
+    {
+        enabled |= LxSecurityAuditNamespaceSuccess;
+    }
+    if ((mountNamespacePolicy & wsl::windows::policies::c_auditMountNamespaceFailure) != 0)
+    {
+        enabled |= LxSecurityAuditNamespaceFailure;
+    }
+
+    return enabled;
+}
 
 bool Enabled()
 {
+    return QueryEnabledCategories() != LxSecurityAuditNone;
+}
+
+std::optional<std::string> GetHostDeviceId()
+try
+{
     auto self = wil::run_as_self();
-    // Both collection policy and the policy required by Authz must already be enabled.
-    GUID categories[] = {c_processCreationAuditSubcategory, c_applicationGeneratedAuditSubcategory};
-    wil::unique_any<PAUDIT_POLICY_INFORMATION, decltype(&AuditFree), AuditFree> policy;
-    THROW_LAST_ERROR_IF(!AuditQuerySystemPolicy(categories, ARRAYSIZE(categories), &policy));
-    return (policy.get()[0].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0 &&
-           (policy.get()[1].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0;
+    const auto key = registry::OpenKey(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", KEY_READ);
+    const auto machineGuid = registry::ReadString(key.get(), nullptr, L"MachineGuid", {});
+    if (machineGuid.empty())
+    {
+        return std::nullopt;
+    }
+    return wsl::shared::string::WideToMultiByte(machineGuid);
+}
+catch (...)
+{
+    LOG_CAUGHT_EXCEPTION();
+    return std::nullopt;
+}
+
+bool ShouldReportNetworkAudit(uint32_t categories, const LX_INIT_NETWORK_AUDIT& event)
+{
+    return ShouldReportOutcome(
+        (categories & LxSecurityAuditNetworkSuccess) != 0,
+        (categories & LxSecurityAuditNetworkFailure) != 0,
+        (event.Fields & LxNetworkAuditResult) != 0,
+        event.Result);
+}
+
+bool ShouldReportSystemAudit(uint32_t categories, const LX_INIT_SYSTEM_AUDIT& event)
+{
+    const bool hasResult = (event.Fields & LxSystemAuditResult) != 0;
+    switch (event.Operation)
+    {
+    case LX_SYSTEM_AUDIT_OPERATION::InitModule:
+    case LX_SYSTEM_AUDIT_OPERATION::FinitModule:
+        return ShouldReportOutcome((categories & LxSecurityAuditKernelModuleSuccess) != 0, false, hasResult, event.Result);
+    case LX_SYSTEM_AUDIT_OPERATION::SetUid:
+    case LX_SYSTEM_AUDIT_OPERATION::SetGid:
+    case LX_SYSTEM_AUDIT_OPERATION::SetResGid:
+        return ShouldReportOutcome((categories & LxSecurityAuditPrivilegeSuccess) != 0, false, hasResult, event.Result);
+    case LX_SYSTEM_AUDIT_OPERATION::SetNamespace:
+    case LX_SYSTEM_AUDIT_OPERATION::Unshare:
+        return ShouldReportOutcome(
+            (categories & LxSecurityAuditNamespaceSuccess) != 0,
+            (categories & LxSecurityAuditNamespaceFailure) != 0,
+            hasResult,
+            event.Result);
+    default:
+        return false;
+    }
+}
+
+void AddAttributionJson(nlohmann::json& data, const AuditAttribution* attribution)
+{
+    if (attribution == nullptr)
+    {
+        return;
+    }
+    if (attribution->HostDeviceId && !attribution->HostDeviceId->empty())
+    {
+        data["hostDeviceId"] = *attribution->HostDeviceId;
+    }
+    if (attribution->WslDeviceId && !attribution->WslDeviceId->empty())
+    {
+        data["wslDeviceId"] = *attribution->WslDeviceId;
+    }
+    if (attribution->DistroId && *attribution->DistroId != GUID{})
+    {
+        data["distroId"] = wsl::shared::string::GuidToString<char>(*attribution->DistroId);
+    }
+    if (attribution->DistroName && !attribution->DistroName->empty())
+    {
+        data["distro"] = wsl::shared::string::WideToMultiByte(*attribution->DistroName);
+    }
+    if (attribution->ContainerId && !attribution->ContainerId->empty())
+    {
+        data["containerId"] = *attribution->ContainerId;
+    }
+}
+
+std::wstring FormatAttributionDisplay(const nlohmann::json& data, bool includeDistribution)
+{
+    if (includeDistribution)
+    {
+        if (!data.contains("hostDeviceId") && !data.contains("wslDeviceId") && !data.contains("distro") &&
+            !data.contains("distroId") && !data.contains("containerId"))
+        {
+            return {};
+        }
+        return wsl::shared::Localization::MessageSecurityAuditAttributionDisplay(
+            FormatEventField(data, "hostDeviceId"),
+            FormatEventField(data, "wslDeviceId"),
+            FormatEventField(data, "distro"),
+            FormatEventField(data, "distroId"),
+            FormatEventField(data, "containerId"));
+    }
+
+    if (!data.contains("hostDeviceId") && !data.contains("wslDeviceId") && !data.contains("containerId"))
+    {
+        return {};
+    }
+    return wsl::shared::Localization::MessageSecurityAuditDeviceAttributionDisplay(
+        FormatEventField(data, "hostDeviceId"), FormatEventField(data, "wslDeviceId"), FormatEventField(data, "containerId"));
 }
 
 void Uninstall()

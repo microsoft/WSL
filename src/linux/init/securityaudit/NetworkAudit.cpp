@@ -118,6 +118,7 @@ std::optional<LX_INIT_NETWORK_AUDIT> DecodeNetworkAudit(gsl::span<const gsl::byt
     message.Header.MessageType = message.Type;
     message.Header.MessageSize = sizeof(message);
     message.Operation = *operation;
+    message.TimestampNs = event.base.timestamp_exit_ns != 0 ? event.base.timestamp_exit_ns : event.base.timestamp_enter_ns;
     message.Uid = message.Euid = INVALID_CRED;
     message.Pid = event.base.pid;
     if (!(event.base.status & STATUS_CRED))
@@ -167,7 +168,7 @@ std::optional<LX_INIT_NETWORK_AUDIT> DecodeNetworkAudit(gsl::span<const gsl::byt
         }
         break;
     case LX_NETWORK_AUDIT_OPERATION::Bind:
-        message.Local = NetworkSockaddr(event, false, true);
+        message.Local = NetworkSockaddr(event, true, true);
         break;
     case LX_NETWORK_AUDIT_OPERATION::Connect:
         message.Remote = NetworkSockaddr(event, true, true);

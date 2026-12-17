@@ -53,7 +53,7 @@ namespace {
 static_assert(MSG_NETWORK_SOCKET <= UINT16_MAX && MSG_NETWORK_CONNECT <= UINT16_MAX && MSG_NETWORK_BIND <= UINT16_MAX);
 static_assert(MSG_NETWORK_ACCEPT <= UINT16_MAX);
 
-std::wstring FormatNetworkAudit(gsl::span<gsl::byte> bytes)
+std::wstring FormatNetworkAudit(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution)
 {
     using Json = nlohmann::json;
     const auto* event = gslhelpers::try_get_struct<LX_INIT_NETWORK_AUDIT>(bytes);
@@ -63,6 +63,7 @@ std::wstring FormatNetworkAudit(gsl::span<gsl::byte> bytes)
             event->Header.MessageType != event->Type || (event->Fields & ~(LxNetworkAuditResult | LxNetworkAuditProtocol)) != 0);
 
     Json data{{"schemaVersion", 1}, {"syscall", NetworkSyscallName(event->Operation)}};
+    AddAttributionJson(data, attribution);
     if (event->Pid != 0)
     {
         data["pid"] = event->Pid;
@@ -83,6 +84,11 @@ std::wstring FormatNetworkAudit(gsl::span<gsl::byte> bytes)
             data["namespaceIds"][name] = value;
         }
     }
+    if (event->TimestampNs != 0)
+    {
+        data["timestampNs"] = std::to_string(event->TimestampNs);
+        data["timestampClock"] = "monotonic";
+    }
     if (event->Fields & LxNetworkAuditResult)
     {
         THROW_HR_IF(E_INVALIDARG, event->Result < -4095);
@@ -101,7 +107,7 @@ std::wstring FormatNetworkAudit(gsl::span<gsl::byte> bytes)
         }
         break;
     case LX_NETWORK_AUDIT_OPERATION::Bind:
-        AddNetworkEndpoint(data, event->Local, "localIp");
+        AddNetworkEndpoint(data, event->Local, "localIp", "localPort");
         break;
     case LX_NETWORK_AUDIT_OPERATION::Connect:
     case LX_NETWORK_AUDIT_OPERATION::Accept:
@@ -112,7 +118,7 @@ std::wstring FormatNetworkAudit(gsl::span<gsl::byte> bytes)
     default:
         break;
     }
-    return wsl::shared::string::MultiByteToWide(EscapeEventParameters(data.dump()));
+    return wsl::shared::string::MultiByteToWide(EscapeEventParameters(data.dump(-1, ' ', true)));
 }
 
 std::wstring FormatNetworkAuditDisplay(LX_NETWORK_AUDIT_OPERATION operation, std::wstring_view details)
@@ -123,42 +129,44 @@ std::wstring FormatNetworkAuditDisplay(LX_NETWORK_AUDIT_OPERATION operation, std
     THROW_HR_IF(E_INVALIDARG, !data.is_object());
     const auto namespaces = data.value("namespaceIds", Json::object());
     THROW_HR_IF(E_INVALIDARG, !namespaces.is_object());
+
+    std::wstring body;
     if (operation == LX_NETWORK_AUDIT_OPERATION::Socket)
     {
-        return FormatSyscallEventDisplay(
-            NetworkSyscallName(operation),
-            Localization::MessageSecurityAuditNetworkSocketDisplay(
-                FormatEventField(data, "pid"),
-                FormatEventField(data, "uid"),
-                FormatEventField(data, "euid"),
-                FormatEventField(data, "protocol"),
-                FormatEventField(namespaces, "pid"),
-                FormatEventField(namespaces, "mount"),
-                FormatEventField(namespaces, "network"),
-                FormatEventField(data, "result"),
-                FormatEventField(data, "error")));
-    }
-    if (operation == LX_NETWORK_AUDIT_OPERATION::Bind)
-    {
-        return FormatSyscallEventDisplay(
-            NetworkSyscallName(operation),
-            Localization::MessageSecurityAuditNetworkBindDisplay(
-                FormatEventField(data, "pid"),
-                FormatEventField(data, "uid"),
-                FormatEventField(data, "euid"),
-                FormatEventField(namespaces, "pid"),
-                FormatEventField(namespaces, "mount"),
-                FormatEventField(namespaces, "network"),
-                FormatEventField(data, "localIp"),
-                FormatEventField(data, "result"),
-                FormatEventField(data, "error")));
-    }
-    return FormatSyscallEventDisplay(
-        NetworkSyscallName(operation),
-        Localization::MessageSecurityAuditNetworkEndpointsDisplay(
+        body = Localization::MessageSecurityAuditNetworkSocketDisplay(
             FormatEventField(data, "pid"),
             FormatEventField(data, "uid"),
             FormatEventField(data, "euid"),
+            FormatEventField(data, "timestampNs"),
+            FormatEventField(data, "protocol"),
+            FormatEventField(namespaces, "pid"),
+            FormatEventField(namespaces, "mount"),
+            FormatEventField(namespaces, "network"),
+            FormatEventField(data, "result"),
+            FormatEventField(data, "error"));
+    }
+    else if (operation == LX_NETWORK_AUDIT_OPERATION::Bind)
+    {
+        body = Localization::MessageSecurityAuditNetworkBindDisplay(
+            FormatEventField(data, "pid"),
+            FormatEventField(data, "uid"),
+            FormatEventField(data, "euid"),
+            FormatEventField(data, "timestampNs"),
+            FormatEventField(namespaces, "pid"),
+            FormatEventField(namespaces, "mount"),
+            FormatEventField(namespaces, "network"),
+            FormatEventField(data, "localIp"),
+            FormatEventField(data, "localPort"),
+            FormatEventField(data, "result"),
+            FormatEventField(data, "error"));
+    }
+    else
+    {
+        body = Localization::MessageSecurityAuditNetworkEndpointsDisplay(
+            FormatEventField(data, "pid"),
+            FormatEventField(data, "uid"),
+            FormatEventField(data, "euid"),
+            FormatEventField(data, "timestampNs"),
             FormatEventField(namespaces, "pid"),
             FormatEventField(namespaces, "mount"),
             FormatEventField(namespaces, "network"),
@@ -167,7 +175,13 @@ std::wstring FormatNetworkAuditDisplay(LX_NETWORK_AUDIT_OPERATION operation, std
             FormatEventField(data, "remoteIp"),
             FormatEventField(data, "remotePort"),
             FormatEventField(data, "result"),
-            FormatEventField(data, "error")));
+            FormatEventField(data, "error"));
+    }
+    if (const auto attribution = FormatAttributionDisplay(data); !attribution.empty())
+    {
+        body = attribution + L"\n\n" + body;
+    }
+    return FormatSyscallEventDisplay(NetworkSyscallName(operation), body);
 }
 
 void ReportNetworkAudit(EventSource& source, const LX_INIT_NETWORK_AUDIT& event, std::wstring_view details)
