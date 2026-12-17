@@ -467,6 +467,8 @@ try
     {
         // Complete the audit bootstrap handshake before the session takes ownership of this channel.
         LX_INIT_SECURITY_AUDIT_CONFIG audit{};
+        audit.Header.MessageType = audit.Type;
+        audit.Header.MessageSize = sizeof(audit);
         audit.Categories = auditCategories;
         audit.IncludeCommandLine = includeCommandLine;
         try
