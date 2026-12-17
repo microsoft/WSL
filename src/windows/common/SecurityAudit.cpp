@@ -329,7 +329,7 @@ void EventSource::Report(DWORD eventId, std::span<std::wstring> fields)
 
 uint32_t GetAuditEventPidNamespace(gsl::span<const gsl::byte> bytes)
 {
-    const auto* header = gslhelpers::try_get_struct<MESSAGE_HEADER>(bytes);
+    const auto* header = gslhelpers::try_get_struct<const MESSAGE_HEADER>(bytes);
     if (!header)
     {
         return 0;
@@ -337,25 +337,25 @@ uint32_t GetAuditEventPidNamespace(gsl::span<const gsl::byte> bytes)
     switch (header->MessageType)
     {
     case LxInitMessageProcessCreated:
-        if (const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_CREATED>(bytes))
+        if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_PROCESS_CREATED>(bytes))
         {
             return event->PidNamespace;
         }
         break;
     case LxInitMessageNetworkAudit:
-        if (const auto* event = gslhelpers::try_get_struct<LX_INIT_NETWORK_AUDIT>(bytes))
+        if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_NETWORK_AUDIT>(bytes))
         {
             return event->PidNamespace;
         }
         break;
     case LxInitMessageSystemAudit:
-        if (const auto* event = gslhelpers::try_get_struct<LX_INIT_SYSTEM_AUDIT>(bytes))
+        if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_SYSTEM_AUDIT>(bytes))
         {
             return event->PidNamespace;
         }
         break;
     case LxInitMessageProcessExecutedDetails:
-        if (const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes))
+        if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes))
         {
             return event->PidNamespace;
         }
