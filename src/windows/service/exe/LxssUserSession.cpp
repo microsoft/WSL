@@ -2863,7 +2863,7 @@ std::shared_ptr<LxssRunningInstance> LxssUserSessionImpl::_CreateInstance(_In_op
                         configuration,
                         defaultUid,
                         clientKey,
-                        std::bind(s_TerminateInstance, this, registration.Id(), clientKey, false),
+                        std::bind(s_TerminateInstance, this, registration.Id(), clientKey, TerminationMode::Force),
                         std::bind(s_UpdateInit, this, configuration),
                         Flags,
                         _GetResultantConfig(userToken.get()).InstanceIdleTimeout);
@@ -2966,7 +2966,8 @@ std::shared_ptr<LxssRunningInstance> LxssUserSessionImpl::_CreateInstance(_In_op
 
     // Determine the idle timeout for the instance. A value of less than zero indicates that the instance
     // should never be idle-terminated.
-    if (instance->GetIdleTimeout() >= 0)
+    const auto idleTimeout = instance->GetIdleTimeout();
+    if (idleTimeout >= 0)
     {
         // Register a client termination callback with the lifetime manager. If the
         // ignore client callback flag is specified and there are no other clients,
@@ -2978,8 +2979,9 @@ std::shared_ptr<LxssRunningInstance> LxssUserSessionImpl::_CreateInstance(_In_op
         }
 
         const auto clientKey = instance->GetLifetimeManagerId();
+        const auto mode = idleTimeout == 0 ? TerminationMode::ScheduleRetryOnRefusal : TerminationMode::Normal;
         m_lifetimeManager.RegisterCallback(
-            clientKey, std::bind(s_TerminateInstance, this, registration.Id(), clientKey, true), currentProcess.get(), instance->GetIdleTimeout());
+            clientKey, std::bind(s_TerminateInstance, this, registration.Id(), clientKey, mode), currentProcess.get(), idleTimeout);
     }
 
     // If the system distro flag was specified, return the system distro for the instance.
@@ -3925,7 +3927,7 @@ void LxssUserSessionImpl::_SetDistributionInstalled(_In_ const wil::shared_handl
 }
 
 _Requires_lock_not_held_(m_instanceLock)
-bool LxssUserSessionImpl::_TerminateInstance(_In_ LPCGUID DistroGuid, _In_ ULONG64 ClientLifetimeId, _In_ bool CheckForClients)
+bool LxssUserSessionImpl::_TerminateInstance(_In_ LPCGUID DistroGuid, _In_ ULONG64 ClientLifetimeId, _In_ TerminationMode Mode)
 {
     std::lock_guard lock(m_instanceLock);
 
@@ -3936,7 +3938,20 @@ bool LxssUserSessionImpl::_TerminateInstance(_In_ LPCGUID DistroGuid, _In_ ULONG
         return true;
     }
 
-    return _TerminateInstanceInternal(DistroGuid, CheckForClients);
+    const bool success = _TerminateInstanceInternal(DistroGuid, Mode != TerminationMode::Force);
+    // The lifetime manager won't retry an immediate stop on client exit. Hand off the first refusal to its timer.
+    if (!success && Mode == TerminationMode::ScheduleRetryOnRefusal)
+    {
+        m_lifetimeManager.RegisterCallback(
+            ClientLifetimeId,
+            std::bind(s_TerminateInstance, this, *DistroGuid, ClientLifetimeId, TerminationMode::Normal),
+            nullptr,
+            wsl::core::Config::c_defaultInstanceIdleTimeoutMs);
+        // The retry is already registered, so report this callback as complete.
+        return true;
+    }
+
+    return success;
 }
 
 _Requires_exclusive_lock_held_(m_instanceLock)
@@ -4497,12 +4512,12 @@ LX_INIT_DRVFS_MOUNT LxssUserSessionImpl::s_InitializeDrvFs(_In_ const std::weak_
     }
 }
 
-bool LxssUserSessionImpl::s_TerminateInstance(_Inout_ LxssUserSessionImpl* UserSession, _In_ GUID DistroGuid, _In_ ULONG64 ClientLifetimeId, _In_ bool CheckForClients)
+bool LxssUserSessionImpl::s_TerminateInstance(_Inout_ LxssUserSessionImpl* UserSession, _In_ GUID DistroGuid, _In_ ULONG64 ClientLifetimeId, _In_ TerminationMode Mode)
 {
     bool success = true;
     try
     {
-        success = UserSession->_TerminateInstance(&DistroGuid, ClientLifetimeId, CheckForClients);
+        success = UserSession->_TerminateInstance(&DistroGuid, ClientLifetimeId, Mode);
     }
     CATCH_LOG()
 
