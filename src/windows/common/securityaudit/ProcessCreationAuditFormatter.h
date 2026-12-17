@@ -3,17 +3,15 @@
 #pragma once
 
 #include <cstdint>
-#include <string>
-#include <string_view>
 #include <gsl/gsl>
 
 namespace wsl::windows::common::securityaudit {
 
 class EventSource;
 struct AuditAttribution;
+struct FormattedAuditEvent;
 
-std::wstring FormatProcessCreation(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution = nullptr);
-std::wstring FormatProcessCreationDisplay(std::wstring_view details);
-void ReportProcessCreation(EventSource& source, uint32_t childPid, std::wstring_view details);
+FormattedAuditEvent FormatProcessCreation(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution = nullptr);
+void ReportProcessCreation(EventSource& source, uint32_t childPid, const FormattedAuditEvent& formatted);
 
 } // namespace wsl::windows::common::securityaudit

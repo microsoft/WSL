@@ -295,19 +295,18 @@ class SecurityAuditTests
         attribution.DistroName = L"Ubuntu";
         attribution.ContainerId = "container-abc";
 
-        const auto jsonText = FormatProcessCreation(gsl::as_writable_bytes(gsl::span{&event, 1}), &attribution);
-        const auto json = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(jsonText));
+        const auto formatted = FormatProcessCreation(gsl::as_writable_bytes(gsl::span{&event, 1}), &attribution);
+        const auto json = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(formatted.Details));
         VERIFY_ARE_EQUAL(std::string("host-guid-1"), json.at("hostDeviceId").get<std::string>());
         VERIFY_ARE_EQUAL(std::string("vm-guid-2"), json.at("wslDeviceId").get<std::string>());
         VERIFY_ARE_EQUAL(std::string("Ubuntu"), json.at("distro").get<std::string>());
         VERIFY_ARE_EQUAL(std::string("container-abc"), json.at("containerId").get<std::string>());
         VERIFY_IS_TRUE(json.contains("distroId"));
 
-        const auto display = FormatProcessCreationDisplay(jsonText);
-        VERIFY_IS_TRUE(display.find(L"host-guid-1") != std::wstring::npos);
-        VERIFY_IS_TRUE(display.find(L"vm-guid-2") != std::wstring::npos);
-        VERIFY_IS_TRUE(display.find(L"Ubuntu") != std::wstring::npos);
-        VERIFY_IS_TRUE(display.find(L"container-abc") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"host-guid-1") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"vm-guid-2") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"Ubuntu") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"container-abc") != std::wstring::npos);
     }
 
     TEST_METHOD(FormatNetworkBindIncludesLocalPortAndAttribution)
@@ -335,8 +334,8 @@ class SecurityAuditTests
         attribution.WslDeviceId = "vm-guid-net";
         attribution.DistroName = L"Debian";
 
-        const auto jsonText = FormatNetworkAudit(gsl::as_writable_bytes(gsl::span{&event, 1}), &attribution);
-        const auto json = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(jsonText));
+        const auto formatted = FormatNetworkAudit(gsl::as_writable_bytes(gsl::span{&event, 1}), &attribution);
+        const auto json = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(formatted.Details));
         VERIFY_ARE_EQUAL(std::string("bind"), json.at("syscall").get<std::string>());
         VERIFY_ARE_EQUAL(std::string("127.0.0.1"), json.at("localIp").get<std::string>());
         VERIFY_ARE_EQUAL(uint32_t{8080}, json.at("localPort").get<uint32_t>());
@@ -344,11 +343,10 @@ class SecurityAuditTests
         VERIFY_ARE_EQUAL(std::string("host-guid-net"), json.at("hostDeviceId").get<std::string>());
         VERIFY_ARE_EQUAL(std::string("Debian"), json.at("distro").get<std::string>());
 
-        const auto display = FormatNetworkAuditDisplay(event.Operation, jsonText);
-        VERIFY_IS_TRUE(display.find(L"127.0.0.1") != std::wstring::npos);
-        VERIFY_IS_TRUE(display.find(L"8080") != std::wstring::npos);
-        VERIFY_IS_TRUE(display.find(L"987654321") != std::wstring::npos);
-        VERIFY_IS_TRUE(display.find(L"Debian") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"127.0.0.1") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"8080") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"987654321") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"Debian") != std::wstring::npos);
     }
 
     TEST_METHOD(FormatSystemAuditIncludesContextAndNamespaceChange)
@@ -359,7 +357,7 @@ class SecurityAuditTests
         event.Header.MessageType = event.Type;
         event.Header.MessageSize = sizeof(event);
         event.Operation = LX_SYSTEM_AUDIT_OPERATION::Unshare;
-        event.Fields = LxSystemAuditResult | LxSystemAuditComm | LxSystemAuditNamespace;
+        event.Fields = LxSystemAuditResult | LxSystemAuditNamespace;
         event.TimestampNs = 555666777;
         event.Result = -1;
         event.Pid = 444;
@@ -377,29 +375,26 @@ class SecurityAuditTests
         event.OriginMountNamespace = 4026531840;
         event.NewMountNamespace = 4026532999;
         event.NewNetNamespace = 4026533000;
-        strcpy_s(event.Comm, "unshare");
 
         AuditAttribution attribution;
         attribution.HostDeviceId = "host-guid-sys";
         attribution.WslDeviceId = "vm-guid-sys";
         attribution.DistroName = L"Ubuntu";
 
-        const auto jsonText = FormatSystemAudit(gsl::as_writable_bytes(gsl::span{&event, 1}), &attribution);
-        const auto json = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(jsonText));
+        const auto formatted = FormatSystemAudit(gsl::as_writable_bytes(gsl::span{&event, 1}), &attribution);
+        const auto json = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(formatted.Details));
         VERIFY_ARE_EQUAL(std::string("unshare"), json.at("syscall").get<std::string>());
         VERIFY_ARE_EQUAL(uint32_t{444}, json.at("pid").get<uint32_t>());
         VERIFY_ARE_EQUAL(uint32_t{445}, json.at("tid").get<uint32_t>());
-        VERIFY_ARE_EQUAL(std::string("unshare"), json.at("executable").get<std::string>());
         VERIFY_ARE_EQUAL(int64_t{-1}, json.at("result").get<int64_t>());
         VERIFY_ARE_EQUAL(int64_t{1}, json.at("error").get<int64_t>());
         VERIFY_ARE_EQUAL(uint32_t{4026531840}, json.at("namespaceChange").at("originMount").get<uint32_t>());
         VERIFY_ARE_EQUAL(uint32_t{4026532999}, json.at("namespaceChange").at("mount").get<uint32_t>());
         VERIFY_ARE_EQUAL(uint32_t{4026533000}, json.at("namespaceChange").at("net").get<uint32_t>());
 
-        const auto display = FormatSystemAuditDisplay(event.Operation, jsonText);
-        VERIFY_IS_TRUE(display.find(L"4026532999") != std::wstring::npos);
-        VERIFY_IS_TRUE(display.find(L"4026531840") != std::wstring::npos);
-        VERIFY_IS_TRUE(display.find(L"Ubuntu") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"4026532999") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"4026531840") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"Ubuntu") != std::wstring::npos);
     }
 
     TEST_METHOD(CategoryPolicyOutcomeFiltering)

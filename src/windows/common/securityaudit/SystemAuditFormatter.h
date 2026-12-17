@@ -4,16 +4,14 @@
 
 #include "lxinitshared.h"
 #include <gsl/gsl>
-#include <string>
-#include <string_view>
 
 namespace wsl::windows::common::securityaudit {
 
 class EventSource;
 struct AuditAttribution;
+struct FormattedAuditEvent;
 
-std::wstring FormatSystemAudit(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution = nullptr);
-std::wstring FormatSystemAuditDisplay(LX_SYSTEM_AUDIT_OPERATION operation, std::wstring_view details);
-void ReportSystemAudit(EventSource& source, const LX_INIT_SYSTEM_AUDIT& event, std::wstring_view details);
+FormattedAuditEvent FormatSystemAudit(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution = nullptr);
+void ReportSystemAudit(EventSource& source, const LX_INIT_SYSTEM_AUDIT& event, const FormattedAuditEvent& formatted);
 
 } // namespace wsl::windows::common::securityaudit

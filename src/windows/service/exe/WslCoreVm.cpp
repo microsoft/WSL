@@ -27,10 +27,7 @@ Abstract:
 #include "DnsResolver.h"
 #include "ConsommeNetworking.h"
 #include "SecurityAudit.h"
-#include "securityaudit/ProcessCreationAuditFormatter.h"
 #include "securityaudit/ProcessExecutionAuditFormatter.h"
-#include "securityaudit/NetworkAuditFormatter.h"
-#include "securityaudit/SystemAuditFormatter.h"
 
 #include <TraceLoggingProvider.h>
 
@@ -572,9 +569,8 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
                 }
                 else if (FAILED(result))
                 {
-                    EMIT_USER_WARNING(
-                        wsl::shared::Localization::MessagedFailedToCreateSwapVhd(
-                            m_vmConfig.SwapFilePath.c_str(), wsl::windows::common::wslutil::GetSystemErrorString(result).c_str()));
+                    EMIT_USER_WARNING(wsl::shared::Localization::MessagedFailedToCreateSwapVhd(
+                        m_vmConfig.SwapFilePath.c_str(), wsl::windows::common::wslutil::GetSystemErrorString(result).c_str()));
 
                     THROW_HR(result);
                 }
@@ -638,9 +634,8 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
             }
             if (!natNetwork)
             {
-                EMIT_USER_WARNING(
-                    wsl::shared::Localization::MessageNetworkInitializationFailedFallback2(
-                        ToString(m_vmConfig.NetworkingMode), ToString(NetworkingMode::Consomme)));
+                EMIT_USER_WARNING(wsl::shared::Localization::MessageNetworkInitializationFailedFallback2(
+                    ToString(m_vmConfig.NetworkingMode), ToString(NetworkingMode::Consomme)));
 
                 m_vmConfig.NetworkingMode = NetworkingMode::Consomme;
             }
@@ -752,9 +747,8 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
             }
 
             // Fall back to no networking.
-            EMIT_USER_WARNING(
-                wsl::shared::Localization::MessageNetworkInitializationFailedFallback2(
-                    ToString(m_vmConfig.NetworkingMode), ToString(NetworkingMode::None)));
+            EMIT_USER_WARNING(wsl::shared::Localization::MessageNetworkInitializationFailedFallback2(
+                ToString(m_vmConfig.NetworkingMode), ToString(NetworkingMode::None)));
 
             m_vmConfig.NetworkingMode = NetworkingMode::None;
             m_networkingEngine.reset();
@@ -2357,7 +2351,7 @@ void WslCoreVm::RegisterAuditDistribution(const WSLDistributionInformation& Dist
     THROW_HR_IF(E_INVALIDARG, Distribution.PidNamespace == 0 || Distribution.Id == GUID{} || !Distribution.Name || !*Distribution.Name);
     auto lock = m_auditDistributionLock.lock_exclusive();
     m_auditDistributions.insert_or_assign(
-        Distribution.PidNamespace, securityaudit::ProcessExecutionDistribution{Distribution.Id, Distribution.Name});
+        Distribution.PidNamespace, securityaudit::AuditDistribution{Distribution.Id, Distribution.Name});
 }
 
 void WslCoreVm::UnregisterAuditDistribution(uint64_t PidNamespace)
@@ -2393,118 +2387,9 @@ try
     for (;;)
     {
         gsl::span<gsl::byte> bytes;
-        const auto& header = channel.ReceiveMessage<MESSAGE_HEADER>(&bytes);
-        if (header.MessageType == LxInitMessageProcessExecuted)
-        {
-            const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED>(bytes);
-            THROW_HR_IF(E_INVALIDARG, !event || bytes.size() != sizeof(*event));
-            if ((categories & LxSecurityAuditProcessExecution) != 0)
-            {
-                securityaudit::ReportProcessExecution(source, event->Pid);
-            }
-            continue;
-        }
-        THROW_HR_IF(
-            E_INVALIDARG,
-            header.MessageType != LxInitMessageProcessCreated && header.MessageType != LxInitMessageProcessExecutedDetails &&
-                header.MessageType != LxInitMessageNetworkAudit && header.MessageType != LxInitMessageSystemAudit);
-        std::wstring details;
-        bool shouldReport = true;
-        try
-        {
-            switch (header.MessageType)
-            {
-            case LxInitMessageProcessCreated:
-            {
-                const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_CREATED>(bytes);
-                THROW_HR_IF(E_INVALIDARG, !event);
-                if ((categories & LxSecurityAuditProcessCreation) == 0)
-                {
-                    shouldReport = false;
-                    break;
-                }
-                const auto attribution = buildAttribution(event->PidNamespace);
-                details = securityaudit::FormatProcessCreation(bytes, &attribution);
-                break;
-            }
-            case LxInitMessageNetworkAudit:
-            {
-                const auto* event = gslhelpers::try_get_struct<LX_INIT_NETWORK_AUDIT>(bytes);
-                THROW_HR_IF(E_INVALIDARG, !event);
-                if (!securityaudit::ShouldReportNetworkAudit(categories, *event))
-                {
-                    shouldReport = false;
-                    break;
-                }
-                const auto attribution = buildAttribution(event->PidNamespace);
-                details = securityaudit::FormatNetworkAudit(bytes, &attribution);
-                break;
-            }
-            case LxInitMessageSystemAudit:
-            {
-                const auto* event = gslhelpers::try_get_struct<LX_INIT_SYSTEM_AUDIT>(bytes);
-                THROW_HR_IF(E_INVALIDARG, !event);
-                if (!securityaudit::ShouldReportSystemAudit(categories, *event))
-                {
-                    shouldReport = false;
-                    break;
-                }
-                const auto attribution = buildAttribution(event->PidNamespace);
-                details = securityaudit::FormatSystemAudit(bytes, &attribution);
-                break;
-            }
-            case LxInitMessageProcessExecutedDetails:
-            {
-                const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes);
-                THROW_HR_IF(E_INVALIDARG, !event);
-                if ((categories & LxSecurityAuditProcessExecution) == 0)
-                {
-                    shouldReport = false;
-                    break;
-                }
-                const auto attribution = buildAttribution(event->PidNamespace);
-                details = securityaudit::FormatProcessExecution(bytes, includeCommandLine, &attribution);
-                break;
-            }
-            }
-        }
-        catch (const wil::ResultException& error)
-        {
-            THROW_HR_IF(error.GetErrorCode(), error.GetErrorCode() != E_INVALIDARG);
-            LOG_CAUGHT_EXCEPTION();
-            continue;
-        }
-        if (!shouldReport)
-        {
-            continue;
-        }
-        switch (header.MessageType)
-        {
-        case LxInitMessageProcessCreated:
-        {
-            const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_CREATED>(bytes);
-            securityaudit::ReportProcessCreation(source, event->ChildPid, details);
-            break;
-        }
-        case LxInitMessageNetworkAudit:
-        {
-            const auto* event = gslhelpers::try_get_struct<LX_INIT_NETWORK_AUDIT>(bytes);
-            securityaudit::ReportNetworkAudit(source, *event, details);
-            break;
-        }
-        case LxInitMessageSystemAudit:
-        {
-            const auto* event = gslhelpers::try_get_struct<LX_INIT_SYSTEM_AUDIT>(bytes);
-            securityaudit::ReportSystemAudit(source, *event, details);
-            break;
-        }
-        case LxInitMessageProcessExecutedDetails:
-        {
-            const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes);
-            securityaudit::ReportProcessExecutionDetails(source, event->Pid, details);
-            break;
-        }
-        }
+        (void)channel.ReceiveMessage<MESSAGE_HEADER>(&bytes);
+        const auto attribution = buildAttribution(securityaudit::GetAuditEventPidNamespace(bytes));
+        securityaudit::ReportEvent(source, bytes, categories, includeCommandLine, &attribution);
     }
 }
 catch (...)
@@ -2719,8 +2604,8 @@ void WslCoreVm::ValidateNetworkingMode()
         if (disabledComponents == c_ipv6Disabled)
         {
             m_vmConfig.NetworkingMode = NetworkingMode::Nat;
-            EMIT_USER_WARNING(
-                Localization::MessageMirroredNetworkingNotSupportedReason(Localization::MessageMirroredNetworkingNotSupportedIpv6Disabled()));
+            EMIT_USER_WARNING(Localization::MessageMirroredNetworkingNotSupportedReason(
+                Localization::MessageMirroredNetworkingNotSupportedIpv6Disabled()));
         }
     }
 
@@ -2730,16 +2615,15 @@ void WslCoreVm::ValidateNetworkingMode()
         if ((m_kernelVersion < std::make_tuple(5u, 10u, 0u)) || !m_seccompAvailable)
         {
             m_vmConfig.NetworkingMode = NetworkingMode::Nat;
-            EMIT_USER_WARNING(
-                Localization::MessageMirroredNetworkingNotSupportedReason(Localization::MessageMirroredNetworkingNotSupportedKernel()));
+            EMIT_USER_WARNING(Localization::MessageMirroredNetworkingNotSupportedReason(
+                Localization::MessageMirroredNetworkingNotSupportedKernel()));
         }
         else if (!wsl::core::networking::IsFlowSteeringSupportedByHns() || !m_vmConfig.FirewallConfig.Enabled())
         {
             m_vmConfig.NetworkingMode = NetworkingMode::Nat;
-            EMIT_USER_WARNING(
-                Localization::MessageMirroredNetworkingNotSupportedReason(
-                    Localization::MessageMirroredNetworkingNotSupportedWindowsVersion(
-                        m_windowsVersion.BuildNumber, m_windowsVersion.UpdateBuildRevision)));
+            EMIT_USER_WARNING(Localization::MessageMirroredNetworkingNotSupportedReason(
+                Localization::MessageMirroredNetworkingNotSupportedWindowsVersion(
+                    m_windowsVersion.BuildNumber, m_windowsVersion.UpdateBuildRevision)));
         }
     }
 

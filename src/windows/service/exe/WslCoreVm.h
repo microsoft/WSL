@@ -30,7 +30,7 @@ Abstract:
 #include "INetworkingEngine.h"
 #include "SocketChannel.h"
 #include "DeviceHostProxy.h"
-#include "securityaudit/ProcessExecutionAuditFormatter.h"
+#include "SecurityAudit.h"
 
 #define UTILITY_VM_SHUTDOWN_TIMEOUT (30 * 1000)
 #define UTILITY_VM_TERMINATE_TIMEOUT (30 * 1000)
@@ -286,7 +286,7 @@ private:
     std::thread m_securityAuditThread;
     // Teardown joins the audit worker while holding the main VM/session locks.
     wil::srwlock m_auditDistributionLock;
-    _Guarded_by_(m_auditDistributionLock) std::map<uint64_t, wsl::windows::common::securityaudit::ProcessExecutionDistribution> m_auditDistributions;
+    _Guarded_by_(m_auditDistributionLock) std::map<uint64_t, wsl::windows::common::securityaudit::AuditDistribution> m_auditDistributions;
 
     std::unique_ptr<wsl::core::INetworkingEngine> m_networkingEngine;
 

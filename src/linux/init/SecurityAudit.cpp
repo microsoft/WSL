@@ -27,56 +27,6 @@ struct AuditContext
     bool includeCommandLine = false;
 };
 
-bool ShouldForwardOutcome(bool allowSuccess, bool allowFailure, bool hasResult, int64_t result)
-{
-    if (!allowSuccess && !allowFailure)
-    {
-        return false;
-    }
-    if (allowSuccess && allowFailure)
-    {
-        return true;
-    }
-    if (!hasResult)
-    {
-        return false;
-    }
-    return result >= 0 ? allowSuccess : allowFailure;
-}
-
-bool ShouldForwardNetworkAudit(uint32_t categories, const LX_INIT_NETWORK_AUDIT& message)
-{
-    return ShouldForwardOutcome(
-        (categories & LxSecurityAuditNetworkSuccess) != 0,
-        (categories & LxSecurityAuditNetworkFailure) != 0,
-        (message.Fields & LxNetworkAuditResult) != 0,
-        message.Result);
-}
-
-bool ShouldForwardSystemAudit(uint32_t categories, const LX_INIT_SYSTEM_AUDIT& message)
-{
-    const bool hasResult = (message.Fields & LxSystemAuditResult) != 0;
-    switch (message.Operation)
-    {
-    case LX_SYSTEM_AUDIT_OPERATION::InitModule:
-    case LX_SYSTEM_AUDIT_OPERATION::FinitModule:
-        return ShouldForwardOutcome((categories & LxSecurityAuditKernelModuleSuccess) != 0, false, hasResult, message.Result);
-    case LX_SYSTEM_AUDIT_OPERATION::SetUid:
-    case LX_SYSTEM_AUDIT_OPERATION::SetGid:
-    case LX_SYSTEM_AUDIT_OPERATION::SetResGid:
-        return ShouldForwardOutcome((categories & LxSecurityAuditPrivilegeSuccess) != 0, false, hasResult, message.Result);
-    case LX_SYSTEM_AUDIT_OPERATION::SetNamespace:
-    case LX_SYSTEM_AUDIT_OPERATION::Unshare:
-        return ShouldForwardOutcome(
-            (categories & LxSecurityAuditNamespaceSuccess) != 0,
-            (categories & LxSecurityAuditNamespaceFailure) != 0,
-            hasResult,
-            message.Result);
-    default:
-        return false;
-    }
-}
-
 std::vector<syscall_config> BuildSyscallConfig(uint32_t categories)
 {
     std::vector<syscall_config> syscalls;
@@ -197,14 +147,14 @@ void ProcessEvent(void* context, int, void* data, unsigned int size)
         {
             if (auto message = decode(wsl::linux::securityaudit::DecodeNetworkAudit))
             {
-                if (ShouldForwardNetworkAudit(audit.categories, *message))
+                if (ShouldAuditNetworkEvent(audit.categories, *message))
                 {
                     audit.channel.SendMessage(*message);
                 }
             }
             else if (auto message = decode(wsl::linux::securityaudit::DecodeSystemAudit))
             {
-                if (ShouldForwardSystemAudit(audit.categories, *message))
+                if (ShouldAuditSystemEvent(audit.categories, *message))
                 {
                     audit.channel.SendMessage(*message);
                 }
