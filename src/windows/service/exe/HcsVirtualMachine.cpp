@@ -521,10 +521,14 @@ try
     securityaudit::EventSource source{m_vmIdString};
     securityaudit::AuditAttribution baseAttribution{
         securityaudit::GetHostDeviceId(), wsl::shared::string::GuidToString<char>(m_vmId)};
-    securityaudit::QueuedEventWriter writer{[&](gsl::span<gsl::byte> eventBytes, const securityaudit::AuditAttribution& attribution) {
-        baseAttribution.ContainerId = attribution.ContainerId;
-        securityaudit::ReportEvent(source, eventBytes, Categories, IncludeCommandLine, &baseAttribution);
-    }};
+    securityaudit::QueuedEventWriter writer{
+        [&](gsl::span<gsl::byte> eventBytes, const securityaudit::AuditAttribution& attribution) {
+            baseAttribution.ContainerId = attribution.ContainerId;
+            securityaudit::ReportEvent(source, eventBytes, Categories, IncludeCommandLine, &baseAttribution);
+        },
+        securityaudit::QueuedEventWriter::c_defaultMaxBytes,
+        securityaudit::QueuedEventWriter::c_defaultDrainTimeout,
+        [this](HRESULT hr) { ReportAuditUnavailable(hr); }};
     std::unordered_map<uint64_t, std::string> containerIds;
     for (;;)
     {
@@ -566,6 +570,10 @@ try
             }
         }
         writer.Enqueue(bytes, std::move(attribution));
+        if (FAILED(writer.FatalError()))
+        {
+            return;
+        }
     }
 }
 catch (...)

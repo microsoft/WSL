@@ -2414,6 +2414,10 @@ try
         (void)channel.ReceiveMessage<MESSAGE_HEADER>(&bytes);
         auto attribution = buildAttribution(securityaudit::GetAuditEventContext(bytes).PidNamespace);
         writer.Enqueue(bytes, std::move(attribution));
+        if (FAILED(writer.FatalError()))
+        {
+            return;
+        }
     }
 }
 catch (...)

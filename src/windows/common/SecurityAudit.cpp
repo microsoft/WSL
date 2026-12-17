@@ -491,8 +491,13 @@ void ReportEvent(
     }
 }
 
-QueuedEventWriter::QueuedEventWriter(ReportCallback report, size_t maxBytes, std::chrono::milliseconds drainTimeout) :
-    m_report(std::move(report)), m_maxBytes(maxBytes), m_drainTimeout(drainTimeout), m_worker(&QueuedEventWriter::WorkerLoop, this)
+QueuedEventWriter::QueuedEventWriter(
+    ReportCallback report, size_t maxBytes, std::chrono::milliseconds drainTimeout, ErrorCallback onError) :
+    m_report(std::move(report)),
+    m_onError(std::move(onError)),
+    m_maxBytes(maxBytes),
+    m_drainTimeout(drainTimeout),
+    m_worker(&QueuedEventWriter::WorkerLoop, this)
 {
 }
 
@@ -596,6 +601,12 @@ size_t QueuedEventWriter::QueuedBytes() const noexcept
     return m_queuedBytes;
 }
 
+HRESULT QueuedEventWriter::FatalError() const noexcept
+{
+    std::lock_guard lock{m_mutex};
+    return m_fatalError;
+}
+
 void QueuedEventWriter::WorkerLoop()
 {
     wslutil::SetThreadDescription(L"SecurityAudit - Writer");
@@ -632,7 +643,27 @@ void QueuedEventWriter::WorkerLoop()
         {
             m_report(gsl::make_span(event.Bytes), event.Attribution);
         }
-        CATCH_LOG();
+        catch (...)
+        {
+            const auto hr = wil::ResultFromCaughtException();
+            LOG_CAUGHT_EXCEPTION();
+            {
+                std::lock_guard lock{m_mutex};
+                m_fatalError = hr;
+                m_stopping = true;
+                m_queue.clear();
+                m_queuedBytes = 0;
+            }
+            if (m_onError)
+            {
+                try
+                {
+                    m_onError(hr);
+                }
+                CATCH_LOG();
+            }
+            break;
+        }
     }
 
     uint64_t finalDrops = 0;

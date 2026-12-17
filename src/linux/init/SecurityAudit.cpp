@@ -437,17 +437,26 @@ int RunSecurityAudit(wil::unique_fd socket, uint32_t categories, bool includeCom
 
     LOG_INFO("Security audit collecting categories {:#x}; command line enabled: {}", categories, includeCommandLine);
 
-    uint64_t lastBufferDrops = 0;
+    uint64_t totalBufferDrops = 0;
+    bool loggedDropQueryFailure = false;
     const auto logBufferDrops = [&]() {
         ebpf_prog_drop_counters dropCounters{};
-        if (ebpf_plugin_get_events_dropped_buffer_count(&dropCounters, error.data(), error.size()) == no_error)
+        // ebpf_plugin_get_events_dropped_buffer_count reads and resets the per-interval drop counters.
+        const auto dropResult = ebpf_plugin_get_events_dropped_buffer_count(&dropCounters, error.data(), error.size());
+        if (dropResult == no_error)
         {
+            loggedDropQueryFailure = false;
             const auto bufferDrops = dropCounters.drop_reasons[drop_reason_send_fail];
-            if (bufferDrops > lastBufferDrops)
+            if (bufferDrops > 0)
             {
-                LOG_ERROR("Security audit eBPF ring buffer dropped {} events (total {})", bufferDrops - lastBufferDrops, bufferDrops);
-                lastBufferDrops = bufferDrops;
+                totalBufferDrops += bufferDrops;
+                LOG_ERROR("Security audit eBPF ring buffer dropped {} events (total {})", bufferDrops, totalBufferDrops);
             }
+        }
+        else if (!loggedDropQueryFailure)
+        {
+            loggedDropQueryFailure = true;
+            LOG_WARNING("Failed to query security audit eBPF ring buffer drop counters: {}, {}", dropResult, error.data());
         }
     };
 

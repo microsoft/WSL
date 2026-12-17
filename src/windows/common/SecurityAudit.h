@@ -104,11 +104,16 @@ class QueuedEventWriter
 {
 public:
     using ReportCallback = std::function<void(gsl::span<gsl::byte>, const AuditAttribution&)>;
+    using ErrorCallback = std::function<void(HRESULT)>;
 
     static constexpr size_t c_defaultMaxBytes = 16 * 1024 * 1024;
     static constexpr std::chrono::milliseconds c_defaultDrainTimeout{2000};
 
-    explicit QueuedEventWriter(ReportCallback report, size_t maxBytes = c_defaultMaxBytes, std::chrono::milliseconds drainTimeout = c_defaultDrainTimeout);
+    explicit QueuedEventWriter(
+        ReportCallback report,
+        size_t maxBytes = c_defaultMaxBytes,
+        std::chrono::milliseconds drainTimeout = c_defaultDrainTimeout,
+        ErrorCallback onError = {});
     ~QueuedEventWriter();
     NON_COPYABLE(QueuedEventWriter);
     NON_MOVABLE(QueuedEventWriter);
@@ -118,6 +123,7 @@ public:
 
     uint64_t DroppedCount() const noexcept;
     size_t QueuedBytes() const noexcept;
+    HRESULT FatalError() const noexcept;
 
 private:
     struct PendingEvent
@@ -131,6 +137,7 @@ private:
     void WorkerLoop();
 
     ReportCallback m_report;
+    ErrorCallback m_onError;
     size_t m_maxBytes{};
     std::chrono::milliseconds m_drainTimeout{};
 
@@ -142,6 +149,7 @@ private:
     uint64_t m_unreportedDrops{};
     std::chrono::steady_clock::time_point m_lastDropLog{};
     std::chrono::steady_clock::time_point m_drainDeadline{};
+    HRESULT m_fatalError{S_OK};
     bool m_stopping{};
     std::thread m_worker;
 };

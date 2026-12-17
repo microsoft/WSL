@@ -808,5 +808,40 @@ class SecurityAuditTests
         VERIFY_IS_LESS_THAN(reportedCount.load(), uint32_t{20});
         VERIFY_ARE_EQUAL(size_t{0}, writer.QueuedBytes());
     }
+
+    TEST_METHOD(QueuedEventWriterStopsAndInvokesErrorCallbackOnFatalError)
+    {
+        using namespace wsl::windows::common::securityaudit;
+
+        wil::unique_event errorReported{wil::EventOptions::ManualReset};
+        std::atomic<uint32_t> reportCalls{0};
+        std::atomic<uint32_t> errorCalls{0};
+        std::atomic<HRESULT> capturedError{S_OK};
+
+        QueuedEventWriter writer{
+            [&](gsl::span<gsl::byte>, const AuditAttribution&) {
+                reportCalls.fetch_add(1);
+                THROW_HR(E_ACCESSDENIED);
+            },
+            QueuedEventWriter::c_defaultMaxBytes,
+            QueuedEventWriter::c_defaultDrainTimeout,
+            [&](HRESULT hr) {
+                capturedError.store(hr);
+                errorCalls.fetch_add(1);
+                errorReported.SetEvent();
+            }};
+
+        std::array<gsl::byte, 32> payload{};
+        VERIFY_IS_TRUE(writer.Enqueue(payload, AuditAttribution{}));
+        VERIFY_IS_TRUE(errorReported.wait(5000));
+
+        writer.Stop();
+        VERIFY_ARE_EQUAL(uint32_t{1}, reportCalls.load());
+        VERIFY_ARE_EQUAL(uint32_t{1}, errorCalls.load());
+        VERIFY_ARE_EQUAL(E_ACCESSDENIED, capturedError.load());
+        VERIFY_ARE_EQUAL(E_ACCESSDENIED, writer.FatalError());
+        VERIFY_ARE_EQUAL(size_t{0}, writer.QueuedBytes());
+        VERIFY_IS_FALSE(writer.Enqueue(payload, AuditAttribution{}));
+    }
 };
 } // namespace SecurityAuditTests
