@@ -116,6 +116,66 @@ void WriteToProcessStdin(WSLCSDK::Process const& process, winrt::hstring const& 
     stdinStream.Close();
 }
 
+// Pumps an STA so a handler can make a synchronous COM call into it, as a non-agile handler's proxy does.
+class StaThread
+{
+public:
+    StaThread()
+    {
+        std::promise<wil::com_ptr<IContextCallback>> contextPromise;
+        m_thread = std::thread([&]() {
+            try
+            {
+                auto coInit = wil::CoInitializeEx(COINIT_APARTMENTTHREADED);
+                wil::com_ptr<IContextCallback> context;
+                THROW_IF_FAILED(CoGetObjectContext(IID_PPV_ARGS(&context)));
+                contextPromise.set_value(context);
+
+                DWORD index{};
+                LOG_IF_FAILED(CoWaitForMultipleHandles(0, INFINITE, 1, m_stopPumping.addressof(), &index));
+            }
+            catch (...)
+            {
+                contextPromise.set_exception(std::current_exception());
+            }
+        });
+
+        auto joinOnFailure = wil::scope_exit([&]() { m_thread.join(); });
+        m_context = contextPromise.get_future().get();
+        joinOnFailure.release();
+    }
+
+    ~StaThread()
+    {
+        m_stopPumping.SetEvent();
+        m_thread.join();
+    }
+
+    NON_COPYABLE(StaThread);
+    NON_MOVABLE(StaThread);
+
+    // Runs the callback on the STA through a synchronous COM call from the current thread.
+    HRESULT Call(std::function<void()>& callback) const
+    {
+        ComCallData callData{};
+        callData.pUserDefined = &callback;
+        return m_context->ContextCallback(
+            [](ComCallData* data) -> HRESULT {
+                (*static_cast<std::function<void()>*>(data->pUserDefined))();
+                return S_OK;
+            },
+            &callData,
+            IID_ICallbackWithNoReentrancyToApplicationSTA,
+            5,
+            nullptr);
+    }
+
+private:
+    wil::unique_event m_stopPumping{wil::EventOptions::ManualReset};
+    std::thread m_thread;
+    wil::com_ptr<IContextCallback> m_context;
+};
+
 class WslcSdkWinRtTests
 {
     WSLC_TEST_CLASS(WslcSdkWinRtTests)
@@ -668,32 +728,7 @@ class WslcSdkWinRtTests
     TAEF_END_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE()
     TEST_METHOD(TerminationHandlerCloseFromStaCallIsRejected)
     {
-        // Pump an STA so the handler can make a synchronous COM call into it, as a non-agile handler's proxy does.
-        wil::unique_event stopPumping{wil::EventOptions::ManualReset};
-        std::promise<wil::com_ptr<IContextCallback>> staContextPromise;
-        std::thread staThread([&]() {
-            try
-            {
-                auto coInit = wil::CoInitializeEx(COINIT_APARTMENTTHREADED);
-                wil::com_ptr<IContextCallback> context;
-                THROW_IF_FAILED(CoGetObjectContext(IID_PPV_ARGS(&context)));
-                staContextPromise.set_value(context);
-
-                DWORD index{};
-                LOG_IF_FAILED(CoWaitForMultipleHandles(0, INFINITE, 1, stopPumping.addressof(), &index));
-            }
-            catch (...)
-            {
-                staContextPromise.set_exception(std::current_exception());
-            }
-        });
-
-        auto stopStaThread = wil::scope_exit([&]() {
-            stopPumping.SetEvent();
-            staThread.join();
-        });
-
-        auto staContext = staContextPromise.get_future().get();
+        StaThread sta;
 
         DWORD raisingThreadId = 0;
         DWORD staThreadId = 0;
@@ -728,17 +763,7 @@ class WslcSdkWinRtTests
         session.Terminated([&](WSLCSDK::SessionTerminationReason) {
             raisingThreadId = GetCurrentThreadId();
             raisingLogicalThreadIdResult = CoGetCurrentLogicalThreadId(&raisingLogicalThreadId);
-            ComCallData callData{};
-            callData.pUserDefined = &closeOnSta;
-            handlerResult.set_value(staContext->ContextCallback(
-                [](ComCallData* data) -> HRESULT {
-                    (*static_cast<std::function<void()>*>(data->pUserDefined))();
-                    return S_OK;
-                },
-                &callData,
-                IID_ICallbackWithNoReentrancyToApplicationSTA,
-                5,
-                nullptr));
+            handlerResult.set_value(sta.Call(closeOnSta));
         });
 
         // Drain the handler before the STA stops pumping and before the state it captures is destroyed.
@@ -1685,8 +1710,15 @@ class WslcSdkWinRtTests
 
         auto initProcess = container.InitProcess();
 
+        std::atomic<int> exitCount{0};
+        wil::unique_event firstExit{wil::EventOptions::ManualReset};
+        wil::unique_event secondExit{wil::EventOptions::ManualReset};
+        auto revoker =
+            initProcess.Exited(winrt::auto_revoke, [&](int32_t) { (++exitCount == 1 ? firstExit : secondExit).SetEvent(); });
+
         container.Start();
         container.Stop(WSLCSDK::Signal::SIGKILL, TimeSpan::zero());
+        VERIFY_IS_TRUE(firstExit.wait(30 * 1000));
         VERIFY_ARE_NOT_EQUAL(initProcess.State(), WSLCSDK::ProcessState::Running);
 
         VERIFY_NO_THROW(container.Start());
@@ -1694,11 +1726,9 @@ class WslcSdkWinRtTests
         VERIFY_ARE_EQUAL(initProcess.State(), WSLCSDK::ProcessState::Running);
 
         // The Exited event must be raised for the new run.
-        wil::unique_event exited{wil::EventOptions::ManualReset};
-        auto revoker = initProcess.Exited(winrt::auto_revoke, [&](int32_t) { exited.SetEvent(); });
-
         initProcess.Signal(WSLCSDK::Signal::SIGKILL);
-        VERIFY_IS_TRUE(exited.wait(30 * 1000));
+        VERIFY_IS_TRUE(secondExit.wait(30 * 1000));
+        VERIFY_ARE_EQUAL(exitCount.load(), 2);
     }
 
     WSLC_TEST_METHOD(OpenedContainerRestartReplacesInitProcess)
@@ -1805,6 +1835,58 @@ class WslcSdkWinRtTests
         VERIFY_IS_TRUE(secondExit.wait(2 * 60 * 1000));
         VERIFY_ARE_EQUAL(exitCount, 2);
         VERIFY_ARE_EQUAL(stdoutData, "RUN\nRUN\n");
+    }
+
+    // A regression here deadlocks, so bound it with TAEF's TestTimeout (not enforced with /inproc).
+    TAEF_BEGIN_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE(ProcessExitedHandlerCloseFromStaCallIsRejected)
+    TEST_METHOD_PROPERTY(L"Ignore[not(@Version=2)]", L"true")
+    TEST_METHOD_PROPERTY(L"TestTimeout", L"0:5")
+    TAEF_END_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE()
+    TEST_METHOD(ProcessExitedHandlerCloseFromStaCallIsRejected)
+    {
+        StaThread sta;
+
+        auto procSettings = WSLCSDK::ProcessSettings();
+        procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"echo RUN"}));
+        procSettings.OutputMode(WSLCSDK::ProcessOutputMode::Event);
+
+        auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+        containerSettings.InitProcess(procSettings);
+
+        auto container = m_defaultSession.CreateContainer(containerSettings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+        auto initProcess = container.InitProcess();
+
+        HRESULT staCloseResult = S_OK;
+        std::function<void()> closeOnSta = [&]() {
+            try
+            {
+                initProcess.Close();
+            }
+            catch (winrt::hresult_error const& e)
+            {
+                staCloseResult = e.code();
+            }
+        };
+
+        // Negative: Close() must be rejected on a thread serving a synchronous COM call made by the IO callback, which would
+        // otherwise wait for that callback to return.
+        std::promise<HRESULT> handlerResult;
+        auto exitRevoker = initProcess.Exited(winrt::auto_revoke, [&](int32_t) { handlerResult.set_value(sta.Call(closeOnSta)); });
+
+        container.Start();
+        const auto processHandle = WSLCSDK::implementation::GetHandle(initProcess);
+
+        auto result = handlerResult.get_future();
+        VERIFY_ARE_EQUAL(result.wait_for(2min), std::future_status::ready);
+        VERIFY_SUCCEEDED(result.get());
+        VERIFY_ARE_EQUAL(staCloseResult, HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
+
+        // Positive: The rejected Close() must not release anything, and Close() succeeds once the handler has returned.
+        VERIFY_IS_TRUE(WSLCSDK::implementation::GetHandle(initProcess) == processHandle);
+        exitRevoker.revoke();
+        initProcess.Close();
+        VERIFY_THROWS_HR(std::ignore = initProcess.Pid(), E_ILLEGAL_METHOD_CALL);
     }
 
     WSLC_TEST_METHOD(ProcessIOHandles)

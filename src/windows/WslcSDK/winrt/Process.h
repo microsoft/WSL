@@ -58,7 +58,18 @@ private:
     void EnsureCanStart() const;
 
     void StartWaitingForExit();
-    winrt::Windows::Foundation::IAsyncAction StartWaitingForExitAsync();
+    winrt::Windows::Foundation::IAsyncAction StartWaitingForExitAsync(std::shared_ptr<UniqueProcessHandle> process);
+    void ReleaseProcessHandle(std::shared_ptr<UniqueProcessHandle> process);
+
+    struct IOCallbackContext
+    {
+        DWORD ThreadId;
+        GUID LogicalThreadId;
+    };
+
+    void EnterIOCallback();
+    void LeaveIOCallback() noexcept;
+    bool IsInIOCallback() const;
 
     static void CALLBACK OutputCallback(
         WslcProcessIOHandle ioHandle, _In_reads_bytes_(dataBytes) const BYTE* data, _In_ uint32_t dataBytes, _In_opt_ PVOID context) noexcept;
@@ -70,16 +81,22 @@ private:
 
     winrt::Microsoft::WSL::Containers::ProcessOutputMode m_outputMode{winrt::Microsoft::WSL::Containers::ProcessOutputMode::Discard};
 
-    winrt::Windows::Foundation::IAsyncAction m_waitForExitAction{nullptr};
+    // One wait per run: the wait of a previous run keeps going after a restart so that its Exited event is still raised.
+    std::vector<winrt::Windows::Foundation::IAsyncAction> m_exitWaits;
 
     // For output mode Event
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessOutputHandler> m_outputReceivedEvent;
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessOutputHandler> m_errorReceivedEvent;
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessExitHandler> m_exitedEvent;
 
+    // Threads running an IO callback, and the logical threads of synchronous COM calls they make.
+    mutable wil::srwlock m_ioCallbackLock;
+    _Guarded_by_(m_ioCallbackLock) std::vector<IOCallbackContext> m_ioCallbacks;
+
     // Releasing the process handle will disconnect the callbacks.
     // Keep this at the end so that it is released first, ensuring the events aren't destroyed while they may still be signaled.
-    UniqueProcessHandle m_process{nullptr};
+    // The exit wait of a run shares the handle of that run, so the handle outlives its replacement by a restart.
+    std::shared_ptr<UniqueProcessHandle> m_process;
 };
 
 } // namespace winrt::Microsoft::WSL::Containers::implementation
