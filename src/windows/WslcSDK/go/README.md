@@ -9,6 +9,8 @@ native SDK. No cgo, C compiler, WinRT projection, or COM registration is needed.
 Applications using it must run on Windows.
 
 Automatic bundled-DLL distribution through a single `go get` is not implemented.
+See the [PR overview and remaining work](PR_OVERVIEW.md) for a summary of the
+change and what remains before release.
 See the [SDK team distribution handoff](DISTRIBUTION_HANDOFF.md) for the proposed
 design, external setup, remaining engineering, and release acceptance criteria.
 
