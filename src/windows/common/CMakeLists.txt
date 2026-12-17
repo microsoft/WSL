@@ -50,6 +50,7 @@ set(SOURCES
     svccomm.cpp
     timestamp.cpp
     UsbDevice.cpp
+    UsbUxdRegistry.cpp
     VTSupport.cpp
     WindowsUpdateIntegration.cpp
     WSLCContainerLauncher.cpp
@@ -159,6 +160,7 @@ set(HEADERS
     timestamp.hpp
     UsbDevice.h
     UsbTypes.h
+    UsbUxdRegistry.h
     VTSupport.h
     WindowsUpdateIntegration.h
     WSLCContainerLauncher.h
