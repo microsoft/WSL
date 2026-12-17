@@ -85,35 +85,25 @@ void LifetimeManager::RegisterCallback(_In_ ULONG64 ClientKey, _In_ const std::f
 {
     std::lock_guard<std::mutex> lock(m_lock);
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_SHUTDOWN_IN_PROGRESS), m_exiting);
-    auto client = _FindClient(ClientKey);
-    if (client != m_callbackList.end() && client->clientProcesses.empty() && (ClientProcess || client->invocationId != 0))
-    {
-        _RetireCallback(client);
-        client = m_callbackList.end();
-    }
-
-    if (client == m_callbackList.end())
-    {
-        ClientCallback newClient{};
-        newClient.callback = Callback;
-        newClient.clientKey = ClientKey;
-        newClient.timeout = Timeout;
-        newClient.CreateTimer(s_OnTimeout, this);
-        m_callbackList.emplace_back(std::move(newClient));
-        client = std::prev(m_callbackList.end());
-        if (!ARGUMENT_PRESENT(ClientProcess))
+    const auto existing = _FindClient(ClientKey);
+    const bool create =
+        existing == m_callbackList.end() || (existing->clientProcesses.empty() && (ClientProcess || existing->invocationId != 0));
+    const auto client = create ? m_callbackList.emplace(m_callbackList.end()) : existing;
+    auto rollback = wil::scope_exit([&] {
+        if (create)
         {
-            client->SetTimer(Timeout.initialMs);
+            m_callbackList.erase(client);
         }
-    }
-    else
+    });
+
+    if (create)
     {
-        client->callback = Callback;
-        client->timeout = Timeout;
+        client->clientKey = ClientKey;
+        client->CreateTimer(s_OnTimeout, this);
     }
 
-    WI_ASSERT(client != m_callbackList.end());
-
+    client->callback = Callback;
+    client->timeout = Timeout;
     if (ARGUMENT_PRESENT(ClientProcess))
     {
         const auto proc = client->FindProcess(ClientProcess);
@@ -125,6 +115,16 @@ void LifetimeManager::RegisterCallback(_In_ ULONG64 ClientKey, _In_ const std::f
             client->clientProcesses.emplace_back(std::move(newProcess));
             client->clientProcesses.back().ListenForTermination();
         }
+    }
+    else if (create)
+    {
+        client->SetTimer(Timeout.initialMs);
+    }
+
+    rollback.release();
+    if (create && existing != m_callbackList.end())
+    {
+        _RetireCallback(existing);
     }
 }
 
