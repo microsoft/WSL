@@ -2578,6 +2578,27 @@ class WslcSdkTests
             VERIFY_ARE_EQUAL(output.stdoutOutput, "1234:5678\n");
         }
 
+        // Negative: an init process user that isn't in the image fails the container start.
+        {
+            WslcProcessSettings procSettings;
+            VERIFY_SUCCEEDED(WslcInitProcessSettings(&procSettings));
+            const char* argv[] = {"/usr/bin/id", "-u"};
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsCmdLine(&procSettings, argv, ARRAYSIZE(argv)));
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsUser(&procSettings, "user_does_not_exist"));
+
+            WslcContainerSettings containerSettings;
+            VERIFY_SUCCEEDED(WslcInitContainerSettings("debian:latest", &containerSettings));
+            VERIFY_SUCCEEDED(WslcSetContainerSettingsInitProcess(&containerSettings, &procSettings));
+
+            UniqueContainer container;
+            VERIFY_SUCCEEDED(WslcCreateContainer(m_defaultSession, &containerSettings, &container, nullptr));
+
+            wil::unique_cotaskmem_string errorMessage;
+            VERIFY_ARE_EQUAL(WslcStartContainer(container.get(), WSLC_CONTAINER_START_FLAG_NONE, &errorMessage), E_FAIL);
+            VERIFY_IS_NOT_NULL(errorMessage.get());
+            VERIFY_IS_TRUE(std::wstring(errorMessage.get()).find(L"unable to find user") != std::wstring::npos);
+        }
+
         // Functional: an exec'd process runs as its own user, or inherits the init process's user if none is set.
         {
             WslcProcessSettings initProcSettings;
@@ -2616,6 +2637,23 @@ class WslcSdkTests
 
             output = WaitForProcessOutput(inheritProcess.get());
             VERIFY_ARE_EQUAL(output.stdoutOutput, "nobody\n");
+
+            // Negative: an exec'd process user that isn't in the image fails the process with exit code 126.
+            WslcProcessSettings unknownProcSettings;
+            VERIFY_SUCCEEDED(WslcInitProcessSettings(&unknownProcSettings));
+            const char* unknownArgv[] = {"/usr/bin/id", "-u"};
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsCmdLine(&unknownProcSettings, unknownArgv, ARRAYSIZE(unknownArgv)));
+            VERIFY_SUCCEEDED(WslcSetProcessSettingsUser(&unknownProcSettings, "user_does_not_exist"));
+
+            UniqueProcess unknownProcess;
+            VERIFY_SUCCEEDED(WslcCreateContainerProcess(container.get(), &unknownProcSettings, &unknownProcess, nullptr));
+
+            output = WaitForProcessOutput(unknownProcess.get());
+            VERIFY_IS_TRUE(output.stdoutOutput.find("unable to find user") != std::string::npos);
+
+            INT32 exitCode = -1;
+            VERIFY_SUCCEEDED(WslcGetProcessExitCode(unknownProcess.get(), &exitCode));
+            VERIFY_ARE_EQUAL(exitCode, 126);
         }
     }
 
