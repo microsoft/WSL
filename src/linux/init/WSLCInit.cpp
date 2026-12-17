@@ -1298,6 +1298,7 @@ void ProcessMessages(wsl::shared::SocketChannel& Channel, bool AllowAuditBootstr
 
         if (AllowAuditBootstrap && Message->MessageType == LxInitMessageSecurityAuditConfig)
         {
+            int32_t result = 0;
             try
             {
                 THROW_ERRNO_IF(EINVAL, Range.size() != sizeof(LX_INIT_SECURITY_AUDIT_CONFIG));
@@ -1310,7 +1311,12 @@ void ProcessMessages(wsl::shared::SocketChannel& Channel, bool AllowAuditBootstr
                     StartSecurityAudit(socket.get(), config->Categories, config->IncludeCommandLine, true);
                 }
             }
-            CATCH_LOG();
+            catch (...)
+            {
+                LOG_CAUGHT_EXCEPTION();
+                result = -EIO;
+            }
+            transaction.SendResultMessage(result);
         }
         else
         {
