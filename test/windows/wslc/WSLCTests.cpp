@@ -13757,6 +13757,41 @@ sys.exit(1 if queries else 0)
         }
     }
 
+    WSLC_TEST_METHOD(ExecDetach)
+    {
+        WSLCContainerLauncher launcher("debian:latest", "test-container-exec-detach", {"sleep", "99999"}, {}, "none");
+
+        auto container = launcher.Launch(*m_defaultSession);
+
+        // A detached exec returns a running process with no IO attached.
+        {
+            WSLCProcessLauncher execLauncher({}, {"sleep", "99999"});
+            execLauncher.SetDetach(true);
+
+            auto process = execLauncher.Launch(container.Get());
+            VERIFY_ARE_EQUAL(process.State(), WslcProcessStateRunning);
+
+            COMOutputHandle handle;
+            VERIFY_ARE_EQUAL(process.Get().GetStdHandle(WSLCFDStdout, &handle), HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
+        }
+
+        // Stdin can't be attached to a detached exec.
+        {
+            WSLCProcessLauncher execLauncher({}, {"true"}, {}, WSLCProcessFlagsStdin);
+            execLauncher.SetDetach(true);
+
+            auto [result, process] = execLauncher.LaunchNoThrow(container.Get());
+            VERIFY_ARE_EQUAL(result, E_INVALIDARG);
+        }
+
+        // Detach is only valid for exec.
+        {
+            WSLCProcessStartOptions startOptions{};
+            startOptions.Detach = TRUE;
+            VERIFY_ARE_EQUAL(container.Get().Start(WSLCContainerStartFlagsNone, &startOptions, nullptr), E_INVALIDARG);
+        }
+    }
+
     WSLC_TEST_METHOD(ExecContainerDelete)
     {
         WSLCContainerLauncher launcher("debian:latest", "test-exec-dtor", {"sleep", "99999"}, {}, "none");

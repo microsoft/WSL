@@ -84,6 +84,7 @@ public:
     void SetWorkingDirectory(std::string&& WorkingDirectory);
     void SetUser(std::string&& User);
     void SetDetachKeys(std::string&& DetachKeys);
+    void SetDetach(bool Detach);
 
     std::tuple<HRESULT, std::optional<ClientRunningWSLCProcess>, int> LaunchNoThrow(IWSLCSession& Session);
     std::tuple<HRESULT, std::optional<ClientRunningWSLCProcess>> LaunchNoThrow(IWSLCContainer& Container);
@@ -108,6 +109,7 @@ protected:
     std::string m_workingDirectory;
     std::string m_user;
     std::optional<std::string> m_detachKeys;
+    bool m_detach = false;
     std::vector<std::string> m_arguments;
     std::vector<std::string> m_environment;
     DWORD m_rows = 24;
