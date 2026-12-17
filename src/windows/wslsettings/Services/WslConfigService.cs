@@ -203,53 +203,58 @@ public class WslConfigService : IWslConfigService, IDisposable
             }
 
             _wslConfigFileSystemWatcher!.EnableRaisingEvents = false;
+            int handledCount;
             try
             {
-                var committed = new List<WslConfigEntry>();
+                var handled = new List<WslConfigEntry>();
                 foreach (var (entry, value) in _pendingValues)
                 {
+                    uint entryResult;
                     var setting = GetPersistedWslConfigSetting(entry, defaultSetting: false);
                     try
                     {
                         setting.SetValueDirect(value);
-                        result = WslCoreConfigInterface.SetWslConfigSetting(_wslConfig, setting.ConfigSetting);
+                        entryResult = WslCoreConfigInterface.SetWslConfigSetting(_wslConfig, setting.ConfigSetting);
                     }
                     finally
                     {
                         setting.ConfigSetting.Dispose();
                     }
 
-                    if (result != 0)
+                    if (entryResult == 0)
                     {
-                        break;
+                        handled.Add(entry);
+                        continue;
                     }
 
-                    committed.Add(entry);
+                    if (entryResult == ErrorAccessDisabledByPolicy)
+                    {
+                        // Discard policy-blocked entries so they do not stay stuck pending
+                        // or block remaining valid settings from being committed.
+                        handled.Add(entry);
+                        result = ErrorAccessDisabledByPolicy;
+                        continue;
+                    }
+
+                    result = entryResult;
+                    break;
                 }
 
                 ReloadConfig_NoLock();
 
-                if (result == 0)
+                foreach (var entry in handled)
                 {
-                    _pendingValues.Clear();
+                    _pendingValues.Remove(entry);
                 }
-                else
-                {
-                    // Partial failure - only remove successfully-committed entries
-                    // so unapplied entries remain pending.
-                    foreach (var entry in committed)
-                    {
-                        _pendingValues.Remove(entry);
-                    }
-                }
+
+                handledCount = handled.Count;
             }
             finally
             {
                 _wslConfigFileSystemWatcher!.EnableRaisingEvents = true;
             }
 
-            // We entered with pending changes. Fire only if they're now empty (full success).
-            pendingStateChanged = _pendingValues.Count == 0;
+            pendingStateChanged = handledCount > 0;
         }
 
         if (pendingStateChanged)
@@ -285,7 +290,7 @@ public class WslConfigService : IWslConfigService, IDisposable
 
                 ReloadConfig_NoLock();
 
-                if (result == 0)
+                if (result == 0 || result == ErrorAccessDisabledByPolicy)
                 {
                     _pendingValues.Remove(wslConfigEntry);
                 }
