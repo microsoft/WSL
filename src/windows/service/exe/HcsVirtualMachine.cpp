@@ -469,11 +469,11 @@ try
     if (auditCategories != LxSecurityAuditNone)
     {
         // The one-way bootstrap request completes before the session takes ownership of this channel.
-        wsl::shared::MessageWriter<LX_INIT_SECURITY_AUDIT_CONFIG> audit;
-        audit->Categories = auditCategories;
-        audit->IncludeCommandLine = includeCommandLine;
+        LX_INIT_SECURITY_AUDIT_CONFIG audit{};
+        audit.Categories = auditCategories;
+        audit.IncludeCommandLine = includeCommandLine;
         auto transaction = channel.StartTransaction(m_bootTimeoutMs);
-        transaction.Send<LX_INIT_SECURITY_AUDIT_CONFIG>(audit.Span());
+        transaction.Send(audit);
         try
         {
             auto auditSocket =
