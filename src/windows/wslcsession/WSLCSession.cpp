@@ -1404,6 +1404,36 @@ try
 
     WSL_LOG("BuildImageStart", TraceLoggingValue(wsl::shared::string::Join(buildArgs, ' ').c_str(), "Command"));
 
+    // buildx authenticates image pulls with credentials from the docker CLI config file. Write the client's
+    // registry logins to a config on a private tmpfs, which is unmounted (discarding it) once the build ends.
+    std::optional<std::string> dockerConfigPath;
+    auto unmountDockerConfig = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+        if (dockerConfigPath.has_value())
+        {
+            runtime.Vm().Unmount(dockerConfigPath->c_str());
+        }
+    });
+
+    if (Options->RegistryAuthConfigs != nullptr && Options->RegistryAuthConfigs[0] != '\0')
+    {
+        auto authConfigs = nlohmann::json::parse(Options->RegistryAuthConfigs, nullptr, false);
+        RETURN_HR_IF_MSG(E_INVALIDARG, !authConfigs.is_object(), "RegistryAuthConfigs is not a JSON object");
+        RETURN_HR_IF_MSG(
+            E_INVALIDARG,
+            !std::ranges::all_of(authConfigs, [](const auto& e) { return e.is_object(); }),
+            "RegistryAuthConfigs contains a non-object entry");
+
+        GUID id{};
+        THROW_IF_FAILED(CoCreateGuid(&id));
+        auto configPath = std::format(
+            "/run/wslc-build-auth/{}", wsl::shared::string::GuidToString<char>(id, wsl::shared::string::GuidToStringFlags::None));
+        runtime.Vm().Mount("", configPath.c_str(), "tmpfs", "mode=0700", 0);
+        dockerConfigPath = configPath;
+
+        runtime.Vm().WriteGuestFile(configPath + "/config.json", nlohmann::json{{"auths", std::move(authConfigs)}}.dump(), WSLCWriteFileFlagsNoCreateParents);
+        buildEnv.emplace_back("DOCKER_CONFIG=" + configPath);
+    }
+
     // The buildx auth provider fetches registry tokens in the client process, separately from dockerd.
     wsl::windows::wslc::AddProxyEnvironmentDefaults(buildEnv, GetProxyEnvironment());
     ServiceProcessLauncher buildLauncher(buildArgs[0], buildArgs, buildEnv, WSLCProcessFlagsStdin);

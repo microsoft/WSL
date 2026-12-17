@@ -635,6 +635,7 @@ typedef struct _WSLCBuildImageOptions
     [unique, string] LPCWSTR IidFilePath; // Absolute path of the client's --iidfile destination. The server mounts its parent directory read-write into the VM and passes --iidfile pointing at it, so buildx writes the image ID straight to the destination.
     WSLCHandle ContextHandle; // When Type != WSLCHandleTypeUnknown, the server relays this stream to docker's stdin as the build context ("-"). The stream is either a tar archive (optionally compressed) or a Dockerfile built with an empty context.
     [unique, string] LPCSTR DockerfilePath; // Dockerfile path inside the streamed context, passed as --file. Only valid with ContextHandle.
+    [unique, string] LPCSTR RegistryAuthConfigs; // JSON object mapping registry server addresses to auth configs ({"username","password"} or {"identitytoken"}), used to authenticate image pulls during the build.
 } WSLCBuildImageOptions;
 
 typedef struct _WSLCTagImageOptions

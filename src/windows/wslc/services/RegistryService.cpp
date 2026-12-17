@@ -87,6 +87,44 @@ std::vector<std::wstring> RegistryService::List()
     return storage->List();
 }
 
+std::string RegistryService::GetAllAuthConfigs()
+try
+{
+    auto storage = OpenCredentialStorage();
+
+    nlohmann::json authConfigs = nlohmann::json::object();
+    for (const auto& server : storage->List())
+    {
+        try
+        {
+            auto key = wsl::shared::string::WideToMultiByte(server);
+            auto [username, secret] = storage->Get(key);
+            if (secret.empty())
+            {
+                continue;
+            }
+
+            if (username == TokenUsername)
+            {
+                authConfigs[key] = {{"identitytoken", secret}};
+            }
+            else
+            {
+                authConfigs[key] = {{"username", username}, {"password", secret}};
+            }
+        }
+        CATCH_LOG()
+    }
+
+    return authConfigs.empty() ? std::string{} : authConfigs.dump();
+}
+catch (...)
+{
+    // An unreadable credential store must not block builds that don't need credentials.
+    LOG_CAUGHT_EXCEPTION();
+    return {};
+}
+
 std::pair<std::string, std::string> RegistryService::Authenticate(
     wsl::windows::wslc::models::Session& session, const std::string& serverAddress, const std::string& username, const std::string& password)
 {
