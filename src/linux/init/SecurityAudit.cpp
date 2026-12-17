@@ -3,10 +3,10 @@
 #include "common.h"
 #include "util.h"
 #include "SocketChannel.h"
-#include "securityaudit/ProcessCreationAudit.h"
-#include "securityaudit/ProcessExecutionAudit.h"
-#include "securityaudit/NetworkAudit.h"
-#include "securityaudit/SystemAudit.h"
+#include "securityaudit/ProcessCreationAuditDecoder.h"
+#include "securityaudit/ProcessExecutionAuditDecoder.h"
+#include "securityaudit/NetworkAuditDecoder.h"
+#include "securityaudit/SystemAuditDecoder.h"
 #include <arpa/inet.h>
 #include <atomic>
 #include <netpacket/packet.h>

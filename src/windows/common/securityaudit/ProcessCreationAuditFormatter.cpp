@@ -1,7 +1,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
 #include "precomp.h"
-#include "securityaudit/ProcessCreationAudit.h"
+#include "securityaudit/ProcessCreationAuditFormatter.h"
 #include "SecurityAudit.h"
 #include "lxinitshared.h"
 #include "stringshared.h"

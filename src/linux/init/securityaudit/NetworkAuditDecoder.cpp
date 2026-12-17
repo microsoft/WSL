@@ -1,7 +1,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
 #include "common.h"
-#include "securityaudit/NetworkAudit.h"
+#include "securityaudit/NetworkAuditDecoder.h"
 #include <arpa/inet.h>
 #include <netpacket/packet.h>
 #include <sys/syscall.h>
