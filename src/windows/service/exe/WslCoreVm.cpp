@@ -2371,6 +2371,9 @@ try
 {
     auto self = wil::run_as_self();
     securityaudit::EventSource source;
+    securityaudit::QueuedEventWriter writer{[&](gsl::span<gsl::byte> eventBytes, const securityaudit::AuditAttribution& attribution) {
+        securityaudit::ReportEvent(source, eventBytes, categories, includeCommandLine, &attribution);
+    }};
     const auto hostDeviceId = securityaudit::GetHostDeviceId();
     const auto wslDeviceId = wsl::shared::string::GuidToString<char>(m_runtimeId);
     const auto buildAttribution = [&](uint32_t pidNamespace) {
@@ -2424,8 +2427,8 @@ try
         default:
             break;
         }
-        const auto attribution = buildAttribution(pidNamespace);
-        securityaudit::ReportEvent(source, bytes, categories, includeCommandLine, &attribution);
+        auto attribution = buildAttribution(pidNamespace);
+        writer.Enqueue(bytes, std::move(attribution));
     }
 }
 catch (...)

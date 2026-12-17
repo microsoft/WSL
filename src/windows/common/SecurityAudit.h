@@ -6,11 +6,18 @@
 #include <gsl/gsl>
 #include <guiddef.h>
 #include <wil/resource.h>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <vector>
 #include <nlohmann/json_fwd.hpp>
 #include "lxinitshared.h"
 
@@ -64,5 +71,51 @@ private:
 };
 
 void ReportEvent(EventSource& source, gsl::span<gsl::byte> bytes, uint32_t categories, bool includeCommandLine, const AuditAttribution* attribution = nullptr);
+
+class QueuedEventWriter
+{
+public:
+    using ReportCallback = std::function<void(gsl::span<gsl::byte>, const AuditAttribution&)>;
+
+    static constexpr size_t c_defaultMaxBytes = 16 * 1024 * 1024;
+    static constexpr std::chrono::milliseconds c_defaultDrainTimeout{2000};
+
+    explicit QueuedEventWriter(ReportCallback report, size_t maxBytes = c_defaultMaxBytes, std::chrono::milliseconds drainTimeout = c_defaultDrainTimeout);
+    ~QueuedEventWriter();
+    NON_COPYABLE(QueuedEventWriter);
+    NON_MOVABLE(QueuedEventWriter);
+
+    bool Enqueue(gsl::span<const gsl::byte> bytes, AuditAttribution attribution);
+    void Stop();
+
+    uint64_t DroppedCount() const noexcept;
+    size_t QueuedBytes() const noexcept;
+
+private:
+    struct PendingEvent
+    {
+        std::vector<gsl::byte> Bytes;
+        AuditAttribution Attribution;
+        size_t AccountedBytes{};
+    };
+
+    static size_t EstimateEventBytes(size_t payloadSize, const AuditAttribution& attribution) noexcept;
+    void WorkerLoop();
+
+    ReportCallback m_report;
+    size_t m_maxBytes{};
+    std::chrono::milliseconds m_drainTimeout{};
+
+    mutable std::mutex m_mutex;
+    std::condition_variable m_cv;
+    std::deque<PendingEvent> m_queue;
+    size_t m_queuedBytes{};
+    uint64_t m_droppedCount{};
+    uint64_t m_unreportedDrops{};
+    std::chrono::steady_clock::time_point m_lastDropLog{};
+    std::chrono::steady_clock::time_point m_drainDeadline{};
+    bool m_stopping{};
+    std::thread m_worker;
+};
 
 } // namespace wsl::windows::common::securityaudit

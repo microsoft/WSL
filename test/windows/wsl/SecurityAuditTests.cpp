@@ -690,5 +690,124 @@ class SecurityAuditTests
             VERIFY_ARE_EQUAL(c_auditMountNamespaceNone, GetAuditMountNamespaceChangesPolicy(key.get()));
         }
     }
+
+    TEST_METHOD(QueuedEventWriterPreservesOrderAndAttribution)
+    {
+        using namespace wsl::windows::common::securityaudit;
+
+        std::mutex mutex;
+        std::vector<uint32_t> seenOrder;
+        std::vector<std::wstring> seenDistros;
+        {
+            QueuedEventWriter writer{[&](gsl::span<gsl::byte> bytes, const AuditAttribution& attribution) {
+                VERIFY_ARE_EQUAL(sizeof(uint32_t), bytes.size());
+                uint32_t value{};
+                memcpy(&value, bytes.data(), sizeof(value));
+                std::lock_guard lock{mutex};
+                seenOrder.push_back(value);
+                seenDistros.push_back(attribution.DistroName.value_or(L""));
+            }};
+
+            for (uint32_t i = 0; i < 64; ++i)
+            {
+                AuditAttribution attribution;
+                attribution.DistroName = L"Distro-" + std::to_wstring(i);
+                VERIFY_IS_TRUE(writer.Enqueue(gsl::as_bytes(gsl::make_span(&i, 1)), std::move(attribution)));
+            }
+            writer.Stop();
+            VERIFY_ARE_EQUAL(uint64_t{0}, writer.DroppedCount());
+            VERIFY_ARE_EQUAL(size_t{0}, writer.QueuedBytes());
+        }
+
+        VERIFY_ARE_EQUAL(size_t{64}, seenOrder.size());
+        for (uint32_t i = 0; i < 64; ++i)
+        {
+            VERIFY_ARE_EQUAL(i, seenOrder[i]);
+            VERIFY_ARE_EQUAL(L"Distro-" + std::to_wstring(i), seenDistros[i]);
+        }
+    }
+
+    TEST_METHOD(QueuedEventWriterDropsWhenBoundedCapacityExceeded)
+    {
+        using namespace wsl::windows::common::securityaudit;
+
+        wil::unique_event firstEntered{wil::EventOptions::ManualReset};
+        wil::unique_event releaseWriter{wil::EventOptions::ManualReset};
+        std::atomic<uint32_t> reportedCount{0};
+
+        // Hold only a handful of 64-byte events in the queue while the worker is blocked on the first event.
+        QueuedEventWriter writer{
+            [&](gsl::span<gsl::byte>, const AuditAttribution&) {
+                if (reportedCount.fetch_add(1) == 0)
+                {
+                    firstEntered.SetEvent();
+                    releaseWriter.wait(5000);
+                }
+            },
+            /*maxBytes=*/512,
+            std::chrono::milliseconds{2000}};
+
+        std::array<gsl::byte, 64> payload{};
+        VERIFY_IS_TRUE(writer.Enqueue(payload, AuditAttribution{}));
+        VERIFY_IS_TRUE(firstEntered.wait(5000));
+
+        uint32_t enqueuedWhileBlocked = 0;
+        uint32_t droppedWhileBlocked = 0;
+        for (int i = 0; i < 32; ++i)
+        {
+            if (writer.Enqueue(payload, AuditAttribution{}))
+            {
+                ++enqueuedWhileBlocked;
+            }
+            else
+            {
+                ++droppedWhileBlocked;
+            }
+        }
+
+        VERIFY_IS_GREATER_THAN(enqueuedWhileBlocked, uint32_t{0});
+        VERIFY_IS_GREATER_THAN(droppedWhileBlocked, uint32_t{0});
+        VERIFY_ARE_EQUAL(static_cast<uint64_t>(droppedWhileBlocked), writer.DroppedCount());
+
+        releaseWriter.SetEvent();
+        writer.Stop();
+        VERIFY_ARE_EQUAL(1 + enqueuedWhileBlocked, reportedCount.load());
+        VERIFY_ARE_EQUAL(size_t{0}, writer.QueuedBytes());
+    }
+
+    TEST_METHOD(QueuedEventWriterRespectsDrainTimeoutOnStop)
+    {
+        using namespace wsl::windows::common::securityaudit;
+
+        wil::unique_event firstEntered{wil::EventOptions::ManualReset};
+        std::atomic<uint32_t> reportedCount{0};
+
+        QueuedEventWriter writer{
+            [&](gsl::span<gsl::byte>, const AuditAttribution&) {
+                if (reportedCount.fetch_add(1) == 0)
+                {
+                    firstEntered.SetEvent();
+                }
+                Sleep(150);
+            },
+            /*maxBytes=*/64 * 1024,
+            std::chrono::milliseconds{50}};
+
+        std::array<gsl::byte, 32> payload{};
+        for (int i = 0; i < 20; ++i)
+        {
+            VERIFY_IS_TRUE(writer.Enqueue(payload, AuditAttribution{}));
+        }
+        VERIFY_IS_TRUE(firstEntered.wait(5000));
+
+        const auto start = std::chrono::steady_clock::now();
+        writer.Stop();
+        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+
+        VERIFY_IS_LESS_THAN(elapsedMs, 1500LL);
+        VERIFY_IS_GREATER_THAN(writer.DroppedCount(), uint64_t{0});
+        VERIFY_IS_LESS_THAN(reportedCount.load(), uint32_t{20});
+        VERIFY_ARE_EQUAL(size_t{0}, writer.QueuedBytes());
+    }
 };
 } // namespace SecurityAuditTests

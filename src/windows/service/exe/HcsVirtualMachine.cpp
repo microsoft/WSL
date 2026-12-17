@@ -518,6 +518,9 @@ try
     constexpr size_t c_maxCachedContainers = 4096;
     auto self = wil::run_as_self();
     securityaudit::EventSource source{m_vmIdString};
+    securityaudit::QueuedEventWriter writer{[&](gsl::span<gsl::byte> eventBytes, const securityaudit::AuditAttribution& attribution) {
+        securityaudit::ReportEvent(source, eventBytes, Categories, IncludeCommandLine, &attribution);
+    }};
     const auto hostDeviceId = securityaudit::GetHostDeviceId();
     const auto wslDeviceId = wsl::shared::string::GuidToString<char>(m_vmId);
     std::unordered_map<uint64_t, std::string> containerIds;
@@ -586,7 +589,7 @@ try
                 attribution.ContainerId = found->second;
             }
         }
-        securityaudit::ReportEvent(source, bytes, Categories, IncludeCommandLine, &attribution);
+        writer.Enqueue(bytes, std::move(attribution));
     }
 }
 catch (...)
