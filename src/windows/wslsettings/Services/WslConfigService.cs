@@ -7,6 +7,8 @@ namespace WslSettings.Services;
 
 public class WslConfigService : IWslConfigService, IDisposable
 {
+    private const uint ErrorAccessDisabledByPolicy = 1260;
+
     private WslConfig? _wslConfig { get; set; }
     private WslConfig? _wslConfigDefaults { get; init; }
     private readonly object? _wslCoreConfigInterfaceLockObj = null;
@@ -77,8 +79,8 @@ public class WslConfigService : IWslConfigService, IDisposable
 
         lock (_wslCoreConfigInterfaceLockObj!)
         {
-            if (IsWslConfigSettingConfigurable(wslConfigEntry) &&
-                _pendingValues.TryGetValue(wslConfigEntry, out var pendingValue))
+            if (_pendingValues.TryGetValue(wslConfigEntry, out var pendingValue) &&
+                IsWslConfigSettingConfigurable(wslConfigEntry))
             {
                 // Build a native setting from the pending managed value for the caller
                 var setting = GetPersistedWslConfigSetting(wslConfigEntry, defaultSetting: false);
@@ -121,7 +123,7 @@ public class WslConfigService : IWslConfigService, IDisposable
                 _onPendingChangesChangedHandler?.Invoke();
             }
 
-            return 1260; // ERROR_ACCESS_DISABLED_BY_POLICY
+            return ErrorAccessDisabledByPolicy;
         }
 
         bool pendingStateChanged;
