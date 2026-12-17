@@ -137,6 +137,41 @@ class WSLCComposePlannerUnitTests
         state.NetworkSettings.Networks["demo_default"].NetworkID = "network-id";
         state.Mounts.clear();
         verifyReplacement();
+        observed.Volumes.front().State.reset();
+        verifyReplacement();
+    }
+
+    TEST_METHOD(DisconnectedContainerReplacedAfterDefaultNetworkDeletion)
+    {
+        const ComposeSpec project{.Containers = {Service("web")}, .ProjectName = "demo"};
+        auto observed = Snapshot();
+        observed.Networks.clear();
+        observed.Containers.push_back(Container(project.Containers.front(), "running"));
+        observed.Containers.front().State.NetworkSettings.Networks.clear();
+
+        const auto plan = ComposePlanner::Build(ComposePlanScope::CreateStart, project, c_images, observed);
+        VERIFY_ARE_EQUAL(size_t{6}, plan.Nodes.size());
+        VERIFY_IS_TRUE(plan.Nodes[0].Operation == Op::CreateNetwork);
+        VERIFY_IS_TRUE(plan.Nodes[1].Operation == Op::CreateContainer && plan.Nodes[1].DependsOn == std::vector<size_t>{0});
+        VERIFY_IS_TRUE(plan.Nodes[5].Operation == Op::StartContainer && std::get<size_t>(plan.Nodes[5].Target) == 1);
+    }
+
+    TEST_METHOD(ReplacementPreservesMaximumLengthFinalName)
+    {
+        auto web = Service("web");
+        web.Name.assign(WSLC_MAX_CONTAINER_NAME_LENGTH, 'w');
+        web.HasExplicitName = true;
+        const ComposeSpec project{.Containers = {web}, .ProjectName = "demo"};
+        auto observed = Snapshot();
+        observed.Containers.push_back(Container(web, "running"));
+        observed.Containers.front().State.Id = "0123456789abcdef";
+        observed.Containers.front().DeclaredConfigurationHash.reset();
+
+        const auto plan = ComposePlanner::Build(ComposePlanScope::Create, project, c_images, observed);
+        VERIFY_ARE_EQUAL(size_t{4}, plan.Nodes.size());
+        const std::string prefix = "0123456789ab_";
+        VERIFY_ARE_EQUAL(prefix + web.Name.substr(0, WSLC_MAX_CONTAINER_NAME_LENGTH - prefix.size()), plan.Nodes[0].Name);
+        VERIFY_IS_TRUE(plan.Nodes[3].Operation == Op::RenameContainer && plan.Nodes[3].Name == web.Name);
     }
 
     TEST_METHOD(MissingNetworkPrecedesCreationAndStartOnlyIgnoresDrift)

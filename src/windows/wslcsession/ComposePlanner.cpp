@@ -52,8 +52,7 @@ namespace {
         const ComposeObservedContainer& container,
         const std::string& imageId,
         const std::string& networkName,
-        const std::optional<std::string_view> networkId,
-        const ComposeObservedState& observed)
+        const std::optional<std::string_view> networkId)
     {
         // The hash covers the image reference. A tag can resolve to a different Engine image ID.
         const auto expected = ComposePlanner::ServiceHash(service);
@@ -64,16 +63,9 @@ namespace {
         }
 
         const auto& attachments = container.State.NetworkSettings.Networks;
-        if (networkId)
-        {
-            if (std::ranges::none_of(attachments, [&](const auto& item) {
-                    return item.second.NetworkID.empty() ? item.first == networkName : item.second.NetworkID == *networkId;
-                }))
-            {
-                return true;
-            }
-        }
-        else if (const auto attached = attachments.find(networkName); attached != attachments.end() && !attached->second.NetworkID.empty())
+        if (!networkId || std::ranges::none_of(attachments, [&](const auto& item) {
+                return item.second.NetworkID.empty() ? item.first == networkName : item.second.NetworkID == *networkId;
+            }))
         {
             return true;
         }
@@ -85,9 +77,8 @@ namespace {
                 continue;
             }
 
-            const auto found = std::ranges::find(observed.Volumes, volume.Name, &ComposeObservedVolume::Name);
-            if (found != observed.Volumes.end() && found->State && std::ranges::none_of(container.State.Mounts, [&](const auto& mount) {
-                    return mount.Type == "volume" && mount.Name == found->State->Name;
+            if (std::ranges::none_of(container.State.Mounts, [&](const auto& mount) {
+                    return mount.Type == "volume" && mount.Name == volume.Name;
                 }))
             {
                 return true;
@@ -210,7 +201,7 @@ ComposePlan ComposePlanner::Build(
             const auto& container = found->second.get();
             existing.erase(found);
             const auto& id = container.State.Id;
-            if (!MustRecreate(service, container, image->second, networkName, networkId, observed))
+            if (!MustRecreate(service, container, image->second, networkName, networkId))
             {
                 const auto& status = container.State.State.Status;
                 if (status != "running")
@@ -230,7 +221,13 @@ ComposePlan ComposePlanner::Build(
             }
 
             // The temporary name lets the replacement be created while the existing container still owns the service name.
-            result.Nodes.push_back({ComposePlanOperation::CreateContainer, key, {}, id.substr(0, 12) + "_" + service.Name, infrastructure});
+            const auto prefix = id.substr(0, 12) + "_";
+            result.Nodes.push_back(
+                {ComposePlanOperation::CreateContainer,
+                 key,
+                 {},
+                 prefix + service.Name.substr(0, WSLC_MAX_CONTAINER_NAME_LENGTH - prefix.size()),
+                 infrastructure});
             result.Nodes.push_back({ComposePlanOperation::StopContainer, key, id, {}, {created}});
             result.Nodes.push_back({ComposePlanOperation::RemoveContainer, key, id, {}, {created + 1}});
             ready = result.Nodes.size();
