@@ -65,6 +65,35 @@ class UsbTests
         VERIFY_ARE_EQUAL(std::wstring(L"Root"), inventory.ResolveParentHub(rootPort).InstanceId);
         VERIFY_ARE_EQUAL(std::wstring(L"NestedHub"), inventory.ResolveParentHub(devicePort).InstanceId);
     }
+
+    TEST_METHOD(RootHubNumbering)
+    {
+        const usb::Hub rootA{.InstanceId = L"RootA"};
+        const usb::Hub rootB{.InstanceId = L"RootB"};
+        const usb::Hub rootC{.InstanceId = L"RootC"};
+        const auto rootNumber = [](const usb::Inventory& inventory, const usb::Hub& root) {
+            return inventory.GetPortId({.HubInstanceId = root.InstanceId, .Port = 1}).Parts.front();
+        };
+
+        const usb::Inventory initial({rootC, rootB});
+        const auto numberB = rootNumber(initial, rootB);
+        const auto numberC = rootNumber(initial, rootC);
+        VERIFY_ARE_EQUAL(numberB + 1, numberC);
+
+        const usb::Inventory reordered({rootB, rootC});
+        VERIFY_ARE_EQUAL(numberB, rootNumber(reordered, rootB));
+        VERIFY_ARE_EQUAL(numberC, rootNumber(reordered, rootC));
+
+        const usb::Inventory removed({rootC});
+        VERIFY_ARE_EQUAL(numberC, rootNumber(removed, rootC));
+
+        const usb::Inventory added({rootA, rootC});
+        VERIFY_ARE_EQUAL(numberC, rootNumber(added, rootC));
+        VERIFY_ARE_EQUAL(numberC + 1, rootNumber(added, rootA));
+
+        const usb::Inventory restored({rootA, rootB, rootC});
+        VERIFY_ARE_EQUAL(numberB, rootNumber(restored, rootB));
+    }
 };
 
 } // namespace UsbTests
