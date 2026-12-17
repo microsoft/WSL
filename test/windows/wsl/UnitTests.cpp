@@ -4081,7 +4081,7 @@ EOF
                 HKEY_LOCAL_MACHINE, wsl::windows::policies::c_registryKey, wsl::windows::policies::c_allowSecurityAuditUserSetting, policyValue);
             wil::unique_file warnings{tmpfile()};
             VERIFY_IS_NOT_NULL(warnings.get());
-            wsl::windows::common::ExecutionContext context(wsl::windows::common::ParseConfig, warnings.get());
+            wsl::windows::common::ExecutionContext context(wsl::windows::common::Empty, warnings.get());
             const bool enabled = wsl::core::Config::ReadSecurityAuditSetting(userToken.get());
             return std::pair{enabled, ftell(warnings.get()) > 0};
         };
