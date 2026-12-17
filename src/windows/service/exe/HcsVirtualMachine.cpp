@@ -360,13 +360,8 @@ HcsVirtualMachine::~HcsVirtualMachine()
     // on in-flight HCS exit/crash callbacks, which may themselves need m_lock. OnExit() is lock-free,
     // and closing the compute system drains all callbacks, so the rest of teardown needs no lock.
 
-    m_securityAuditStop.SetEvent();
-    if (m_securityAuditThread.joinable())
-    {
-        m_securityAuditThread.join();
-    }
-
-    // Wait up to 30 seconds for the VM to terminate gracefully.
+    // Wait up to 30 seconds for the VM to terminate gracefully before stopping the audit worker,
+    // so trailing audit events generated during VM shutdown are still logged.
     bool forceTerminate = false;
     if (!m_vmExitEvent.wait(30000))
     {
@@ -379,6 +374,12 @@ HcsVirtualMachine::~HcsVirtualMachine()
     }
 
     WSL_LOG("WSLCTerminateVm", TraceLoggingValue(forceTerminate, "forced"));
+
+    m_securityAuditStop.SetEvent();
+    if (m_securityAuditThread.joinable())
+    {
+        m_securityAuditThread.join();
+    }
 
     // N.B. Destruction order matters: the networking engine and device manager must be torn down
     // before the compute system handle is closed. The networking engine holds a shared_ptr to
@@ -468,14 +469,15 @@ try
 
     if (auditCategories != LxSecurityAuditNone)
     {
-        // The one-way bootstrap request completes before the session takes ownership of this channel.
+        // Complete the audit bootstrap handshake before the session takes ownership of this channel.
         LX_INIT_SECURITY_AUDIT_CONFIG audit{};
         audit.Categories = auditCategories;
         audit.IncludeCommandLine = includeCommandLine;
-        auto transaction = channel.StartTransaction(m_bootTimeoutMs);
-        transaction.Send(audit);
         try
         {
+            auto transaction = channel.StartTransaction(m_bootTimeoutMs);
+            transaction.Send(audit);
+            THROW_HR_IF(E_UNEXPECTED, transaction.Receive<RESULT_MESSAGE<int32_t>>().Result != 0);
             auto auditSocket =
                 wsl::windows::common::socket::CancellableAccept(m_listenSocket.get(), m_bootTimeoutMs, m_vmExitEvent.get());
             THROW_HR_IF(E_ABORT, !auditSocket.has_value());
@@ -531,8 +533,14 @@ try
         if (header.MessageType == LxInitMessageAuditContainer)
         {
             const auto* info = gslhelpers::try_get_struct<LX_INIT_AUDIT_CONTAINER_INFO>(bytes);
-            if (!info || bytes.size() != sizeof(*info) || info->CgroupId == 0)
+            if (!info || bytes.size() != sizeof(*info))
             {
+                continue;
+            }
+            if (info->CgroupId == 0)
+            {
+                // Ordered cache reset sentinel from the Linux audit collector.
+                containerIds.clear();
                 continue;
             }
             const auto* end = static_cast<const char*>(memchr(info->ContainerId, '\0', sizeof(info->ContainerId)));
@@ -540,7 +548,7 @@ try
             {
                 continue;
             }
-            if (containerIds.size() >= c_maxCachedContainers)
+            if (containerIds.size() >= c_maxCachedContainers * 2)
             {
                 containerIds.clear();
             }

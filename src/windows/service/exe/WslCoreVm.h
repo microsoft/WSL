@@ -123,7 +123,7 @@ public:
 
     void RegisterAuditDistribution(const WSLDistributionInformation& Distribution);
 
-    void UnregisterAuditDistribution(uint64_t PidNamespace);
+    void UnregisterAuditDistribution(uint64_t PidNamespace, bool Immediate = false);
 
     void ResizeDistribution(_In_ ULONG Lun, _In_ HANDLE OutputHandle, _In_ ULONG64 NewSize);
 
@@ -284,9 +284,15 @@ private:
     std::thread m_virtioFsThread;
     std::thread m_crashDumpCollectionThread;
     std::thread m_securityAuditThread;
+    struct AuditDistributionEntry
+    {
+        wsl::windows::common::securityaudit::AuditDistribution Distribution;
+        std::optional<std::chrono::steady_clock::time_point> RetiredAt;
+    };
+
     // Teardown joins the audit worker while holding the main VM/session locks.
     wil::srwlock m_auditDistributionLock;
-    _Guarded_by_(m_auditDistributionLock) std::map<uint64_t, wsl::windows::common::securityaudit::AuditDistribution> m_auditDistributions;
+    _Guarded_by_(m_auditDistributionLock) std::map<uint64_t, AuditDistributionEntry> m_auditDistributions;
 
     std::unique_ptr<wsl::core::INetworkingEngine> m_networkingEngine;
 

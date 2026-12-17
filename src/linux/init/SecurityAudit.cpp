@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 #include <sys/vfs.h>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <linux/types.h>
 #include "ebpf_plugin_loader.h"
@@ -37,6 +38,7 @@ struct AuditContext
     bool includeCommandLine = false;
     bool wslc = false;
     std::unordered_map<uint64_t, std::string> containerIds;
+    std::unordered_set<uint64_t> nonContainerCgroups;
 };
 
 bool IsLowerHex64(std::string_view value)
@@ -146,7 +148,7 @@ void PublishWslcContainerIfNeeded(AuditContext& audit, uint64_t cgroupId, uint32
     {
         return;
     }
-    if (audit.containerIds.contains(cgroupId))
+    if (audit.containerIds.contains(cgroupId) || audit.nonContainerCgroups.contains(cgroupId))
     {
         return;
     }
@@ -158,13 +160,17 @@ void PublishWslcContainerIfNeeded(AuditContext& audit, uint64_t cgroupId, uint32
         containerId = FindContainerIdByCgroupInode(cgroupId);
     }
 
-    if (audit.containerIds.size() >= c_maxCachedContainers)
-    {
-        audit.containerIds.clear();
-    }
-
     if (containerId)
     {
+        if (audit.containerIds.size() >= c_maxCachedContainers)
+        {
+            audit.containerIds.clear();
+            LX_INIT_AUDIT_CONTAINER_INFO reset{};
+            reset.Header.MessageType = reset.Type;
+            reset.Header.MessageSize = sizeof(reset);
+            audit.channel.SendMessage(reset);
+        }
+
         audit.containerIds.emplace(cgroupId, *containerId);
         LX_INIT_AUDIT_CONTAINER_INFO info{};
         info.Header.MessageType = info.Type;
@@ -175,8 +181,12 @@ void PublishWslcContainerIfNeeded(AuditContext& audit, uint64_t cgroupId, uint32
     }
     else if (procOpened)
     {
-        // Cache confirmed non-container VM cgroups to avoid repeated /proc reads.
-        audit.containerIds.emplace(cgroupId, std::string{});
+        // Cache confirmed non-container VM cgroups locally to avoid repeated /proc reads.
+        if (audit.nonContainerCgroups.size() >= c_maxCachedContainers)
+        {
+            audit.nonContainerCgroups.clear();
+        }
+        audit.nonContainerCgroups.insert(cgroupId);
     }
 }
 
