@@ -30,7 +30,13 @@ public:
 
     bool IsAnyProcessRegistered(_In_ ULONG64 ClientKey);
 
-    void RegisterCallback(_In_ ULONG64 ClientKey, _In_ const std::function<bool(void)>& Callback, _In_opt_ HANDLE ClientProcess, _In_ DWORD TimeoutMs = 0);
+    struct CallbackTimeout
+    {
+        DWORD initialMs;
+        DWORD retryMs;
+    };
+
+    void RegisterCallback(_In_ ULONG64 ClientKey, _In_ const std::function<bool(void)>& Callback, _In_opt_ HANDLE ClientProcess, _In_ CallbackTimeout Timeout = {});
 
     bool RemoveCallback(_In_ ULONG64 ClientKey);
 
@@ -71,13 +77,17 @@ public:
         std::list<OwnedProcess> clientProcesses;
         wil::unique_threadpool_timer_nowait timer;
         ULONG64 clientKey{};
+        ULONG64 invocationId{};
         std::function<bool(void)> callback;
-        DWORD timeout{};
+        CallbackTimeout timeout{};
     };
 
 private:
     _Requires_lock_held_(m_lock)
     std::list<ClientCallback>::iterator _FindClient(_In_ ULONG64 ClientKey);
+
+    _Requires_lock_held_(m_lock)
+    void _InvokeCallback(std::list<ClientCallback>::iterator Client, std::unique_lock<std::mutex>& Lock);
 
     _Requires_lock_held_(m_lock)
     void _RetireCallback(std::list<ClientCallback>::iterator Client);
@@ -94,6 +104,8 @@ private:
 
     _Guarded_by_(m_lock) ULONG64 m_nextClientKey;
 
+    _Guarded_by_(m_lock) ULONG64 m_nextInvocationId {};
+
     _Guarded_by_(m_lock) std::list<ClientCallback> m_callbackList;
 
     _Guarded_by_(m_lock) std::list<ClientCallback> m_retiredCallbacks;
@@ -108,5 +120,4 @@ private:
     //      callback to finish. The destructor of the class waits on the final
     //      callback before returning from ClearCallbacks().
     wil::unique_threadpool_wait m_lastCallbackWait;
-    wil::unique_threadpool_timer m_lastTimerWait;
 };
