@@ -2349,15 +2349,36 @@ void WslCoreVm::RegisterAuditDistribution(const WSLDistributionInformation& Dist
     }
 
     THROW_HR_IF(E_INVALIDARG, Distribution.PidNamespace == 0 || Distribution.Id == GUID{} || !Distribution.Name || !*Distribution.Name);
+    constexpr auto c_auditDistributionGracePeriod = std::chrono::seconds{30};
+    const auto now = std::chrono::steady_clock::now();
     auto lock = m_auditDistributionLock.lock_exclusive();
+    std::erase_if(m_auditDistributions, [&](const auto& entry) {
+        return entry.second.RetiredAt.has_value() && (now - *entry.second.RetiredAt) >= c_auditDistributionGracePeriod;
+    });
     m_auditDistributions.insert_or_assign(
-        Distribution.PidNamespace, securityaudit::AuditDistribution{Distribution.Id, Distribution.Name});
+        Distribution.PidNamespace, AuditDistributionEntry{{Distribution.Id, Distribution.Name}, std::nullopt});
 }
 
-void WslCoreVm::UnregisterAuditDistribution(uint64_t PidNamespace)
+void WslCoreVm::UnregisterAuditDistribution(uint64_t PidNamespace, bool Immediate)
 {
     auto lock = m_auditDistributionLock.lock_exclusive();
-    m_auditDistributions.erase(PidNamespace);
+    if (Immediate)
+    {
+        m_auditDistributions.erase(PidNamespace);
+        return;
+    }
+
+    // Retain retired distro metadata briefly so trailing audit events still resolve attribution.
+    constexpr auto c_auditDistributionGracePeriod = std::chrono::seconds{30};
+    const auto now = std::chrono::steady_clock::now();
+    if (const auto found = m_auditDistributions.find(PidNamespace); found != m_auditDistributions.end())
+    {
+        found->second.RetiredAt = now;
+    }
+
+    std::erase_if(m_auditDistributions, [&](const auto& entry) {
+        return entry.second.RetiredAt.has_value() && (now - *entry.second.RetiredAt) >= c_auditDistributionGracePeriod;
+    });
 }
 
 void WslCoreVm::SecurityAuditWorker(wil::unique_socket socket, uint32_t categories, bool includeCommandLine)
@@ -2376,8 +2397,8 @@ try
             auto lock = m_auditDistributionLock.lock_shared();
             if (const auto found = m_auditDistributions.find(pidNamespace); found != m_auditDistributions.end())
             {
-                attribution.DistroId = found->second.Id;
-                attribution.DistroName = found->second.Name;
+                attribution.DistroId = found->second.Distribution.Id;
+                attribution.DistroName = found->second.Distribution.Name;
             }
         }
         return attribution;

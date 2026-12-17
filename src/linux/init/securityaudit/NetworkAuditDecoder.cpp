@@ -34,16 +34,19 @@ namespace {
         LX_AUDIT_ENDPOINT endpoint{};
         if (event.base.status & (STATUS_VALUE | STATUS_NOARGS))
         {
-            LOG_ERROR("Security audit omitted an unavailable network sockaddr");
             return endpoint;
         }
 
         const auto family = event.socket_op.addr.sin_family;
+        if (family != AF_INET && family != AF_INET6)
+        {
+            return endpoint;
+        }
+
         const auto size = family == AF_INET ? sizeof(sockaddr_in) : sizeof(sockaddr_in6);
         // The producer reads fixed-size sockaddrs, even when a failed call supplied a shorter buffer.
         if (inputAddress && (event.base.a[1] == 0 || static_cast<int32_t>(event.base.a[2]) < static_cast<int32_t>(size)))
         {
-            LOG_ERROR("Security audit omitted a short network sockaddr");
             return endpoint;
         }
         if (family == AF_INET)
