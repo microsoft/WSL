@@ -101,15 +101,23 @@ function Download-TestDataRpms {
 }
 
 function Download-UsbIpInstallers {
-    $usbipVersion = "0.9.8.1"
+    $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\..\cgmanifest.json") -Raw | ConvertFrom-Json
 
     foreach ($architecture in @("x64", "arm64")) {
-        $fileName = "USBip-$usbipVersion-$architecture.exe"
-        $url = "https://github.com/vadimgrn/usbip-win2/releases/download/v.$usbipVersion/$fileName"
+        $name = "usbip-win2-$architecture"
+        $entries = @($manifest.registrations | Where-Object {
+            $_.component.type -eq "other" -and $_.component.other.name -eq $name
+        })
+        if ($entries.Count -ne 1) {
+            throw "Expected one $name entry in cgmanifest.json, found $($entries.Count)."
+        }
+
+        $component = $entries[0].component.other
+        $fileName = "USBip-$($component.version)-$architecture.exe"
         $installer = Join-Path $WorkingDirectory "$architecture\$fileName"
 
         Write-Host "[$architecture] Downloading $fileName"
-        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $installer
+        Invoke-WebRequest -UseBasicParsing -Uri $component.downloadUrl -OutFile $installer
         if ((Get-AuthenticodeSignature -LiteralPath $installer).Status -ne 'Valid') {
             throw "Invalid signature for $fileName"
         }
