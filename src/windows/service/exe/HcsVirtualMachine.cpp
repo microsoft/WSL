@@ -27,7 +27,7 @@ Abstract:
 #include "string.hpp"
 #include "SecurityAudit.h"
 #include "ExecutionContext.h"
-#include "securityaudit/ProcessExecutionAudit.h"
+#include "securityaudit/ProcessExecutionAuditFormatter.h"
 #include "SocketChannel.h"
 #include "message.h"
 
