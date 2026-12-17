@@ -155,7 +155,7 @@ void StartWorkerProcess(const char* Name, const std::function<void()>& Worker, s
     g_WorkerProcesses.insert(pid);
 }
 
-void StartSecurityAudit(int socket, bool includeCommandLine, bool wslc)
+void StartSecurityAudit(int socket, uint32_t categories, bool includeCommandLine, bool wslc)
 {
     StartWorkerProcess(
         "wsl-audit",
@@ -164,7 +164,8 @@ void StartSecurityAudit(int socket, bool includeCommandLine, bool wslc)
             THROW_LAST_ERROR_IF(fcntl(STDERR_FILENO, F_SETFD, 0) < 0);
             THROW_LAST_ERROR_IF(fcntl(socket, F_SETFD, 0) < 0);
             const auto fd = std::to_string(socket);
-            execl(LX_INIT_PATH, c_securityAuditName, fd.c_str(), includeCommandLine ? "1" : "0", wslc ? "wslc" : nullptr, nullptr);
+            const auto categoriesArg = std::to_string(categories);
+            execl(LX_INIT_PATH, c_securityAuditName, fd.c_str(), categoriesArg.c_str(), includeCommandLine ? "1" : "0", wslc ? "wslc" : nullptr, nullptr);
             THROW_LAST_ERROR();
         },
         {STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO, g_LogFd, socket});
@@ -3444,14 +3445,14 @@ try
         Config.EnableGpuSupport = ConfigMessage->MountGpuShares;
         Config.EnableGuiApps = ConfigMessage->EnableGuiApps;
 
-        if (ConfigMessage->EnableSecurityAudit)
+        if (ConfigMessage->EnableSecurityAudit && ConfigMessage->SecurityAuditCategories != LxSecurityAuditNone)
         {
             // Reserve the connection in mini_init's ordered bootstrap sequence, even if the worker fails to exec.
             auto socket = UtilConnectVsock(LX_INIT_UTILITY_VM_INIT_PORT, true);
             THROW_LAST_ERROR_IF(!socket);
             try
             {
-                StartSecurityAudit(socket.get(), ConfigMessage->IncludeAuditCommandLine, false);
+                StartSecurityAudit(socket.get(), ConfigMessage->SecurityAuditCategories, ConfigMessage->IncludeAuditCommandLine, false);
             }
             CATCH_LOG();
         }

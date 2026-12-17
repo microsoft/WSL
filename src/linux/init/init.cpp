@@ -201,13 +201,22 @@ int WslEntryPoint(int Argc, char* Argv[])
             {
                 THROW_ERRNO_IF(
                     EINVAL,
-                    Pid == 1 || (Argc != 3 && Argc != 4) || (Argc == 4 && strcmp(Argv[3], "wslc") != 0) ||
-                        (strcmp(Argv[2], "0") != 0 && strcmp(Argv[2], "1") != 0));
+                    Pid == 1 || (Argc != 4 && Argc != 5) || (Argc == 5 && strcmp(Argv[4], "wslc") != 0) ||
+                        (strcmp(Argv[3], "0") != 0 && strcmp(Argv[3], "1") != 0));
                 int socket = -1;
                 const auto* end = Argv[1] + strlen(Argv[1]);
                 const auto parsed = std::from_chars(Argv[1], end, socket);
                 THROW_ERRNO_IF(EINVAL, parsed.ec != std::errc{} || parsed.ptr != end || socket <= STDERR_FILENO);
-                ExitCode = RunSecurityAudit(wil::unique_fd{socket}, strcmp(Argv[2], "1") == 0, Argc == 4);
+
+                uint32_t categories = 0;
+                const auto* categoriesEnd = Argv[2] + strlen(Argv[2]);
+                const auto parsedCategories = std::from_chars(Argv[2], categoriesEnd, categories);
+                THROW_ERRNO_IF(
+                    EINVAL,
+                    parsedCategories.ec != std::errc{} || parsedCategories.ptr != categoriesEnd ||
+                        categories == LxSecurityAuditNone || (categories & ~LxSecurityAuditAll) != 0);
+
+                ExitCode = RunSecurityAudit(wil::unique_fd{socket}, categories, strcmp(Argv[3], "1") == 0, Argc == 5);
             }
             CATCH_LOG();
         }

@@ -218,7 +218,7 @@ private:
 
     void VirtioFsWorker(VmGuestListener Listener);
 
-    void SecurityAuditWorker(wil::unique_socket socket, bool includeCommandLine);
+    void SecurityAuditWorker(wil::unique_socket socket, uint32_t categories, bool includeCommandLine);
 
     std::vector<char> ProcessVirtioFsRequest(_In_ gsl::span<gsl::byte> Request);
 

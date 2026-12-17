@@ -68,7 +68,7 @@ private:
     static void CALLBACK OnVmExitCallback(HCS_EVENT* Event, void* Context);
     void OnExit(const HCS_EVENT* Event);
     void OnCrash(const HCS_EVENT* Event);
-    void SecurityAuditWorker(wsl::shared::SocketChannel Channel, bool IncludeCommandLine);
+    void SecurityAuditWorker(wsl::shared::SocketChannel Channel, uint32_t Categories, bool IncludeCommandLine);
     void ReportAuditUnavailable(HRESULT Result) const noexcept;
 
     std::filesystem::path GetCrashDumpFolder();

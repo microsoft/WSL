@@ -1303,11 +1303,11 @@ void ProcessMessages(wsl::shared::SocketChannel& Channel, bool AllowAuditBootstr
                 THROW_ERRNO_IF(EINVAL, Range.size() != sizeof(LX_MINI_INIT_CONFIG_MESSAGE));
                 const auto* config = gslhelpers::try_get_struct<LX_MINI_INIT_CONFIG_MESSAGE>(Range);
                 THROW_ERRNO_IF(EINVAL, !config);
-                if (config->EnableSecurityAudit)
+                if (config->EnableSecurityAudit && config->SecurityAuditCategories != LxSecurityAuditNone)
                 {
                     auto socket = UtilConnectVsock(LX_INIT_UTILITY_VM_INIT_PORT, true);
                     THROW_LAST_ERROR_IF(!socket);
-                    StartSecurityAudit(socket.get(), config->IncludeAuditCommandLine, true);
+                    StartSecurityAudit(socket.get(), config->SecurityAuditCategories, config->IncludeAuditCommandLine, true);
                 }
             }
             CATCH_LOG();

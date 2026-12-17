@@ -88,8 +88,8 @@ constexpr auto c_defaultRetryPeriod = std::chrono::milliseconds{10};
 constexpr auto c_defaultRetryTimeout = std::chrono::seconds{15};
 
 inline constexpr char c_securityAuditName[] = "wsl-audit-collector";
-void StartSecurityAudit(int socket, bool includeCommandLine, bool wslc);
-int RunSecurityAudit(wil::unique_fd socket, bool includeCommandLine, bool wslc);
+void StartSecurityAudit(int socket, uint32_t categories, bool includeCommandLine, bool wslc);
+int RunSecurityAudit(wil::unique_fd socket, uint32_t categories, bool includeCommandLine, bool wslc);
 
 class InteropServer
 {
