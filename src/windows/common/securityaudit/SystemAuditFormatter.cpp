@@ -38,14 +38,14 @@ namespace {
         {
         case LX_SYSTEM_AUDIT_OPERATION::InitModule:
         case LX_SYSTEM_AUDIT_OPERATION::FinitModule:
-            return LxSystemAuditResult | LxSystemAuditComm;
+            return LxSystemAuditResult;
         case LX_SYSTEM_AUDIT_OPERATION::SetNamespace:
         case LX_SYSTEM_AUDIT_OPERATION::Unshare:
-            return LxSystemAuditResult | LxSystemAuditComm | LxSystemAuditNamespace;
+            return LxSystemAuditResult | LxSystemAuditNamespace;
         case LX_SYSTEM_AUDIT_OPERATION::SetUid:
         case LX_SYSTEM_AUDIT_OPERATION::SetGid:
         case LX_SYSTEM_AUDIT_OPERATION::SetResGid:
-            return LxSystemAuditResult | LxSystemAuditUid | LxSystemAuditGid | LxSystemAuditComm;
+            return LxSystemAuditResult | LxSystemAuditUid | LxSystemAuditGid;
         default:
             THROW_HR(E_INVALIDARG);
         }
@@ -54,9 +54,10 @@ namespace {
 
 static_assert(MSG_KERNEL_MODULE_LOAD <= UINT16_MAX && MSG_PRIVILEGE_TRANSITION <= UINT16_MAX && MSG_NAMESPACE_CHANGE <= UINT16_MAX);
 
-std::wstring FormatSystemAudit(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution)
+FormattedAuditEvent FormatSystemAudit(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution)
 {
     using Json = nlohmann::json;
+    using wsl::shared::Localization;
     const auto* event = gslhelpers::try_get_struct<LX_INIT_SYSTEM_AUDIT>(bytes);
     THROW_HR_IF(
         E_INVALIDARG,
@@ -70,7 +71,8 @@ std::wstring FormatSystemAudit(gsl::span<gsl::byte> bytes, const AuditAttributio
             ((event->Fields & LxSystemAuditResult) && event->Result == INT64_MIN) ||
             ((event->Fields & LxSystemAuditNamespace) && (event->NamespaceTypes & ~LxSystemAuditNamespaceAll) != 0));
 
-    Json data{{"schemaVersion", 1}, {"syscall", SystemSyscallName(event->Operation)}};
+    const auto* syscall = SystemSyscallName(event->Operation);
+    Json data{{"schemaVersion", 1}, {"syscall", syscall}};
     AddAttributionJson(data, attribution);
     const auto number = [&](const char* name, uint32_t value, uint32_t unavailable = 0) {
         if (value != unavailable)
@@ -84,39 +86,8 @@ std::wstring FormatSystemAudit(gsl::span<gsl::byte> bytes, const AuditAttributio
     number("euid", event->Euid, UINT32_MAX);
     number("gid", event->Gid, UINT32_MAX);
     number("egid", event->Egid, UINT32_MAX);
-    for (const auto& [name, value] :
-         {std::pair{"pid", event->PidNamespace}, {"mount", event->MountNamespace}, {"network", event->NetworkNamespace}})
-    {
-        if (value != 0)
-        {
-            data["namespaceIds"][name] = value;
-        }
-    }
-    if (event->TimestampNs != 0)
-    {
-        data["timestampNs"] = std::to_string(event->TimestampNs);
-        data["timestampClock"] = "monotonic";
-    }
-    if (event->Fields & LxSystemAuditComm)
-    {
-        const auto* end = static_cast<const char*>(memchr(event->Comm, '\0', sizeof(event->Comm)));
-        THROW_HR_IF(E_INVALIDARG, end == nullptr);
-        const std::string comm(event->Comm, end);
-        if (!comm.empty())
-        {
-            try
-            {
-                Json commJson = comm;
-                (void)commJson.dump();
-                data["executable"] = std::move(commJson);
-            }
-            catch (const Json::type_error&)
-            {
-                LOG_HR_MSG(HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION), "Omitted non-UTF-8 audit field: executable");
-                data["invalidFields"].push_back("executable");
-            }
-        }
-    }
+    AddNamespaceIdsJson(data, event->PidNamespace, event->MountNamespace, event->NetworkNamespace);
+    AddTimestampJson(data, event->TimestampNs);
     if (event->Fields & LxSystemAuditResult)
     {
         THROW_HR_IF(E_INVALIDARG, event->Result < -4095);
@@ -181,22 +152,12 @@ std::wstring FormatSystemAudit(gsl::span<gsl::byte> bytes, const AuditAttributio
             data["namespaceChange"] = std::move(nsChange);
         }
     }
-    return wsl::shared::string::MultiByteToWide(EscapeEventParameters(data.dump(-1, ' ', true)));
-}
 
-std::wstring FormatSystemAuditDisplay(LX_SYSTEM_AUDIT_OPERATION operation, std::wstring_view details)
-{
-    using Json = nlohmann::json;
-    using wsl::shared::Localization;
-    const auto data = Json::parse(wsl::shared::string::WideToMultiByte(std::wstring(details)));
-    THROW_HR_IF(E_INVALIDARG, !data.is_object());
-    const auto namespaces = data.value("namespaceIds", Json::object());
-    THROW_HR_IF(E_INVALIDARG, !namespaces.is_object());
-
+    static const Json c_emptyObject = Json::object();
+    const auto& namespaces = data.contains("namespaceIds") ? data["namespaceIds"] : c_emptyObject;
     std::wstring body = Localization::MessageSecurityAuditSystemContextDisplay(
         FormatEventField(data, "pid"),
         FormatEventField(data, "tid"),
-        FormatEventField(data, "executable"),
         FormatEventField(data, "uid"),
         FormatEventField(data, "euid"),
         FormatEventField(data, "gid"),
@@ -206,12 +167,12 @@ std::wstring FormatSystemAuditDisplay(LX_SYSTEM_AUDIT_OPERATION operation, std::
         FormatEventField(namespaces, "mount"),
         FormatEventField(namespaces, "network"));
 
-    if (const auto attribution = FormatAttributionDisplay(data); !attribution.empty())
+    if (const auto attributionDisplay = FormatAttributionDisplay(data); !attributionDisplay.empty())
     {
-        body = attribution + L"\n\n" + body;
+        body = attributionDisplay + L"\n\n" + body;
     }
 
-    switch (operation)
+    switch (event->Operation)
     {
     case LX_SYSTEM_AUDIT_OPERATION::SetUid:
     case LX_SYSTEM_AUDIT_OPERATION::SetGid:
@@ -222,8 +183,7 @@ std::wstring FormatSystemAuditDisplay(LX_SYSTEM_AUDIT_OPERATION operation, std::
     case LX_SYSTEM_AUDIT_OPERATION::SetNamespace:
     case LX_SYSTEM_AUDIT_OPERATION::Unshare:
     {
-        const auto nsChange = data.value("namespaceChange", Json::object());
-        THROW_HR_IF(E_INVALIDARG, !nsChange.is_object());
+        const auto& nsChange = data.contains("namespaceChange") ? data["namespaceChange"] : c_emptyObject;
         body += L"\n\n" + Localization::MessageSecurityAuditNamespaceDisplay(
                               FormatEventField(nsChange, "types"),
                               FormatEventField(nsChange, "originMount"),
@@ -243,10 +203,10 @@ std::wstring FormatSystemAuditDisplay(LX_SYSTEM_AUDIT_OPERATION operation, std::
 
     body += L"\n\n" +
             Localization::MessageSecurityAuditResultDisplay(FormatEventField(data, "result"), FormatEventField(data, "error"));
-    return FormatSyscallEventDisplay(SystemSyscallName(operation), body);
+    return {SerializeEventJson(data), FormatSyscallEventDisplay(syscall, body)};
 }
 
-void ReportSystemAudit(EventSource& source, const LX_INIT_SYSTEM_AUDIT& event, std::wstring_view details)
+void ReportSystemAudit(EventSource& source, const LX_INIT_SYSTEM_AUDIT& event, const FormattedAuditEvent& formatted)
 {
     DWORD eventId;
     std::wstring description;
@@ -274,8 +234,8 @@ void ReportSystemAudit(EventSource& source, const LX_INIT_SYSTEM_AUDIT& event, s
     std::array<std::wstring, 4> fields{
         event.Pid != 0 ? std::to_wstring(event.Pid) : L"",
         std::move(description),
-        std::wstring(details),
-        FormatSystemAuditDisplay(event.Operation, details)};
+        formatted.Details,
+        formatted.Display};
     source.Report(eventId, fields);
 }
 

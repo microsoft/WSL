@@ -13,11 +13,6 @@ namespace wsl::windows::common::securityaudit {
 
 static_assert(MSG_PROCESS_EXECUTED_DETAILS <= UINT16_MAX);
 
-bool ProcessExecutionEnabled()
-{
-    return (QueryEnabledCategories() & LxSecurityAuditProcessExecution) != 0;
-}
-
 bool IncludeProcessCommandLine()
 {
     auto self = wil::run_as_self();
@@ -30,7 +25,7 @@ bool IncludeProcessCommandLine()
     return value == 1;
 }
 
-std::wstring FormatProcessExecution(gsl::span<gsl::byte> bytes, bool includeCommandLine, const AuditAttribution* attribution)
+FormattedAuditEvent FormatProcessExecution(gsl::span<gsl::byte> bytes, bool includeCommandLine, const AuditAttribution* attribution)
 {
     using Json = nlohmann::json;
     const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes);
@@ -52,19 +47,8 @@ std::wstring FormatProcessExecution(gsl::span<gsl::byte> bytes, bool includeComm
     number("euid", event->Euid, UINT32_MAX);
     number("gid", event->Gid, UINT32_MAX);
     number("egid", event->Egid, UINT32_MAX);
-    for (const auto& [name, value] :
-         {std::pair{"pid", event->PidNamespace}, {"mount", event->MountNamespace}, {"network", event->NetworkNamespace}})
-    {
-        if (value != 0)
-        {
-            data["namespaceIds"][name] = value;
-        }
-    }
-    if (event->TimestampNs != 0)
-    {
-        data["timestampNs"] = std::to_string(event->TimestampNs);
-        data["timestampClock"] = "monotonic";
-    }
+    AddNamespaceIdsJson(data, event->PidNamespace, event->MountNamespace, event->NetworkNamespace);
+    AddTimestampJson(data, event->TimestampNs);
     const auto addText = [&](const char* name, Json value) {
         try
         {
@@ -133,18 +117,11 @@ std::wstring FormatProcessExecution(gsl::span<gsl::byte> bytes, bool includeComm
         }
     }
     THROW_HR_IF(E_INVALIDARG, json.size() > c_maxLogCharacters);
-    return wsl::shared::string::MultiByteToWide(json);
-}
 
-std::wstring FormatProcessExecutionDisplay(std::wstring_view details)
-{
-    using Json = nlohmann::json;
-    // Use the final JSON so policy, invalid-field and size omissions are identical in both representations.
-    const auto data = Json::parse(wsl::shared::string::WideToMultiByte(std::wstring(details)));
-    THROW_HR_IF(E_INVALIDARG, !data.is_object());
-    const auto namespaces = data.value("namespaceIds", Json::object());
-    THROW_HR_IF(E_INVALIDARG, !namespaces.is_object());
-    auto text = wsl::shared::Localization::MessageSecurityAuditProcessExecutionDisplay(
+    // Render from the final JSON so policy, invalid-field and size omissions are identical in both representations.
+    static const Json c_emptyObject = Json::object();
+    const auto& namespaces = data.contains("namespaceIds") ? data["namespaceIds"] : c_emptyObject;
+    auto display = wsl::shared::Localization::MessageSecurityAuditProcessExecutionDisplay(
         FormatEventField(data, "distro"),
         FormatEventField(data, "distroId"),
         FormatEventField(data, "pid"),
@@ -162,39 +139,29 @@ std::wstring FormatProcessExecutionDisplay(std::wstring_view details)
         FormatEventField(namespaces, "pid"),
         FormatEventField(namespaces, "mount"),
         FormatEventField(namespaces, "network"));
-    if (const auto attribution = FormatAttributionDisplay(data, false); !attribution.empty())
+    if (const auto attributionDisplay = FormatAttributionDisplay(data, false); !attributionDisplay.empty())
     {
-        text = attribution + L"\n\n" + text;
+        display = attributionDisplay + L"\n\n" + display;
     }
     if (data.contains("truncatedFields") || data.contains("omittedFields") || data.contains("invalidFields"))
     {
-        text += L"\n\n" + wsl::shared::Localization::MessageSecurityAuditCollectionStatus(
-                              FormatEventField(data, "truncatedFields"),
-                              FormatEventField(data, "omittedFields"),
-                              FormatEventField(data, "invalidFields"));
+        display += L"\n\n" + wsl::shared::Localization::MessageSecurityAuditCollectionStatus(
+                                 FormatEventField(data, "truncatedFields"),
+                                 FormatEventField(data, "omittedFields"),
+                                 FormatEventField(data, "invalidFields"));
     }
 
-    return NormalizeEventMessage(text);
+    return {wsl::shared::string::MultiByteToWide(json), NormalizeEventMessage(display)};
 }
 
-void ReportProcessExecution(EventSource& source, uint32_t pid)
-{
-    THROW_HR_IF(E_INVALIDARG, pid == 0);
-    std::array<std::wstring, 3> fields{
-        std::to_wstring(pid),
-        wsl::shared::Localization::MessageSecurityAuditProcessExecuted(),
-        wsl::shared::Localization::MessageSecurityAuditProcessId()};
-    source.Report(MSG_PROCESS_EXECUTED, fields);
-}
-
-void ReportProcessExecutionDetails(EventSource& source, uint32_t pid, std::wstring_view details)
+void ReportProcessExecutionDetails(EventSource& source, uint32_t pid, const FormattedAuditEvent& formatted)
 {
     THROW_HR_IF(E_INVALIDARG, pid == 0);
     std::array<std::wstring, 4> fields{
         std::to_wstring(pid),
         wsl::shared::Localization::MessageSecurityAuditProcessExecution(),
-        std::wstring(details),
-        FormatProcessExecutionDisplay(details)};
+        formatted.Details,
+        formatted.Display};
     source.Report(MSG_PROCESS_EXECUTED_DETAILS, fields);
 }
 
