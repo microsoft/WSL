@@ -532,6 +532,7 @@ void SetContainerOptionsFromArgs(CLIExecutionContext& context)
     }
 
     options.PublishAll = context.Args.GetValue<ArgType::PublishAll>();
+    options.Init = context.Args.GetValue<ArgType::Init>();
 
     if (context.Args.Contains(ArgType::Gpus))
     {
