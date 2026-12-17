@@ -30,7 +30,7 @@ Abstract:
 #include "INetworkingEngine.h"
 #include "SocketChannel.h"
 #include "DeviceHostProxy.h"
-#include "securityaudit/ProcessExecutionAudit.h"
+#include "securityaudit/ProcessExecutionAuditFormatter.h"
 
 #define UTILITY_VM_SHUTDOWN_TIMEOUT (30 * 1000)
 #define UTILITY_VM_TERMINATE_TIMEOUT (30 * 1000)
