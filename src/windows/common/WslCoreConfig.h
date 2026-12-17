@@ -324,8 +324,6 @@ namespace ConfigSetting {
 
 struct Config
 {
-    static constexpr int c_defaultInstanceIdleTimeoutMs = 15 * 1000;
-
     Config() = delete;
     Config(_In_opt_ LPCWSTR Path = nullptr, _In_opt_ HANDLE UserToken = nullptr);
     ~Config() = default;
@@ -364,7 +362,7 @@ struct Config
     std::filesystem::path SystemDistroPath;
     bool EnableTelemetry = shared::OfficialBuild;
     int VmIdleTimeout = (60 * 1000);
-    int InstanceIdleTimeout = c_defaultInstanceIdleTimeoutMs;
+    int InstanceIdleTimeout = (15 * 1000);
     std::filesystem::path DebugConsoleLogFile;
     std::wstring VmSwitch;
     int KernelBootTimeout = (30 * 1000);

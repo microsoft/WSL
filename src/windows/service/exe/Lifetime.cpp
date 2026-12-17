@@ -103,12 +103,16 @@ void LifetimeManager::RegisterCallback(_In_ ULONG64 ClientKey, _In_ const std::f
             client->SetTimer(TimeoutMs);
         }
     }
-    else if (ARGUMENT_PRESENT(ClientProcess))
+    else
     {
-        // Only a process registration can replace an existing callback and cancel its timer.
+        // If a client was found, update the callback and timeout and cancel
+        // any pending timer.
         client->callback = std::move(Callback);
         client->timeout = TimeoutMs;
-        client->CancelTimer();
+        if (ARGUMENT_PRESENT(ClientProcess))
+        {
+            client->CancelTimer();
+        }
     }
 
     WI_ASSERT(client != m_callbackList.end());
@@ -279,8 +283,8 @@ VOID CALLBACK LifetimeManager::s_OnTimeout(_Inout_ PTP_CALLBACK_INSTANCE, _Inout
             {
                 std::lock_guard<std::mutex> lock(manager->m_lock);
 
-                // A new registration may have taken over while the callback ran without the lock.
-                if (!manager->m_exiting && manager->_FindClient(clientLocal.clientKey) == manager->m_callbackList.end())
+                // Only re-queue the timer if not exiting (see ClearCallbacks())
+                if (!manager->m_exiting)
                 {
                     clientLocal.CreateTimer(s_OnTimeout, manager);
                     manager->m_callbackList.emplace_back(std::move(clientLocal));

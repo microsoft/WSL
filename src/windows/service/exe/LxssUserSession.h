@@ -61,13 +61,6 @@ enum class ShutdownBehavior
     ForceAfter30Seconds
 };
 
-enum class TerminationMode
-{
-    Force,
-    ScheduleRetryOnRefusal,
-    Normal
-};
-
 /// <summary>
 /// Each COM client gets a unique LxssUserSession object which contains a std::weak_ptr to a LxssUserSessionImpl for that user.
 /// </summary>
@@ -718,7 +711,7 @@ private:
     /// Terminates the distribution only if its current instance matches the callback's lifetime registration.
     /// </summary>
     _Requires_lock_not_held_(m_instanceLock)
-    bool _TerminateInstance(_In_ LPCGUID DistroGuid, _In_ ULONG64 ClientLifetimeId, _In_ TerminationMode Mode);
+    bool _TerminateInstance(_In_ LPCGUID DistroGuid, _In_ ULONG64 ClientLifetimeId, _In_ bool CheckForClients);
 
     _Requires_exclusive_lock_held_(m_instanceLock)
     bool _TerminateInstanceInternal(_In_ LPCGUID DistroGuid, _In_ bool CheckForClients = false);
@@ -821,7 +814,7 @@ private:
     /// <summary>
     /// Callback to terminate a specific instance of a distribution.
     /// </summary>
-    static bool s_TerminateInstance(_Inout_ LxssUserSessionImpl* UserSession, _In_ GUID DistroGuid, _In_ ULONG64 ClientLifetimeId, _In_ TerminationMode Mode);
+    static bool s_TerminateInstance(_Inout_ LxssUserSessionImpl* UserSession, _In_ GUID DistroGuid, _In_ ULONG64 ClientLifetimeId, _In_ bool CheckForClients);
 
     /// <summary>
     /// Ensures that the init binary for the specified distribution is up-to-date.
