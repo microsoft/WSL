@@ -428,12 +428,12 @@ typedef enum _LX_MESSAGE_TYPE
     LxMiniInitMessageTrimDistribution,
     LxMiniInitMessageTrimDistributionResponse,
     LxMessageWSLCMountModules,
-    LxInitMessageProcessExecuted,
     LxInitMessageProcessExecutedDetails,
     LxInitMessageProcessCreated,
     LxInitMessageNetworkAudit,
     LxInitMessageSystemAudit,
     LxInitMessageAuditContainer,
+    LxInitMessageSecurityAuditConfig,
 } LX_MESSAGE_TYPE,
     *PLX_MESSAGE_TYPE;
 
@@ -553,12 +553,12 @@ inline auto ToString(LX_MESSAGE_TYPE messageType)
         X(LxMiniInitMessageTrimDistribution)
         X(LxMiniInitMessageTrimDistributionResponse)
         X(LxMessageWSLCMountModules)
-        X(LxInitMessageProcessExecuted)
         X(LxInitMessageProcessExecutedDetails)
         X(LxInitMessageProcessCreated)
         X(LxInitMessageNetworkAudit)
         X(LxInitMessageSystemAudit)
         X(LxInitMessageAuditContainer)
+        X(LxInitMessageSecurityAuditConfig)
 
     default:
         return "<unexpected LX_MESSAGE_TYPE>";
@@ -1569,15 +1569,6 @@ enum LX_SECURITY_AUDIT_CATEGORY : uint32_t
     LxSecurityAuditAll = (1u << 8) - 1
 };
 
-struct LX_INIT_PROCESS_EXECUTED
-{
-    static inline auto Type = LxInitMessageProcessExecuted;
-    MESSAGE_HEADER Header;
-    uint32_t Pid;
-
-    PRETTY_PRINT(FIELD(Header), FIELD(Pid));
-};
-
 enum LX_PROCESS_EXECUTION_FLAGS : uint32_t
 {
     LxProcessExecutablePathTruncated = 1,
@@ -1695,8 +1686,7 @@ enum LX_SYSTEM_AUDIT_FIELDS : uint32_t
     LxSystemAuditResult = 1,
     LxSystemAuditUid = 2,
     LxSystemAuditGid = 4,
-    LxSystemAuditComm = 8,
-    LxSystemAuditNamespace = 16
+    LxSystemAuditNamespace = 8
 };
 
 enum LX_SYSTEM_AUDIT_NAMESPACE_TYPES : uint32_t
@@ -1743,7 +1733,6 @@ struct LX_INIT_SYSTEM_AUDIT
     uint32_t NewTimeNamespace;
     uint32_t NewUserNamespace;
     uint32_t NewUtsNamespace;
-    char Comm[16];
 
     PRETTY_PRINT(FIELD(Header));
 };
@@ -1757,6 +1746,66 @@ struct LX_INIT_AUDIT_CONTAINER_INFO
 
     PRETTY_PRINT(FIELD(Header), FIELD(CgroupId));
 };
+
+struct LX_INIT_SECURITY_AUDIT_CONFIG
+{
+    static inline auto Type = LxInitMessageSecurityAuditConfig;
+    MESSAGE_HEADER Header;
+    uint32_t Categories;
+    bool IncludeCommandLine;
+
+    PRETTY_PRINT(FIELD(Header), FIELD(Categories), FIELD(IncludeCommandLine));
+};
+
+inline bool ShouldAuditOutcome(bool allowSuccess, bool allowFailure, bool hasResult, int64_t result)
+{
+    if (!allowSuccess && !allowFailure)
+    {
+        return false;
+    }
+    if (allowSuccess && allowFailure)
+    {
+        return true;
+    }
+    if (!hasResult)
+    {
+        return false;
+    }
+    return result >= 0 ? allowSuccess : allowFailure;
+}
+
+inline bool ShouldAuditNetworkEvent(uint32_t categories, const LX_INIT_NETWORK_AUDIT& event)
+{
+    return ShouldAuditOutcome(
+        (categories & LxSecurityAuditNetworkSuccess) != 0,
+        (categories & LxSecurityAuditNetworkFailure) != 0,
+        (event.Fields & LxNetworkAuditResult) != 0,
+        event.Result);
+}
+
+inline bool ShouldAuditSystemEvent(uint32_t categories, const LX_INIT_SYSTEM_AUDIT& event)
+{
+    const bool hasResult = (event.Fields & LxSystemAuditResult) != 0;
+    switch (event.Operation)
+    {
+    case LX_SYSTEM_AUDIT_OPERATION::InitModule:
+    case LX_SYSTEM_AUDIT_OPERATION::FinitModule:
+        return ShouldAuditOutcome((categories & LxSecurityAuditKernelModuleSuccess) != 0, false, hasResult, event.Result);
+    case LX_SYSTEM_AUDIT_OPERATION::SetUid:
+    case LX_SYSTEM_AUDIT_OPERATION::SetGid:
+    case LX_SYSTEM_AUDIT_OPERATION::SetResGid:
+        return ShouldAuditOutcome((categories & LxSecurityAuditPrivilegeSuccess) != 0, false, hasResult, event.Result);
+    case LX_SYSTEM_AUDIT_OPERATION::SetNamespace:
+    case LX_SYSTEM_AUDIT_OPERATION::Unshare:
+        return ShouldAuditOutcome(
+            (categories & LxSecurityAuditNamespaceSuccess) != 0,
+            (categories & LxSecurityAuditNamespaceFailure) != 0,
+            hasResult,
+            event.Result);
+    default:
+        return false;
+    }
+}
 
 typedef struct _LX_MINI_INIT_MOUNT_FOLDER_MESSAGE
 {
