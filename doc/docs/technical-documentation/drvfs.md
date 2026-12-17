@@ -41,10 +41,15 @@ backend. This requires the matching Windows driver and emulator, and a WSL
 build configured with `WSL_VIRTIOFS_CONTRACT_DIR` pointing to the directory
 containing `VirtioFsHostBackendIoctl.h`.
 
-WSL opens each local NTFS drive root under the selected normal or elevated
-Windows user's token and provisions a separate share. The backend checks the
-VM account before binding that authorization to the device. Automount uses
-the usual `/mnt/<drive>` paths for eligible drives.
+WSL opens each eligible local NTFS or ReFS drive root under the selected
+normal or elevated Windows user's token and provisions a separate share.
+The backend checks the VM account before binding that authorization to
+the device. Automount uses the usual `/mnt/<drive>` paths.
+
+ReFS requires a Windows backend with ReFS support, persistent ACLs and
+open-by-ID support on the volume. Writable shares also require POSIX
+unlink and rename. The backend rejects unsupported `metadata` or `case=dir`
+options on ReFS. No separate ReFS setting or guest image is required.
 
 WSL can reclaim a share after its last mount closes, once no other mount
 is in progress. A drive with an active mount keeps its share.
