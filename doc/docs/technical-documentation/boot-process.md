@@ -89,6 +89,48 @@ WSL does not expose bundled perf tooling or modify the distribution's perf insta
 
 After applying all the configuration requested by [wslservice.exe](wslservice.exe.md), the virtual machine is ready to start Linux distributions.
 
+## WSLC security auditing
+
+The **Security audit** toggle in WSL Settings, under **Optional features**, controls
+whether auditing is allowed for WSL2 and WSLC virtual machines. It defaults to
+enabled and can also be configured in the user's `.wslconfig`:
+
+```ini
+[general]
+securityAudit=false
+```
+
+Disabling this setting prevents the audit worker from starting. Changes apply
+when the affected virtual machines next start; existing workers keep their
+startup configuration until their virtual machine stops. The toggle leaves the
+Windows audit policies unchanged. Administrators can disable user configuration
+of this setting via Group Policy (`SecurityAuditUserSettingConfigurable` /
+`HKLM\Software\Policies\WSL\AllowSecurityAuditUserSetting = 0`), which disables
+the WSL Settings toggle and enforces the default enabled state for both WSL2
+and WSLC.
+
+When `securityAudit` is enabled and success auditing is enabled for the Windows
+**Application Generated** subcategory together with one or more mapped WSL audit
+categories (**Process Creation**, **Filtering Platform Connection**, **Security
+System Extension**, **Authorization Policy Change**, or the WSL
+**AuditMountNamespaceChanges** policy), the service starts a VM-wide audit worker
+for each WSLC virtual machine. The service sends the audit bootstrap request—including
+the enabled category bitmask—before handing the initial Linux control connection to
+the WSLC session. The Linux worker starts before WSLC creates threads or enters
+container namespaces.
+
+The worker uses the same eBPF collector and event formats as ordinary WSL2 auditing.
+The SYSTEM service receives the events and writes them to the Windows Security log
+under `Microsoft-Windows-WSL-SecurityAudit`. Command-line inclusion follows the
+Windows **Include command line in process creation events** policy. Process IDs
+are VM-wide, and events carry host/VM device attribution (`hostDeviceId`,
+`wslDeviceId`), namespace IDs, and resolved container IDs (`containerId`) when
+emitted from a container cgroup.
+
+Each WSLC VM owns its audit connection and receiver thread; both are closed during
+VM teardown. A recreated VM evaluates the audit policies again and starts a new
+worker when they are enabled.
+
 ## Starting a Linux distribution
 
 To start a new distribution, [wslservice.exe](wslservice.exe.md) sends a `LxMiniInitMessageLaunchInit` message to [mini_init](mini_init.md), which then mounts the distribution vhd and starts [init](init.md). See [init](init.md) for more details on WSL2 distributions configuration.

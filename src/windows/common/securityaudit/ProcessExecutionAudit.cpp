@@ -15,7 +15,7 @@ static_assert(MSG_PROCESS_EXECUTED_DETAILS <= UINT16_MAX);
 
 bool ProcessExecutionEnabled()
 {
-    return Enabled();
+    return (QueryEnabledCategories() & LxSecurityAuditProcessExecution) != 0;
 }
 
 bool IncludeProcessCommandLine()
@@ -30,7 +30,7 @@ bool IncludeProcessCommandLine()
     return value == 1;
 }
 
-std::wstring FormatProcessExecution(gsl::span<gsl::byte> bytes, bool includeCommandLine, const ProcessExecutionDistribution* distribution)
+std::wstring FormatProcessExecution(gsl::span<gsl::byte> bytes, bool includeCommandLine, const AuditAttribution* attribution)
 {
     using Json = nlohmann::json;
     const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes);
@@ -39,11 +39,7 @@ std::wstring FormatProcessExecution(gsl::span<gsl::byte> bytes, bool includeComm
         !event || bytes.size() > 32 * 1024 || event->Header.MessageSize != bytes.size() ||
             event->Header.MessageType != event->Type || event->Pid == 0 || (event->Flags & ~7U) != 0);
     Json data{{"schemaVersion", 1}, {"pid", event->Pid}};
-    if (distribution != nullptr)
-    {
-        data["distroId"] = wsl::shared::string::GuidToString<char>(distribution->Id);
-        data["distro"] = wsl::shared::string::WideToMultiByte(distribution->Name);
-    }
+    AddAttributionJson(data, attribution);
     const auto number = [&](const char* name, uint32_t value, uint32_t unavailable = 0) {
         if (value != unavailable)
         {
@@ -166,6 +162,10 @@ std::wstring FormatProcessExecutionDisplay(std::wstring_view details)
         FormatEventField(namespaces, "pid"),
         FormatEventField(namespaces, "mount"),
         FormatEventField(namespaces, "network"));
+    if (const auto attribution = FormatAttributionDisplay(data, false); !attribution.empty())
+    {
+        text = attribution + L"\n\n" + text;
+    }
     if (data.contains("truncatedFields") || data.contains("omittedFields") || data.contains("invalidFields"))
     {
         text += L"\n\n" + wsl::shared::Localization::MessageSecurityAuditCollectionStatus(

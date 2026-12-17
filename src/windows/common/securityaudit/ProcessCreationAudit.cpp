@@ -12,7 +12,7 @@ namespace wsl::windows::common::securityaudit {
 
 static_assert(MSG_PROCESS_CREATED <= UINT16_MAX);
 
-std::wstring FormatProcessCreation(gsl::span<gsl::byte> bytes)
+std::wstring FormatProcessCreation(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution)
 {
     using Json = nlohmann::json;
     const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_CREATED>(bytes);
@@ -22,6 +22,7 @@ std::wstring FormatProcessCreation(gsl::span<gsl::byte> bytes)
             event->Header.MessageType != event->Type || event->ChildPid == 0 || event->ChildTid == 0);
 
     Json data{{"schemaVersion", 1}, {"childPid", event->ChildPid}, {"childTid", event->ChildTid}};
+    AddAttributionJson(data, attribution);
     if (event->ParentPid != 0)
     {
         data["parentPid"] = event->ParentPid;
@@ -51,7 +52,7 @@ std::wstring FormatProcessCreation(gsl::span<gsl::byte> bytes)
         data["timestampNs"] = std::to_string(event->TimestampNs);
         data["timestampClock"] = "monotonic";
     }
-    return wsl::shared::string::MultiByteToWide(data.dump());
+    return wsl::shared::string::MultiByteToWide(EscapeEventParameters(data.dump(-1, ' ', true)));
 }
 
 std::wstring FormatProcessCreationDisplay(std::wstring_view details)
@@ -61,18 +62,22 @@ std::wstring FormatProcessCreationDisplay(std::wstring_view details)
     THROW_HR_IF(E_INVALIDARG, !data.is_object());
     const auto namespaces = data.value("namespaceIds", Json::object());
     THROW_HR_IF(E_INVALIDARG, !namespaces.is_object());
-    return NormalizeEventMessage(
-        wsl::shared::Localization::MessageSecurityAuditProcessCreationDisplay(
-            FormatEventField(data, "parentPid"),
-            FormatEventField(data, "childPid"),
-            FormatEventField(data, "childTid"),
-            FormatEventField(data, "timestampNs"),
-            FormatEventField(data, "uid"),
-            FormatEventField(data, "gid"),
-            FormatEventField(data, "cgroupId"),
-            FormatEventField(namespaces, "pid"),
-            FormatEventField(namespaces, "mount"),
-            FormatEventField(namespaces, "network")));
+    auto text = wsl::shared::Localization::MessageSecurityAuditProcessCreationDisplay(
+        FormatEventField(data, "parentPid"),
+        FormatEventField(data, "childPid"),
+        FormatEventField(data, "childTid"),
+        FormatEventField(data, "timestampNs"),
+        FormatEventField(data, "uid"),
+        FormatEventField(data, "gid"),
+        FormatEventField(data, "cgroupId"),
+        FormatEventField(namespaces, "pid"),
+        FormatEventField(namespaces, "mount"),
+        FormatEventField(namespaces, "network"));
+    if (const auto attribution = FormatAttributionDisplay(data); !attribution.empty())
+    {
+        text = attribution + L"\n\n" + text;
+    }
+    return NormalizeEventMessage(text);
 }
 
 void ReportProcessCreation(EventSource& source, uint32_t childPid, std::wstring_view details)

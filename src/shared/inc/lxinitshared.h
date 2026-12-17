@@ -433,6 +433,7 @@ typedef enum _LX_MESSAGE_TYPE
     LxInitMessageProcessCreated,
     LxInitMessageNetworkAudit,
     LxInitMessageSystemAudit,
+    LxInitMessageAuditContainer,
 } LX_MESSAGE_TYPE,
     *PLX_MESSAGE_TYPE;
 
@@ -557,6 +558,7 @@ inline auto ToString(LX_MESSAGE_TYPE messageType)
         X(LxInitMessageProcessCreated)
         X(LxInitMessageNetworkAudit)
         X(LxInitMessageSystemAudit)
+        X(LxInitMessageAuditContainer)
 
     default:
         return "<unexpected LX_MESSAGE_TYPE>";
@@ -1412,6 +1414,7 @@ typedef struct _LX_MINI_INIT_CONFIG_MESSAGE
     bool EnableInboxGpuLibs;
     bool EnableSecurityAudit;
     bool IncludeAuditCommandLine;
+    uint32_t SecurityAuditCategories;
     LX_MINI_INIT_NETWORKING_CONFIGURATION NetworkingConfiguration;
     char Buffer[];
 
@@ -1423,6 +1426,7 @@ typedef struct _LX_MINI_INIT_CONFIG_MESSAGE
         FIELD(EnableInboxGpuLibs),
         FIELD(EnableSecurityAudit),
         FIELD(IncludeAuditCommandLine),
+        FIELD(SecurityAuditCategories),
         FIELD(NetworkingConfiguration.NetworkingMode),
         FIELD(NetworkingConfiguration.PortTrackerType),
         FIELD(NetworkingConfiguration.EphemeralPortRangeStart),
@@ -1551,6 +1555,20 @@ typedef struct _LX_MINI_INIT_CHILD_EXIT_MESSAGE
     PRETTY_PRINT(FIELD(Header), FIELD(ChildPid), FIELD(InstanceId));
 } LX_MINI_INIT_CHILD_EXIT_MESSAGE, *PLX_MINI_INIT_CHILD_EXIT_MESSAGE;
 
+enum LX_SECURITY_AUDIT_CATEGORY : uint32_t
+{
+    LxSecurityAuditNone = 0,
+    LxSecurityAuditProcessExecution = 1u << 0,
+    LxSecurityAuditProcessCreation = 1u << 1,
+    LxSecurityAuditNetworkSuccess = 1u << 2,
+    LxSecurityAuditNetworkFailure = 1u << 3,
+    LxSecurityAuditKernelModuleSuccess = 1u << 4,
+    LxSecurityAuditPrivilegeSuccess = 1u << 5,
+    LxSecurityAuditNamespaceSuccess = 1u << 6,
+    LxSecurityAuditNamespaceFailure = 1u << 7,
+    LxSecurityAuditAll = (1u << 8) - 1
+};
+
 struct LX_INIT_PROCESS_EXECUTED
 {
     static inline auto Type = LxInitMessageProcessExecuted;
@@ -1572,6 +1590,7 @@ struct LX_INIT_PROCESS_EXECUTED_DETAILS
     static inline auto Type = LxInitMessageProcessExecutedDetails;
     MESSAGE_HEADER Header;
     uint64_t TimestampNs;
+    uint64_t CgroupId;
     uint32_t Pid;
     uint32_t Tid;
     uint32_t Ppid;
@@ -1644,6 +1663,8 @@ struct LX_INIT_NETWORK_AUDIT
     MESSAGE_HEADER Header;
     LX_NETWORK_AUDIT_OPERATION Operation;
     uint32_t Fields;
+    uint64_t TimestampNs;
+    uint64_t CgroupId;
     int64_t Result;
     uint32_t Pid;
     uint32_t Uid;
@@ -1673,7 +1694,23 @@ enum LX_SYSTEM_AUDIT_FIELDS : uint32_t
 {
     LxSystemAuditResult = 1,
     LxSystemAuditUid = 2,
-    LxSystemAuditGid = 4
+    LxSystemAuditGid = 4,
+    LxSystemAuditComm = 8,
+    LxSystemAuditNamespace = 16
+};
+
+enum LX_SYSTEM_AUDIT_NAMESPACE_TYPES : uint32_t
+{
+    LxSystemAuditNamespaceNone = 0,
+    LxSystemAuditNamespaceCgroup = 1u << 0,
+    LxSystemAuditNamespaceIpc = 1u << 1,
+    LxSystemAuditNamespaceNet = 1u << 2,
+    LxSystemAuditNamespaceMount = 1u << 3,
+    LxSystemAuditNamespacePid = 1u << 4,
+    LxSystemAuditNamespaceTime = 1u << 5,
+    LxSystemAuditNamespaceUser = 1u << 6,
+    LxSystemAuditNamespaceUts = 1u << 7,
+    LxSystemAuditNamespaceAll = (1u << 8) - 1
 };
 
 struct LX_INIT_SYSTEM_AUDIT
@@ -1682,11 +1719,43 @@ struct LX_INIT_SYSTEM_AUDIT
     MESSAGE_HEADER Header;
     LX_SYSTEM_AUDIT_OPERATION Operation;
     uint32_t Fields;
+    uint64_t TimestampNs;
+    uint64_t CgroupId;
     int64_t Result;
+    uint32_t Pid;
+    uint32_t Tid;
+    uint32_t Uid;
+    uint32_t Euid;
+    uint32_t Gid;
+    uint32_t Egid;
+    uint32_t PidNamespace;
+    uint32_t MountNamespace;
+    uint32_t NetworkNamespace;
     uint32_t NewUid;
     uint32_t NewGid;
+    uint32_t NamespaceTypes;
+    uint32_t OriginMountNamespace;
+    uint32_t NewCgroupNamespace;
+    uint32_t NewIpcNamespace;
+    uint32_t NewNetNamespace;
+    uint32_t NewMountNamespace;
+    uint32_t NewPidNamespace;
+    uint32_t NewTimeNamespace;
+    uint32_t NewUserNamespace;
+    uint32_t NewUtsNamespace;
+    char Comm[16];
 
     PRETTY_PRINT(FIELD(Header));
+};
+
+struct LX_INIT_AUDIT_CONTAINER_INFO
+{
+    static inline auto Type = LxInitMessageAuditContainer;
+    MESSAGE_HEADER Header;
+    uint64_t CgroupId;
+    char ContainerId[65];
+
+    PRETTY_PRINT(FIELD(Header), FIELD(CgroupId));
 };
 
 typedef struct _LX_MINI_INIT_MOUNT_FOLDER_MESSAGE

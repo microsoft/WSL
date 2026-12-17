@@ -26,6 +26,7 @@ Abstract:
 #include "DnsResolver.h"
 #include "string.hpp"
 #include "SecurityAudit.h"
+#include "ExecutionContext.h"
 #include "securityaudit/ProcessExecutionAudit.h"
 #include "SocketChannel.h"
 #include "message.h"
@@ -445,53 +446,152 @@ try
     m_initConnectionAccepted = true;
 
     wsl::shared::SocketChannel channel{std::move(*socket), "WSLCAuditBootstrap", {m_vmExitEvent.get()}};
-    std::optional<bool> includeCommandLine;
+    uint32_t auditCategories = LxSecurityAuditNone;
+    bool includeCommandLine = false;
     try
     {
-        if (securityaudit::ProcessExecutionEnabled() && wsl::core::Config::ReadSecurityAuditSetting(m_userToken.get()))
+        auditCategories = securityaudit::QueryEnabledCategories();
+        if (auditCategories != LxSecurityAuditNone && !wsl::core::Config::ReadSecurityAuditSetting(m_userToken.get()))
+        {
+            auditCategories = LxSecurityAuditNone;
+        }
+        if ((auditCategories & LxSecurityAuditProcessExecution) != 0)
         {
             includeCommandLine = securityaudit::IncludeProcessCommandLine();
         }
     }
-    CATCH_LOG();
+    catch (...)
+    {
+        auditCategories = LxSecurityAuditNone;
+        ReportAuditUnavailable(wil::ResultFromCaughtException());
+    }
 
-    if (includeCommandLine)
+    if (auditCategories != LxSecurityAuditNone)
     {
         // The one-way bootstrap request completes before the session takes ownership of this channel.
         wsl::shared::MessageWriter<LX_MINI_INIT_CONFIG_MESSAGE> audit;
         audit->EnableSecurityAudit = true;
-        audit->IncludeAuditCommandLine = *includeCommandLine;
+        audit->SecurityAuditCategories = auditCategories;
+        audit->IncludeAuditCommandLine = includeCommandLine;
         auto transaction = channel.StartTransaction(m_bootTimeoutMs);
         transaction.Send<LX_MINI_INIT_CONFIG_MESSAGE>(audit.Span());
-        auto auditSocket = wsl::windows::common::socket::CancellableAccept(m_listenSocket.get(), m_bootTimeoutMs, m_vmExitEvent.get());
-        THROW_HR_IF(E_ABORT, !auditSocket.has_value());
-        m_securityAuditThread = std::thread(&HcsVirtualMachine::SecurityAuditWorker, this, std::move(*auditSocket), *includeCommandLine);
+        try
+        {
+            auto auditSocket =
+                wsl::windows::common::socket::CancellableAccept(m_listenSocket.get(), m_bootTimeoutMs, m_vmExitEvent.get());
+            THROW_HR_IF(E_ABORT, !auditSocket.has_value());
+            wsl::shared::SocketChannel auditChannel{
+                std::move(*auditSocket), "WSLCSecurityAudit", {m_vmExitEvent.get(), m_securityAuditStop.get()}};
+            // Wait only for private mounts (or worker exit), not for eBPF to attach or the first event.
+            THROW_HR_IF(E_UNEXPECTED, auditChannel.ReceiveMessage<RESULT_MESSAGE<int32_t>>(nullptr, m_bootTimeoutMs).Result != 0);
+            m_securityAuditThread =
+                std::thread(&HcsVirtualMachine::SecurityAuditWorker, this, std::move(auditChannel), auditCategories, includeCommandLine);
+        }
+        catch (...)
+        {
+            ReportAuditUnavailable(wil::ResultFromCaughtException());
+        }
     }
 
+    // This VM's init listener has no further consumers. Reject any late audit connection after a timeout.
+    m_listenSocket.reset();
     *Socket = reinterpret_cast<HANDLE>(channel.Release().release());
     return S_OK;
 }
 CATCH_RETURN()
 
-void HcsVirtualMachine::SecurityAuditWorker(wil::unique_socket Socket, bool IncludeCommandLine)
+void HcsVirtualMachine::ReportAuditUnavailable(HRESULT Result) const noexcept
 try
 {
+    if (!m_vmExitEvent.is_signaled() && !m_securityAuditStop.is_signaled())
+    {
+        WSL_LOG("WSLCSecurityAuditUnavailable", TraceLoggingGuid(m_vmId, "VmId"), TraceLoggingHResult(Result, "Result"));
+        WriteServiceWarning(
+            wsl::shared::Localization::MessageWslcAuditUnavailable(m_vmIdString, std::format(L"0x{:08X}", static_cast<DWORD>(Result))));
+    }
+}
+CATCH_LOG()
+
+void HcsVirtualMachine::SecurityAuditWorker(wsl::shared::SocketChannel Channel, uint32_t Categories, bool IncludeCommandLine)
+try
+{
+    constexpr size_t c_maxCachedContainers = 4096;
     auto self = wil::run_as_self();
-    securityaudit::EventSource source;
-    wsl::shared::SocketChannel channel{std::move(Socket), "WSLCSecurityAudit", {m_vmExitEvent.get(), m_securityAuditStop.get()}};
+    securityaudit::EventSource source{m_vmIdString};
+    const auto hostDeviceId = securityaudit::GetHostDeviceId();
+    const auto wslDeviceId = wsl::shared::string::GuidToString<char>(m_vmId);
+    std::unordered_map<uint64_t, std::string> containerIds;
     for (;;)
     {
         gsl::span<gsl::byte> bytes;
-        channel.ReceiveMessage<MESSAGE_HEADER>(&bytes);
-        securityaudit::ReportEvent(source, bytes, IncludeCommandLine);
+        const auto& header = Channel.ReceiveMessage<MESSAGE_HEADER>(&bytes);
+        if (header.MessageType == LxInitMessageAuditContainer)
+        {
+            const auto* info = gslhelpers::try_get_struct<LX_INIT_AUDIT_CONTAINER_INFO>(bytes);
+            if (!info || bytes.size() != sizeof(*info) || info->CgroupId == 0)
+            {
+                continue;
+            }
+            const auto* end = static_cast<const char*>(memchr(info->ContainerId, '\0', sizeof(info->ContainerId)));
+            if (!end || end == info->ContainerId)
+            {
+                continue;
+            }
+            if (containerIds.size() >= c_maxCachedContainers)
+            {
+                containerIds.clear();
+            }
+            containerIds.insert_or_assign(info->CgroupId, std::string(info->ContainerId, static_cast<size_t>(end - info->ContainerId)));
+            continue;
+        }
+
+        uint64_t cgroupId = 0;
+        switch (header.MessageType)
+        {
+        case LxInitMessageProcessCreated:
+            if (const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_CREATED>(bytes))
+            {
+                cgroupId = event->CgroupId;
+            }
+            break;
+        case LxInitMessageNetworkAudit:
+            if (const auto* event = gslhelpers::try_get_struct<LX_INIT_NETWORK_AUDIT>(bytes))
+            {
+                cgroupId = event->CgroupId;
+            }
+            break;
+        case LxInitMessageSystemAudit:
+            if (const auto* event = gslhelpers::try_get_struct<LX_INIT_SYSTEM_AUDIT>(bytes))
+            {
+                cgroupId = event->CgroupId;
+            }
+            break;
+        case LxInitMessageProcessExecutedDetails:
+            if (const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes))
+            {
+                cgroupId = event->CgroupId;
+            }
+            break;
+        default:
+            break;
+        }
+
+        securityaudit::AuditAttribution attribution;
+        attribution.HostDeviceId = hostDeviceId;
+        attribution.WslDeviceId = wslDeviceId;
+        if (cgroupId != 0)
+        {
+            if (const auto found = containerIds.find(cgroupId); found != containerIds.end())
+            {
+                attribution.ContainerId = found->second;
+            }
+        }
+        securityaudit::ReportEvent(source, bytes, Categories, IncludeCommandLine, &attribution);
     }
 }
 catch (...)
 {
-    if (!m_vmExitEvent.is_signaled() && !m_securityAuditStop.is_signaled())
-    {
-        LOG_CAUGHT_EXCEPTION();
-    }
+    ReportAuditUnavailable(wil::ResultFromCaughtException());
 }
 
 HRESULT HcsVirtualMachine::ConfigureNetworking(_In_ HANDLE GnsSocket, _In_opt_ HANDLE* DnsSocket)

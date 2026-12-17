@@ -148,6 +148,14 @@
 To force WSL2 to stop and detach the disk, run 'wsl.exe {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="MessageWslcAuditUnavailable" xml:space="preserve">
+    <value>Security auditing is unavailable for WSLC virtual machine {} ({}). Workloads can continue, but audit events may be missing.</value>
+    <comment>{Locked="WSLC"}{FixedPlaceholder="{}"}The first insertion is a VM GUID and the second is an error code.</comment>
+  </data>
+  <data name="MessageWslcAuditVmId" xml:space="preserve">
+    <value>WSLC virtual machine: {}</value>
+    <comment>{Locked="WSLC"}{FixedPlaceholder="{}"}The insertion is the host-assigned VM GUID.</comment>
+  </data>
   <data name="MessageSecurityAuditProcessExecuted" xml:space="preserve">
     <value>A Linux program was executed successfully in WSL.</value>
     <comment>{Locked="Linux"}{Locked="WSL"}Description of a successful process execution in the Windows Security event log.</comment>
@@ -4321,11 +4329,28 @@ Creating Process Namespaces:
     <value>A Linux accept operation was observed in WSL.</value>
     <comment>{Locked="Linux"}{Locked="WSL"}Security event description; observation does not imply the operation succeeded.</comment>
   </data>
+  <data name="MessageSecurityAuditAttributionDisplay" xml:space="preserve">
+    <value>Attribution:
+&#9;Host Device ID:&#9;{}
+&#9;WSL Device ID:&#9;{}
+&#9;Distribution Name:&#9;{}
+&#9;Distribution ID:&#9;{}
+&#9;Container ID:&#9;{}</value>
+    <comment>{FixedPlaceholder="{}"}{Locked="WSL"}Command line arguments, file names and string inserts should not be translated. Preserve line breaks and tabs. A dash means unavailable.</comment>
+  </data>
+  <data name="MessageSecurityAuditDeviceAttributionDisplay" xml:space="preserve">
+    <value>Device Attribution:
+&#9;Host Device ID:&#9;{}
+&#9;WSL Device ID:&#9;{}
+&#9;Container ID:&#9;{}</value>
+    <comment>{FixedPlaceholder="{}"}{Locked="WSL"}Command line arguments, file names and string inserts should not be translated. Preserve line breaks and tabs. A dash means unavailable.</comment>
+  </data>
   <data name="MessageSecurityAuditNetworkSocketDisplay" xml:space="preserve">
     <value>Process Context:
 &#9;Process ID (VM):&#9;{}
 &#9;UID:&#9;{}
 &#9;Effective UID:&#9;{}
+&#9;Timestamp (monotonic ns):&#9;{}
 
 Socket:
 &#9;Protocol:&#9;{}
@@ -4338,13 +4363,14 @@ Namespaces:
 Outcome:
 &#9;Result:&#9;{}
 &#9;Error:&#9;{}</value>
-    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. Preserve line breaks and tabs. Protocol is the numeric socket protocol argument; zero requests the default. Result is the Linux syscall result and error is a numeric Linux error code. A dash means unavailable.</comment>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. Preserve line breaks and tabs. Protocol is the numeric socket protocol argument; zero requests the default. Result is the Linux syscall result and error is a numeric Linux error code. Timestamp is Linux monotonic time in nanoseconds. A dash means unavailable.</comment>
   </data>
   <data name="MessageSecurityAuditNetworkEndpointsDisplay" xml:space="preserve">
     <value>Process Context:
 &#9;Process ID (VM):&#9;{}
 &#9;UID:&#9;{}
 &#9;Effective UID:&#9;{}
+&#9;Timestamp (monotonic ns):&#9;{}
 
 Namespaces:
 &#9;PID:&#9;{}
@@ -4360,13 +4386,14 @@ Endpoints:
 Outcome:
 &#9;Result:&#9;{}
 &#9;Error:&#9;{}</value>
-    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. Preserve line breaks and tabs. IP addresses and ports are reported only when available, not inferred. Result is the Linux syscall result and error is a numeric Linux error code. A dash means unavailable.</comment>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. Preserve line breaks and tabs. IP addresses and ports are reported only when available, not inferred. Result is the Linux syscall result and error is a numeric Linux error code. Timestamp is Linux monotonic time in nanoseconds. A dash means unavailable.</comment>
   </data>
   <data name="MessageSecurityAuditNetworkBindDisplay" xml:space="preserve">
     <value>Process Context:
 &#9;Process ID (VM):&#9;{}
 &#9;UID:&#9;{}
 &#9;Effective UID:&#9;{}
+&#9;Timestamp (monotonic ns):&#9;{}
 
 Namespaces:
 &#9;PID:&#9;{}
@@ -4375,11 +4402,12 @@ Namespaces:
 
 Bind:
 &#9;Local IP:&#9;{}
+&#9;Local Port:&#9;{}
 
 Outcome:
 &#9;Result:&#9;{}
 &#9;Error:&#9;{}</value>
-    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. Preserve line breaks and tabs. This event does not collect the local port. Result is the Linux syscall result and error is a numeric Linux error code. A dash means unavailable.</comment>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. Preserve line breaks and tabs. Local IP and local port are reported only when available, not inferred. Result is the Linux syscall result and error is a numeric Linux error code. Timestamp is Linux monotonic time in nanoseconds. A dash means unavailable.</comment>
   </data>
   <data name="MessageSecurityAuditKernelModuleLoad" xml:space="preserve">
     <value>A Linux kernel module load operation was observed in WSL.</value>
@@ -4393,10 +4421,42 @@ Outcome:
     <value>A Linux namespace operation was observed in WSL.</value>
     <comment>{Locked="Linux"}{Locked="WSL"}Security event description for namespace entry or unsharing; success is not implied.</comment>
   </data>
+  <data name="MessageSecurityAuditSystemContextDisplay" xml:space="preserve">
+    <value>Process Context:
+&#9;Process ID (VM):&#9;{}
+&#9;Thread ID (VM):&#9;{}
+&#9;Executable:&#9;{}
+&#9;UID:&#9;{}
+&#9;Effective UID:&#9;{}
+&#9;GID:&#9;{}
+&#9;Effective GID:&#9;{}
+&#9;Timestamp (monotonic ns):&#9;{}
+
+Namespaces:
+&#9;PID:&#9;{}
+&#9;Mount:&#9;{}
+&#9;Network:&#9;{}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. Preserve line breaks and tabs. PID and TID are identifiers in the WSL virtual machine. Timestamp is Linux monotonic time in nanoseconds. A dash means unavailable.</comment>
+  </data>
+  <data name="MessageSecurityAuditNamespaceDisplay" xml:space="preserve">
+    <value>Namespace Change:
+&#9;Types:&#9;{}
+&#9;Origin Mount:&#9;{}
+&#9;Cgroup:&#9;{}
+&#9;IPC:&#9;{}
+&#9;Network:&#9;{}
+&#9;Mount:&#9;{}
+&#9;PID:&#9;{}
+&#9;Time:&#9;{}
+&#9;User:&#9;{}
+&#9;UTS:&#9;{}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. Preserve line breaks and tabs. Namespace types and IDs reflect observed namespace transition targets. A dash means unavailable.</comment>
+  </data>
   <data name="MessageSecurityAuditResultDisplay" xml:space="preserve">
     <value>Outcome:
-&#9;Result:&#9;{}</value>
-    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. Preserve line breaks and tabs. Result is the Linux syscall result; a dash means unavailable, not success.</comment>
+&#9;Result:&#9;{}
+&#9;Error:&#9;{}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. Preserve line breaks and tabs. Result is the Linux syscall result and error is a numeric Linux error code; a dash means unavailable, not success.</comment>
   </data>
   <data name="MessageSecurityAuditPrivilegeDisplay" xml:space="preserve">
     <value>New Credentials:
