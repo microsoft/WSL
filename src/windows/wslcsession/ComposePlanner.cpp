@@ -2,6 +2,7 @@
 
 #include "precomp.h"
 #include "ComposePlanner.h"
+#include "ExecutionContext.h"
 #include <bcrypt.h>
 
 namespace wsl::windows::service::wslc {
@@ -9,6 +10,23 @@ namespace wsl::windows::service::wslc {
 namespace {
 
     using Json = nlohmann::ordered_json;
+
+    void ValidateReferencedVolumes(const ComposeContainerDefinition& service, const ComposeObservedState& observed)
+    {
+        for (const auto& volume : service.Volumes)
+        {
+            if (volume.HostPath)
+            {
+                continue;
+            }
+
+            const auto entry = std::ranges::find(observed.Volumes, volume.Name, &ComposeObservedVolume::Name);
+            THROW_HR_WITH_USER_ERROR_IF(
+                WSLC_E_VOLUME_NOT_FOUND,
+                wsl::shared::Localization::MessageWslcVolumeNotFound(volume.Name.c_str()),
+                entry == observed.Volumes.end() || !entry->State);
+        }
+    }
 
     std::string HashJson(const Json& value)
     {
@@ -186,6 +204,7 @@ ComposePlan ComposePlanner::Build(
     std::vector<ComposePlanNode> starts;
     for (const auto& service : project.Containers)
     {
+        ValidateReferencedVolumes(service, observed);
         const ComposeResourceKey key{project.ProjectName, ComposeResourceKind::Container, service.ServiceName, 1};
         const auto found = existing.find(key);
         const auto image = imageIdsByReference.find(service.Image);

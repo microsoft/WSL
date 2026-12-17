@@ -116,7 +116,7 @@ class WSLCComposePlannerUnitTests
         web.Volumes.push_back({.Name = "data", .ContainerPath = "/data"});
         const ComposeSpec project{.Containers = {web}, .ProjectName = "demo"};
         auto observed = Snapshot();
-        observed.Volumes.push_back({.Name = "data"});
+        observed.Volumes.push_back({.Name = "data", .Ownership = ComposeVolumeOwnership::Unmanaged, .Referenced = true});
         observed.Volumes.front().State.emplace().Name = "data";
         observed.Containers.push_back(Container(web, "running"));
         auto& state = observed.Containers.front().State;
@@ -137,8 +137,12 @@ class WSLCComposePlannerUnitTests
         state.NetworkSettings.Networks["demo_default"].NetworkID = "network-id";
         state.Mounts.clear();
         verifyReplacement();
+        state.Mounts.push_back({.Type = "volume", .Name = "data"});
+        observed.Volumes.front().Ownership = ComposeVolumeOwnership::Missing;
         observed.Volumes.front().State.reset();
-        verifyReplacement();
+        VERIFY_ARE_EQUAL(WSLC_E_VOLUME_NOT_FOUND, wil::ResultFromException([&] { run(); }));
+        observed.Containers.clear();
+        VERIFY_ARE_EQUAL(WSLC_E_VOLUME_NOT_FOUND, wil::ResultFromException([&] { run(); }));
     }
 
     TEST_METHOD(DisconnectedContainerReplacedAfterDefaultNetworkDeletion)
