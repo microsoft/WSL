@@ -1,7 +1,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
 #include "common.h"
-#include "securityaudit/ProcessCreationAudit.h"
+#include "securityaudit/ProcessCreationAuditDecoder.h"
 #include <arpa/inet.h>
 #include <netpacket/packet.h>
 #include <linux/types.h>

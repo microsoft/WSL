@@ -27,10 +27,10 @@ Abstract:
 #include "DnsResolver.h"
 #include "ConsommeNetworking.h"
 #include "SecurityAudit.h"
-#include "securityaudit/ProcessCreationAudit.h"
-#include "securityaudit/ProcessExecutionAudit.h"
-#include "securityaudit/NetworkAudit.h"
-#include "securityaudit/SystemAudit.h"
+#include "securityaudit/ProcessCreationAuditFormatter.h"
+#include "securityaudit/ProcessExecutionAuditFormatter.h"
+#include "securityaudit/NetworkAuditFormatter.h"
+#include "securityaudit/SystemAuditFormatter.h"
 
 #include <TraceLoggingProvider.h>
 

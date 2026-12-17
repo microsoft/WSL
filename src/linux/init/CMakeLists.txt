@@ -17,10 +17,10 @@ set(SOURCES
     telemetry.cpp
     timezone.cpp
     SecCompDispatcher.cpp
-    securityaudit/ProcessCreationAudit.cpp
-    securityaudit/ProcessExecutionAudit.cpp
-    securityaudit/NetworkAudit.cpp
-    securityaudit/SystemAudit.cpp
+    securityaudit/ProcessCreationAuditDecoder.cpp
+    securityaudit/ProcessExecutionAuditDecoder.cpp
+    securityaudit/NetworkAuditDecoder.cpp
+    securityaudit/SystemAuditDecoder.cpp
     SecurityAudit.cpp
     util.cpp
     WslDistributionConfig.cpp
@@ -46,10 +46,10 @@ set(HEADERS
     telemetry.h
     timezone.h
     SecCompDispatcher.h
-    securityaudit/ProcessCreationAudit.h
-    securityaudit/ProcessExecutionAudit.h
-    securityaudit/NetworkAudit.h
-    securityaudit/SystemAudit.h
+    securityaudit/ProcessCreationAuditDecoder.h
+    securityaudit/ProcessExecutionAuditDecoder.h
+    securityaudit/NetworkAuditDecoder.h
+    securityaudit/SystemAuditDecoder.h
     util.h
     WslDistributionConfig.h
     wslinfo.h

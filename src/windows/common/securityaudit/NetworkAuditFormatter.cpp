@@ -1,7 +1,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
 #include "precomp.h"
-#include "securityaudit/NetworkAudit.h"
+#include "securityaudit/NetworkAuditFormatter.h"
 #include "SecurityAudit.h"
 #include "stringshared.h"
 #include "wslsecurityaudit.h"
