@@ -3947,7 +3947,7 @@ bool LxssUserSessionImpl::_TerminateInstance(_In_ LPCGUID DistroGuid, _In_ ULONG
             std::bind(s_TerminateInstance, this, *DistroGuid, ClientLifetimeId, TerminationMode::Normal),
             nullptr,
             wsl::core::Config::c_defaultInstanceIdleTimeoutMs);
-        // The retry is already registered, so report this callback as complete.
+        // The retry or a newer registration handles the next attempt, so this callback is complete.
         return true;
     }
 
