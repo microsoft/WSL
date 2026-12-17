@@ -8,11 +8,15 @@
 #include <setupapi.h>
 #include <usbiodef.h>
 
+#define THROW_IF_CM_ERROR(result) THROW_IF_WIN32_ERROR(CM_MapCrToWin32Err((result), ERROR_GEN_FAILURE))
+
 namespace wsl::windows::common::usb {
 
 using wsl::shared::string::IsEqual;
 
 namespace {
+
+    constexpr std::wstring_view c_hubClassPrefix = L"USB\\Class_09";
 
     using DeviceInfoSet = wil::unique_any<HDEVINFO, decltype(&SetupDiDestroyDeviceInfoList), SetupDiDestroyDeviceInfoList>;
 
@@ -22,74 +26,60 @@ namespace {
         std::wstring InterfacePath;
     };
 
-    void ThrowIfConfigurationManagerError(CONFIGRET Result)
-    {
-        THROW_IF_WIN32_ERROR(CM_MapCrToWin32Err(Result, ERROR_GEN_FAILURE));
-    }
-
     std::wstring GetDeviceInstanceId(DEVINST Node)
     {
         wchar_t value[MAX_DEVICE_ID_LEN]{};
-        ThrowIfConfigurationManagerError(CM_Get_Device_IDW(Node, value, ARRAYSIZE(value), 0));
+        THROW_IF_CM_ERROR(CM_Get_Device_IDW(Node, value, ARRAYSIZE(value), 0));
         return value;
     }
 
-    std::vector<BYTE> GetDevicePropertyBytes(DEVINST Node, const DEVPROPKEY& Key, DEVPROPTYPE Expected)
+    uint32_t GetDevicePort(DEVINST Node)
     {
-        // Query the required property buffer size.
+        uint32_t port = 0;
+        DEVPROPTYPE type{};
+        ULONG size = sizeof(port);
+        const auto result = CM_Get_DevNode_PropertyW(Node, &DEVPKEY_Device_Address, &type, reinterpret_cast<PBYTE>(&port), &size, 0);
+        if (result == CR_NO_SUCH_VALUE)
+        {
+            return 0;
+        }
+
+        THROW_IF_CM_ERROR(result);
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), type != DEVPROP_TYPE_UINT32 && type != DEVPROP_TYPE_INT32);
+        return size == sizeof(port) ? port : 0;
+    }
+
+    std::wstring GetDevicePropertyString(DEVINST Node, const DEVPROPKEY& Key, DEVPROPTYPE Expected = DEVPROP_TYPE_STRING)
+    {
+        std::wstring text;
         DEVPROPTYPE type{};
         ULONG size = 0;
         auto result = CM_Get_DevNode_PropertyW(Node, &Key, &type, nullptr, &size, 0);
+        if (result == CR_BUFFER_SMALL)
+        {
+            THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), size % sizeof(wchar_t) != 0);
+            text.resize(size / sizeof(wchar_t));
+            result = CM_Get_DevNode_PropertyW(Node, &Key, &type, reinterpret_cast<PBYTE>(text.data()), &size, 0);
+        }
         if (result == CR_NO_SUCH_VALUE)
         {
             return {};
         }
-        if (result != CR_BUFFER_SMALL)
-        {
-            ThrowIfConfigurationManagerError(result);
-        }
 
-        // Read the property once and validate the returned type.
-        std::vector<BYTE> bytes(size);
-        result = CM_Get_DevNode_PropertyW(Node, &Key, &type, bytes.data(), &size, 0);
-        if (result == CR_NO_SUCH_VALUE)
+        THROW_IF_CM_ERROR(result);
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), type != Expected);
+        text.resize(size / sizeof(wchar_t));
+        if (!text.empty())
         {
-            return {};
+            THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), text.back() != L'\0');
+            text.pop_back();
         }
-        ThrowIfConfigurationManagerError(result);
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), type != Expected && !(Expected == DEVPROP_TYPE_UINT32 && type == DEVPROP_TYPE_INT32));
-        bytes.resize(size);
-        return bytes;
+        return text;
     }
 
-    std::vector<std::wstring> GetDevicePropertyStrings(DEVINST Node, const DEVPROPKEY& Key, DEVPROPTYPE Type = DEVPROP_TYPE_STRING)
+    std::vector<std::wstring> GetDevicePropertyStrings(DEVINST Node, const DEVPROPKEY& Key)
     {
-        const auto bytes = GetDevicePropertyBytes(Node, Key, Type);
-        if (bytes.empty())
-        {
-            return {};
-        }
-
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), bytes.size() % sizeof(wchar_t) != 0);
-        std::wstring text(bytes.size() / sizeof(wchar_t), L'\0');
-        memcpy(text.data(), bytes.data(), bytes.size());
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), text.back() != L'\0');
-
-        // Split the null-terminated values in string and string-list properties.
-        std::vector<std::wstring> result;
-        for (size_t offset = 0; offset < text.size() && text[offset] != L'\0';)
-        {
-            const auto end = text.find(L'\0', offset);
-            result.push_back(text.substr(offset, end - offset));
-            offset = end + 1;
-        }
-        return result;
-    }
-
-    std::wstring GetDevicePropertyString(DEVINST Node, const DEVPROPKEY& Key)
-    {
-        const auto values = GetDevicePropertyStrings(Node, Key);
-        return values.empty() ? std::wstring{} : values.front();
+        return wsl::shared::string::Split(GetDevicePropertyString(Node, Key, DEVPROP_TYPE_STRING_LIST), L'\0');
     }
 
     void ForEachDeviceInterface(const GUID& Class, PCWSTR Instance, const auto& Callback)
@@ -142,13 +132,9 @@ namespace {
             {
                 Hub hub{GetDeviceInstanceId(node), path};
                 DEVINST parent{};
-                ThrowIfConfigurationManagerError(CM_Get_Parent(&parent, node, 0));
+                THROW_IF_CM_ERROR(CM_Get_Parent(&parent, node, 0));
                 hub.ParentInstanceId = GetDeviceInstanceId(parent);
-                const auto address = GetDevicePropertyBytes(node, DEVPKEY_Device_Address, DEVPROP_TYPE_UINT32);
-                if (address.size() == sizeof(hub.Port))
-                {
-                    memcpy(&hub.Port, address.data(), sizeof(hub.Port));
-                }
+                hub.Port = GetDevicePort(node);
                 hubs.push_back(std::move(hub));
             }
             CATCH_LOG()
@@ -261,7 +247,7 @@ Inventory Inventory::Enumerate()
         {
             // Keep devices directly connected to a hub; exclude hubs and composite functions.
             DEVINST parent{};
-            ThrowIfConfigurationManagerError(CM_Get_Parent(&parent, node.DevInst, 0));
+            THROW_IF_CM_ERROR(CM_Get_Parent(&parent, node.DevInst, 0));
             Device device;
             device.HubInstanceId = GetDeviceInstanceId(parent);
             device.InstanceId = GetDeviceInstanceId(node.DevInst);
@@ -272,20 +258,15 @@ Inventory Inventory::Enumerate()
                 continue;
             }
 
-            const auto compatible = GetDevicePropertyStrings(node.DevInst, DEVPKEY_Device_CompatibleIds, DEVPROP_TYPE_STRING_LIST);
+            const auto compatible = GetDevicePropertyStrings(node.DevInst, DEVPKEY_Device_CompatibleIds);
             if (std::ranges::any_of(
-                    compatible, [](const auto& id) { return wsl::shared::string::StartsWith(id, L"USB\\Class_09", true); }))
+                    compatible, [](const auto& id) { return wsl::shared::string::StartsWith(id, c_hubClassPrefix, true); }))
             {
                 continue;
             }
 
             // Read the device's physical port number on its parent hub.
-            const auto address = GetDevicePropertyBytes(node.DevInst, DEVPKEY_Device_Address, DEVPROP_TYPE_UINT32);
-            if (address.size() != sizeof(device.Port))
-            {
-                continue;
-            }
-            memcpy(&device.Port, address.data(), sizeof(device.Port));
+            device.Port = GetDevicePort(node.DevInst);
             if (device.Port == 0)
             {
                 continue;
@@ -306,10 +287,10 @@ Inventory Inventory::Enumerate()
             // Collect display IDs and the interface state needed to detect redirection.
             device.DisplayInstanceId = device.InstanceId;
             std::ranges::replace(device.DisplayInstanceId, L'\\', L'#');
-            device.HardwareIds = GetDevicePropertyStrings(node.DevInst, DEVPKEY_Device_HardwareIds, DEVPROP_TYPE_STRING_LIST);
+            device.HardwareIds = GetDevicePropertyStrings(node.DevInst, DEVPKEY_Device_HardwareIds);
             device.Service = GetDevicePropertyString(node.DevInst, DEVPKEY_Device_Service);
             ULONG problemCode = 0;
-            ThrowIfConfigurationManagerError(CM_Get_DevNode_Status(&device.Status, &problemCode, node.DevInst, 0));
+            THROW_IF_CM_ERROR(CM_Get_DevNode_Status(&device.Status, &problemCode, node.DevInst, 0));
             for (auto& entry : EnumerateDeviceInterfaces(GUID_DEVINTERFACE_USB_DEVICE, device.InstanceId.c_str()))
             {
                 device.InterfacePaths.push_back(std::move(entry.InterfacePath));

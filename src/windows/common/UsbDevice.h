@@ -39,7 +39,6 @@ public:
     explicit Inventory(std::vector<Hub> Hubs);
 
     static Inventory Enumerate();
-    std::vector<const Hub*> GetHubPath(std::wstring_view InstanceId) const;
     PortId GetPortId(const Device& Value) const;
     const Hub& ResolveParentHub(const PortId& Port) const;
 
@@ -47,6 +46,8 @@ public:
     std::vector<Device> Devices;
 
 private:
+    std::vector<const Hub*> GetHubPath(std::wstring_view InstanceId) const;
+
     static wil::srwlock s_rootHubNumberingLock;
     _Guarded_by_(s_rootHubNumberingLock) static std::vector<std::wstring> s_rootHubNumberingTable;
     std::vector<std::wstring> m_rootHubs;

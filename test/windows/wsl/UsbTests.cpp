@@ -2,6 +2,7 @@
 
 #include "precomp.h"
 #include "Common.h"
+#include "UsbDevice.h"
 #include "UsbTypes.h"
 
 using namespace wsl::windows::common;
@@ -48,6 +49,21 @@ class UsbTests
         {
             VERIFY_THROWS(usb::PortId{invalid}, wil::ResultException);
         }
+    }
+
+    TEST_METHOD(NestedHubPortIds)
+    {
+        const usb::Inventory inventory({
+            {.InstanceId = L"Root"},
+            {.InstanceId = L"Hub", .ParentInstanceId = L"Root", .Port = 2},
+            {.InstanceId = L"NestedHub", .ParentInstanceId = L"Hub", .Port = 3},
+        });
+
+        const auto rootPort = inventory.GetPortId({.HubInstanceId = L"Root", .Port = 2});
+        const auto devicePort = inventory.GetPortId({.HubInstanceId = L"NestedHub", .Port = 4});
+        VERIFY_ARE_EQUAL(rootPort.ToString() + L".3.4", devicePort.ToString());
+        VERIFY_ARE_EQUAL(std::wstring(L"Root"), inventory.ResolveParentHub(rootPort).InstanceId);
+        VERIFY_ARE_EQUAL(std::wstring(L"NestedHub"), inventory.ResolveParentHub(devicePort).InstanceId);
     }
 };
 
