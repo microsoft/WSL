@@ -109,21 +109,8 @@ std::optional<LX_INIT_SYSTEM_AUDIT> DecodeSystemAudit(gsl::span<const gsl::byte>
         message.NetworkNamespace = base.net_ns_id;
     }
 
-    if (header.event_type == event_type_regular)
-    {
-        event_regular_s event{};
-        memcpy(&event, data.data(), sizeof(event));
-        if (!(base.status & STATUS_COMM))
-        {
-            const auto* end = static_cast<const char*>(memchr(event.comm, '\0', sizeof(event.comm)));
-            if (end && end != event.comm)
-            {
-                memcpy(message.Comm, event.comm, static_cast<size_t>(end - event.comm));
-                message.Fields |= LxSystemAuditComm;
-            }
-        }
-    }
-    else if (header.event_type == event_type_namespace)
+    // The MDE eBPF syscall exit handler does not populate event_regular_s::comm and reuses per-CPU scratch storage.
+    if (header.event_type == event_type_namespace)
     {
         event_namespace_s event{};
         memcpy(&event, data.data(), sizeof(event));
