@@ -395,7 +395,8 @@ class WSLCComposeDiscoveryUnitTests
 
     TEST_METHOD(ContainerActionsDoNotReadNetworksOrVolumes)
     {
-        for (const auto action : {WSLCComposeActionStart, WSLCComposeActionAttach, WSLCComposeActionStop, WSLCComposeActionRemove})
+        for (const auto action :
+             {WSLCComposeActionStart, WSLCComposeActionAttach, WSLCComposeActionStop, WSLCComposeActionRemove, WSLCComposeActionKill, WSLCComposeActionDown})
         {
             Reader reader;
             reader.Containers.emplace_back(Container("container", 1, "running"));

@@ -45,6 +45,7 @@ using JsonIndent = int;
 using ProgressMode = wsl::windows::wslc::models::ProgressMode;
 using PullPolicy = wsl::windows::wslc::models::PullPolicy;
 using RestartPolicy = ::WSLCContainerRestartPolicy;
+using ComposeImageRemoval = ::WSLCComposeImageRemoval;
 using ParsedNetworkArgument = wsl::windows::wslc::validation::ParsedNetworkArgument;
 using WSLCSignal = ::WSLCSignal;
 using UlimitValue = std::tuple<std::string, int64_t, int64_t>;

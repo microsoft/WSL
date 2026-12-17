@@ -43,6 +43,8 @@ class EventStore;
 
 std::string CleanContainerName(const std::string& name);
 
+void ValidateStopTimeout(LONG TimeoutSeconds, bool AllowDefault);
+
 class unique_com_disconnect
 {
 public:

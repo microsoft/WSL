@@ -290,6 +290,13 @@ namespace {
         return options;
     }
 
+    WSLCComposeActionOptions DownActionOptions(const WSLCComposeDownOptions& downOptions)
+    {
+        WSLCComposeActionOptions options{.Type = WSLCComposeActionOptionsTypeDown};
+        options.Value.Down = downOptions;
+        return options;
+    }
+
     int AttachContainers(const ComposeOperationResult& result, HANDLE cancelEvent)
     {
         THROW_HR_IF(E_UNEXPECTED, result.callback == nullptr);
@@ -452,6 +459,11 @@ size_t ComposeService::Kill(Terminal& terminal, models::Session& session, const 
     const auto result = Execute(terminal, session, project, WSLCComposeActionKill, cancelEvent, options);
     THROW_HR_IF(E_UNEXPECTED, result.value.AffectedContainersCount > 0 && result.value.AffectedContainers == nullptr);
     return result.value.AffectedContainersCount;
+}
+
+void ComposeService::Down(Terminal& terminal, models::Session& session, const models::ComposeProject& project, const WSLCComposeDownOptions& options, HANDLE cancelEvent)
+{
+    Execute(terminal, session, project, WSLCComposeActionDown, cancelEvent, DownActionOptions(options));
 }
 
 void ComposeService::ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey)

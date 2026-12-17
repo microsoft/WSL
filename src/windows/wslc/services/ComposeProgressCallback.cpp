@@ -113,8 +113,7 @@ try
     if (event->Progress != nullptr)
     {
         const auto& progress = *event->Progress;
-        if (m_action == WSLCComposeActionRemove && progress.Operation != nullptr &&
-            std::string_view{progress.Operation} == "remove")
+        if (progress.Operation != nullptr && std::string_view{progress.Operation} == "remove")
         {
             m_removeProgressReported = true;
         }
@@ -153,9 +152,19 @@ try
         }
     }
 
-    if (m_action == WSLCComposeActionRemove && event->Status == WSLCComposeStatusSucceeded && !m_removeProgressReported)
+    if (event->Status == WSLCComposeStatusSucceeded && !m_removeProgressReported)
     {
-        m_terminal.Info(L"{}\n", wsl::shared::Localization::WSLCCLI_ComposeNoStoppedContainers());
+        switch (m_action)
+        {
+        case WSLCComposeActionRemove:
+            m_terminal.Info(L"{}\n", wsl::shared::Localization::WSLCCLI_ComposeNoStoppedContainers());
+            break;
+        case WSLCComposeActionDown:
+            m_terminal.Warn(L"{}\n", wsl::shared::Localization::WSLCCLI_ComposeNoResourceToRemove());
+            break;
+        default:
+            break;
+        }
     }
 
     return S_OK;

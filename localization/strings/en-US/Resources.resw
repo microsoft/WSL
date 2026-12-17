@@ -2796,6 +2796,15 @@ For privacy information about this product please visit https://aka.ms/privacy.<
   <data name="WSLCCLI_ComposeNoStoppedContainers" xml:space="preserve">
     <value>No stopped containers</value>
   </data>
+  <data name="WSLCCLI_ComposeDownDesc" xml:space="preserve">
+    <value>Stop and remove containers, networks</value>
+  </data>
+  <data name="WSLCCLI_ComposeDownLongDesc" xml:space="preserve">
+    <value>Stop and remove the containers and default network of a Compose project. Anonymous volumes and the images used by its services can also be removed.</value>
+  </data>
+  <data name="WSLCCLI_ComposeNoResourceToRemove" xml:space="preserve">
+    <value>No resource found to remove.</value>
+  </data>
   <data name="WSLCCLI_ComposeKillDesc" xml:space="preserve">
     <value>Kill containers in a compose session.</value>
   </data>
@@ -3827,6 +3836,13 @@ On first run, creates the file with all settings commented out at their defaults
   <data name="WSLCCLI_RemoveArgDescription" xml:space="preserve">
     <value>Remove the container after it stops</value>
   </data>
+  <data name="WSLCCLI_RemoveOrphansArgDescription" xml:space="preserve">
+    <value>Remove containers for services not defined in the Compose file</value>
+  </data>
+  <data name="WSLCCLI_RmiArgDescription" xml:space="preserve">
+    <value>Remove images used by services. "local" removes only images that don't have a custom tag ("local"|"all")</value>
+    <comment>{Locked="local"}{Locked="all"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="WSLCCLI_RestartArgDescription" xml:space="preserve">
     <value>Restart policy to apply when a container exits</value>
   </data>
@@ -3994,6 +4010,10 @@ On first run, creates the file with all settings commented out at their defaults
   </data>
   <data name="WSLCCLI_InvalidPullPolicyError" xml:space="preserve">
     <value>Invalid {} value: {} is not a recognized pull policy. Supported pull policies are: {}.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="WSLCCLI_InvalidImageRemovalTypeError" xml:space="preserve">
+    <value>Invalid {} value: {} is not a recognized image removal type. Supported image removal types are: {}.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_InvalidRestartPolicyError" xml:space="preserve">

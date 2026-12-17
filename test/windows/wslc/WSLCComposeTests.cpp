@@ -77,6 +77,12 @@ struct ComposeRequestStorage
         request.ActionOptions.Value.Kill.Signal = signal;
     }
 
+    void SetDownOptions()
+    {
+        request.ActionOptions.Type = WSLCComposeActionOptionsTypeDown;
+        request.ActionOptions.Value.Down = {.TimeoutSeconds = WSLC_STOP_TIMEOUT_DEFAULT, .RemoveImages = WSLCComposeImageRemovalNone};
+    }
+
     void SetProjectDirectory(std::filesystem::path directory)
     {
         projectDirectory = std::move(directory);
@@ -977,6 +983,81 @@ class WSLCComposeTests
         const auto after = nlohmann::json::parse(runDocker({"/usr/bin/docker", "network", "inspect", networkName}));
         VERIFY_ARE_NOT_EQUAL(before.at(0).at("Id").get<std::string>(), after.at(0).at("Id").get<std::string>());
         VERIFY_ARE_EQUAL(projectKey, after.at(0).at("Labels").at("com.microsoft.wslc.compose.project").get<std::string>());
+    }
+
+    TEST_METHOD(ComposeDownRemovesAnUncachedNetwork)
+    {
+        WSADATA wsaData{};
+        THROW_IF_WIN32_ERROR(WSAStartup(MAKEWORD(2, 2), &wsaData));
+        auto winsockCleanup = wil::scope_exit([] { WSACleanup(); });
+        const std::string projectKey{"compose-down-uncached-network"};
+        const auto networkName = projectKey + "_default";
+        const auto runDocker = [&](const std::vector<std::string>& arguments) {
+            wsl::windows::common::WSLCProcessLauncher launcher("/usr/bin/docker", arguments);
+            return launcher.Launch(*m_defaultSession).WaitAndCaptureOutput(c_waitTimeoutMs).Code;
+        };
+        auto cleanup = wil::scope_exit([&] {
+            LOG_IF_FAILED(wil::ResultFromException([&] { runDocker({"/usr/bin/docker", "network", "rm", networkName}); }));
+        });
+
+        // A network created directly in Docker is absent from the session's network cache.
+        VERIFY_ARE_EQUAL(
+            0,
+            runDocker(
+                {"/usr/bin/docker",
+                 "network",
+                 "create",
+                 "--label",
+                 "com.microsoft.wslc.compose.project=" + projectKey,
+                 "--label",
+                 "com.microsoft.wslc.compose.network=default",
+                 "--label",
+                 "com.microsoft.wslc.compose.metadata-version=1",
+                 networkName}));
+
+        ComposeRequestStorage request{projectKey, WSLCComposeActionDown};
+        request.SetDownOptions();
+        const auto result = ExecuteCompose(*m_defaultSession, request);
+        VERIFY_ARE_EQUAL(0u, result.value.AffectedContainersCount);
+        VERIFY_ARE_NOT_EQUAL(0, runDocker({"/usr/bin/docker", "network", "inspect", networkName}));
+    }
+
+    TEST_METHOD(ComposeDownRejectsInvalidTimeoutWithoutContainers)
+    {
+        WSADATA wsaData{};
+        THROW_IF_WIN32_ERROR(WSAStartup(MAKEWORD(2, 2), &wsaData));
+        auto winsockCleanup = wil::scope_exit([] { WSACleanup(); });
+        const std::string projectKey{"compose-down-invalid-timeout"};
+        const auto networkName = projectKey + "_default";
+        const auto runDocker = [&](const std::vector<std::string>& arguments) {
+            wsl::windows::common::WSLCProcessLauncher launcher("/usr/bin/docker", arguments);
+            return launcher.Launch(*m_defaultSession).WaitAndCaptureOutput(c_waitTimeoutMs).Code;
+        };
+        auto cleanup = wil::scope_exit([&] {
+            LOG_IF_FAILED(wil::ResultFromException([&] { runDocker({"/usr/bin/docker", "network", "rm", networkName}); }));
+        });
+
+        VERIFY_ARE_EQUAL(
+            0,
+            runDocker(
+                {"/usr/bin/docker",
+                 "network",
+                 "create",
+                 "--label",
+                 "com.microsoft.wslc.compose.project=" + projectKey,
+                 "--label",
+                 "com.microsoft.wslc.compose.network=default",
+                 "--label",
+                 "com.microsoft.wslc.compose.metadata-version=1",
+                 networkName}));
+
+        ComposeRequestStorage request{projectKey, WSLCComposeActionDown};
+        request.SetDownOptions();
+        request.request.ActionOptions.Value.Down.TimeoutSeconds = -2;
+        ComposeResult rejected;
+        VERIFY_ARE_EQUAL(E_INVALIDARG, m_defaultSession->ExecuteComposeOperation(&request.request, nullptr, nullptr, &rejected.value));
+        ValidateCOMErrorMessage(wsl::shared::Localization::MessageWslcInvalidStopTimeout(-2));
+        VERIFY_ARE_EQUAL(0, runDocker({"/usr/bin/docker", "network", "inspect", networkName}));
     }
 
     TEST_METHOD(ComposeContainerNameCollisionPreservesExistingProject)

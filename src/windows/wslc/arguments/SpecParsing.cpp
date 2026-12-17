@@ -680,6 +680,35 @@ models::PullPolicy GetPullPolicyFromString(const std::wstring& input, const std:
     throw ArgumentException(Localization::WSLCCLI_InvalidPullPolicyError(argName, input, supportedValues));
 }
 
+WSLCComposeImageRemoval GetComposeImageRemovalFromString(const std::wstring& input, const std::wstring& argName)
+{
+    static constexpr std::pair<std::wstring_view, WSLCComposeImageRemoval> c_imageRemovals[] = {
+        {L"local", WSLCComposeImageRemovalLocal},
+        {L"all", WSLCComposeImageRemovalAll},
+    };
+
+    for (const auto& [name, removal] : c_imageRemovals)
+    {
+        if (IsEqual(input, name))
+        {
+            return removal;
+        }
+    }
+
+    std::wstring supportedValues;
+    for (const auto& imageRemoval : c_imageRemovals)
+    {
+        if (!supportedValues.empty())
+        {
+            supportedValues += L", ";
+        }
+
+        supportedValues += imageRemoval.first;
+    }
+
+    throw ArgumentException(Localization::WSLCCLI_InvalidImageRemovalTypeError(argName, input, supportedValues));
+}
+
 WSLCContainerRestartPolicy GetRestartPolicyFromString(const std::wstring& input, const std::wstring& argName)
 {
     enum class RestartPolicyName

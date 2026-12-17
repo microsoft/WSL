@@ -102,6 +102,9 @@ models::PullPolicy GetPullPolicyFromString(const std::wstring& input, const std:
 // that parse correctly but are not supported are rejected.
 WSLCContainerRestartPolicy GetRestartPolicyFromString(const std::wstring& input, const std::wstring& argName = {});
 
+// Parses a compose image removal type ("local"/"all").
+WSLCComposeImageRemoval GetComposeImageRemovalFromString(const std::wstring& input, const std::wstring& argName = {});
+
 // Parses a build progress type ("auto"/"tty"/"plain"/"quiet") into a ProgressMode.
 models::ProgressMode GetProgressModeFromString(const std::wstring& input, const std::wstring& argName = {});
 

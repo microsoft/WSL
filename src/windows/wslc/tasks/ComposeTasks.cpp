@@ -274,6 +274,19 @@ void StopCompose(CLIExecutionContext& context)
         context.Terminal, session, context.Data.Get<Data::ComposeProject>(), static_cast<ULONG>(timeout), context.CreateCancelEvent());
 }
 
+void DownCompose(CLIExecutionContext& context)
+{
+    const WSLCComposeDownOptions options{
+        .TimeoutSeconds = context.Args.GetValue<ArgType::Timeout>(WSLC_STOP_TIMEOUT_DEFAULT),
+        .RemoveOrphans = context.Args.GetValue<ArgType::RemoveOrphans>(),
+        .RemoveVolumes = context.Args.GetValue<ArgType::Volumes>(),
+        .RemoveImages = context.Args.GetValue<ArgType::Rmi>(WSLCComposeImageRemovalNone),
+    };
+
+    auto& session = context.Data.Get<Data::Session>();
+    ComposeService::Down(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), options, context.CreateCancelEvent());
+}
+
 void KillCompose(CLIExecutionContext& context)
 {
     const auto signal = context.Args.GetValue<ArgType::Signal>(WSLCSignalSIGKILL);

@@ -110,6 +110,10 @@ void Argument::Validate(ArgMap& execArgs) const
         CacheConverted<ArgType::Restart>(execArgs, m_name, validation::GetRestartPolicyFromString);
         break;
 
+    case ArgType::Rmi:
+        CacheConverted<ArgType::Rmi>(execArgs, m_name, validation::GetComposeImageRemovalFromString);
+        break;
+
     case ArgType::Progress:
         CacheConverted<ArgType::Progress>(execArgs, m_name, validation::GetProgressModeFromString);
         break;

@@ -369,6 +369,7 @@ private:
     Microsoft::WRL::ComPtr<WSLCContainer> CreateContainerImpl(const WSLCContainerOptions* Options);
     HRESULT CreateNetworkImpl(const WSLCNetworkOptions* Options);
     HRESULT DeleteNetworkImpl(LPCSTR NetworkNameOrId, std::optional<std::string_view> ExpectedComposeProject = std::nullopt);
+    HRESULT DeleteImageImpl(const WSLCDeleteImageOptions* Options, WSLCDeletedImageInformation** DeletedImages, ULONG* Count);
 
     // A create RPC hands the container off to the Docker event stream thread here and waits, so the
     // container is committed and its create event recorded from that thread. Recording it from the RPC
@@ -438,9 +439,17 @@ private:
     std::vector<common::docker_schema::ContainerInfo> ListDockerContainers(
         bool all, int limit, const std::map<std::string, std::vector<std::string>>& filters, bool size = false);
     ComposeObservedState ObserveComposeProject(const ComposeObservationRequest& request, const ComposeCancellation& cancellation);
-    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ResolveComposeContainers(const ComposeObservedState& observed, const ComposeCancellation& cancellation);
+    // Services, when supplied, receives each returned container's service name in the same order.
+    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ResolveComposeContainers(
+        const ComposeObservedState& observed, const ComposeCancellation& cancellation, std::vector<std::string>* Services = nullptr);
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> CreateComposeContainers(
         const ComposeSpec& spec, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
+
+    // Returns whether the session manages the project's default network with matching Compose labels.
+    bool HasComposeNetwork(std::string_view projectKey);
+
+    // Returns whether an image with the given reference exists.
+    bool HasImage(const std::string& Image);
 
     // Creates a managed network. When Network is set it receives the created network as a serialized
     // NetworkListEntry, written only once the network is committed.
