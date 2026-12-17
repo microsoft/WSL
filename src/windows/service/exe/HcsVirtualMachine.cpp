@@ -469,12 +469,11 @@ try
     if (auditCategories != LxSecurityAuditNone)
     {
         // The one-way bootstrap request completes before the session takes ownership of this channel.
-        wsl::shared::MessageWriter<LX_MINI_INIT_CONFIG_MESSAGE> audit;
-        audit->EnableSecurityAudit = true;
-        audit->SecurityAuditCategories = auditCategories;
-        audit->IncludeAuditCommandLine = includeCommandLine;
+        wsl::shared::MessageWriter<LX_INIT_SECURITY_AUDIT_CONFIG> audit;
+        audit->Categories = auditCategories;
+        audit->IncludeCommandLine = includeCommandLine;
         auto transaction = channel.StartTransaction(m_bootTimeoutMs);
-        transaction.Send<LX_MINI_INIT_CONFIG_MESSAGE>(audit.Span());
+        transaction.Send<LX_INIT_SECURITY_AUDIT_CONFIG>(audit.Span());
         try
         {
             auto auditSocket =
@@ -545,37 +544,7 @@ try
             continue;
         }
 
-        uint64_t cgroupId = 0;
-        switch (header.MessageType)
-        {
-        case LxInitMessageProcessCreated:
-            if (const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_CREATED>(bytes))
-            {
-                cgroupId = event->CgroupId;
-            }
-            break;
-        case LxInitMessageNetworkAudit:
-            if (const auto* event = gslhelpers::try_get_struct<LX_INIT_NETWORK_AUDIT>(bytes))
-            {
-                cgroupId = event->CgroupId;
-            }
-            break;
-        case LxInitMessageSystemAudit:
-            if (const auto* event = gslhelpers::try_get_struct<LX_INIT_SYSTEM_AUDIT>(bytes))
-            {
-                cgroupId = event->CgroupId;
-            }
-            break;
-        case LxInitMessageProcessExecutedDetails:
-            if (const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes))
-            {
-                cgroupId = event->CgroupId;
-            }
-            break;
-        default:
-            break;
-        }
-
+        const auto cgroupId = securityaudit::GetAuditEventContext(bytes).CgroupId;
         securityaudit::AuditAttribution attribution;
         attribution.HostDeviceId = hostDeviceId;
         attribution.WslDeviceId = wslDeviceId;

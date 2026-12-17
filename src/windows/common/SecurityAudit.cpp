@@ -6,7 +6,6 @@
 #include "securityaudit/ProcessExecutionAuditFormatter.h"
 #include "securityaudit/NetworkAuditFormatter.h"
 #include "securityaudit/SystemAuditFormatter.h"
-#include "lxinitshared.h"
 #include "WslSecurity.h"
 #include "registry.hpp"
 #include "stringshared.h"
@@ -24,7 +23,6 @@
 namespace wsl::windows::common::securityaudit {
 namespace {
     constexpr wchar_t c_source[] = L"Microsoft-Windows-WSL-SecurityAudit";
-    static_assert(MSG_PROCESS_EXECUTED <= UINT16_MAX);
 
     wil::unique_handle AcquireTokenWithPrivilege(PCWSTR privilege)
     {
@@ -57,22 +55,6 @@ namespace {
             const auto error = GetLastError();
             THROW_WIN32_IF(error, error != ERROR_OBJECT_ALREADY_EXISTS);
         }
-    }
-    bool ShouldReportOutcome(bool allowSuccess, bool allowFailure, bool hasResult, int64_t result)
-    {
-        if (!allowSuccess && !allowFailure)
-        {
-            return false;
-        }
-        if (allowSuccess && allowFailure)
-        {
-            return true;
-        }
-        if (!hasResult)
-        {
-            return false;
-        }
-        return result >= 0 ? allowSuccess : allowFailure;
     }
 } // namespace
 
@@ -155,35 +137,12 @@ catch (...)
 
 bool ShouldReportNetworkAudit(uint32_t categories, const LX_INIT_NETWORK_AUDIT& event)
 {
-    return ShouldReportOutcome(
-        (categories & LxSecurityAuditNetworkSuccess) != 0,
-        (categories & LxSecurityAuditNetworkFailure) != 0,
-        (event.Fields & LxNetworkAuditResult) != 0,
-        event.Result);
+    return ShouldAuditNetworkEvent(categories, event);
 }
 
 bool ShouldReportSystemAudit(uint32_t categories, const LX_INIT_SYSTEM_AUDIT& event)
 {
-    const bool hasResult = (event.Fields & LxSystemAuditResult) != 0;
-    switch (event.Operation)
-    {
-    case LX_SYSTEM_AUDIT_OPERATION::InitModule:
-    case LX_SYSTEM_AUDIT_OPERATION::FinitModule:
-        return ShouldReportOutcome((categories & LxSecurityAuditKernelModuleSuccess) != 0, false, hasResult, event.Result);
-    case LX_SYSTEM_AUDIT_OPERATION::SetUid:
-    case LX_SYSTEM_AUDIT_OPERATION::SetGid:
-    case LX_SYSTEM_AUDIT_OPERATION::SetResGid:
-        return ShouldReportOutcome((categories & LxSecurityAuditPrivilegeSuccess) != 0, false, hasResult, event.Result);
-    case LX_SYSTEM_AUDIT_OPERATION::SetNamespace:
-    case LX_SYSTEM_AUDIT_OPERATION::Unshare:
-        return ShouldReportOutcome(
-            (categories & LxSecurityAuditNamespaceSuccess) != 0,
-            (categories & LxSecurityAuditNamespaceFailure) != 0,
-            hasResult,
-            event.Result);
-    default:
-        return false;
-    }
+    return ShouldAuditSystemEvent(categories, event);
 }
 
 void AddAttributionJson(nlohmann::json& data, const AuditAttribution* attribution)
@@ -212,6 +171,32 @@ void AddAttributionJson(nlohmann::json& data, const AuditAttribution* attributio
     {
         data["containerId"] = *attribution->ContainerId;
     }
+}
+
+void AddNamespaceIdsJson(nlohmann::json& data, uint32_t pidNamespace, uint32_t mountNamespace, uint32_t networkNamespace)
+{
+    for (const auto& [name, value] :
+         {std::pair{"pid", pidNamespace}, {"mount", mountNamespace}, {"network", networkNamespace}})
+    {
+        if (value != 0)
+        {
+            data["namespaceIds"][name] = value;
+        }
+    }
+}
+
+void AddTimestampJson(nlohmann::json& data, uint64_t timestampNs)
+{
+    if (timestampNs != 0)
+    {
+        data["timestampNs"] = std::to_string(timestampNs);
+        data["timestampClock"] = "monotonic";
+    }
+}
+
+std::wstring SerializeEventJson(const nlohmann::json& data)
+{
+    return wsl::shared::string::MultiByteToWide(EscapeEventParameters(data.dump(-1, ' ', true)));
 }
 
 std::wstring FormatAttributionDisplay(const nlohmann::json& data, bool includeDistribution)
@@ -322,52 +307,90 @@ void EventSource::Close(AUTHZ_SECURITY_EVENT_PROVIDER_HANDLE provider) noexcept
     LOG_IF_WIN32_BOOL_FALSE(AuthzUnregisterSecurityEventSource(0, &provider));
 }
 
-void EventSource::Report(DWORD eventId, std::span<std::wstring> fields)
+void EventSource::Report(DWORD eventId, std::span<const std::wstring> fields)
 {
-    THROW_HR_IF(E_INVALIDARG, eventId > UINT16_MAX || fields.size() < 2 || fields.size() >= USHRT_MAX);
+    const size_t totalFields = fields.size() + (m_wslcVmId.empty() ? 0 : 1);
+    THROW_HR_IF(E_INVALIDARG, eventId > UINT16_MAX || fields.size() < 2 || totalFields > USHRT_MAX);
+    std::wstring wslcDisplayField;
     if (!m_wslcVmId.empty())
     {
-        fields[1] += L"\r\n" + wsl::shared::Localization::MessageWslcAuditVmId(m_wslcVmId);
+        wslcDisplayField = fields[1] + L"\r\n" + wsl::shared::Localization::MessageWslcAuditVmId(m_wslcVmId);
     }
     auto impersonation = wil::impersonate_token(m_token.get());
-    std::vector<AUDIT_PARAM> values(fields.size());
+    std::array<AUDIT_PARAM, 8> stackValues{};
+    std::vector<AUDIT_PARAM> heapValues;
+    AUDIT_PARAM* values = stackValues.data();
+    if (totalFields > stackValues.size())
+    {
+        heapValues.resize(totalFields);
+        values = heapValues.data();
+    }
     for (size_t index = 0; index < fields.size(); ++index)
     {
         values[index].Type = APT_String;
-        values[index].String = fields[index].data();
+        values[index].String =
+            (index == 1 && !m_wslcVmId.empty()) ? wslcDisplayField.data() : const_cast<PWSTR>(fields[index].c_str());
     }
     if (!m_wslcVmId.empty())
     {
         // Append a machine-readable origin without shifting existing PID, JSON or display insertions.
-        AUDIT_PARAM origin{};
-        origin.Type = APT_String;
-        origin.String = m_wslcVmId.data();
-        values.push_back(origin);
+        values[fields.size()].Type = APT_String;
+        values[fields.size()].String = m_wslcVmId.data();
     }
-    AUDIT_PARAMS parameters{sizeof(AUDIT_PARAMS), APF_AuditSuccess, static_cast<USHORT>(values.size()), values.data()};
+    AUDIT_PARAMS parameters{sizeof(AUDIT_PARAMS), APF_AuditSuccess, static_cast<USHORT>(totalFields), values};
     THROW_IF_WIN32_BOOL_FALSE(AuthzReportSecurityEventFromParams(0, m_provider.get(), eventId, nullptr, &parameters));
 }
 
-void ReportEvent(EventSource& source, gsl::span<gsl::byte> bytes, uint32_t categories, bool includeCommandLine, const AuditAttribution* attribution)
+AuditEventContext GetAuditEventContext(gsl::span<const gsl::byte> bytes)
 {
     const auto* header = gslhelpers::try_get_struct<MESSAGE_HEADER>(bytes);
-    THROW_HR_IF(E_INVALIDARG, !header);
-    if (header->MessageType == LxInitMessageProcessExecuted)
+    if (!header)
     {
-        const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED>(bytes);
-        THROW_HR_IF(E_INVALIDARG, !event || bytes.size() != sizeof(*event));
-        if ((categories & LxSecurityAuditProcessExecution) != 0)
-        {
-            ReportProcessExecution(source, event->Pid);
-        }
-        return;
+        return {};
     }
+    switch (header->MessageType)
+    {
+    case LxInitMessageProcessCreated:
+        if (const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_CREATED>(bytes))
+        {
+            return {event->PidNamespace, event->CgroupId};
+        }
+        break;
+    case LxInitMessageNetworkAudit:
+        if (const auto* event = gslhelpers::try_get_struct<LX_INIT_NETWORK_AUDIT>(bytes))
+        {
+            return {event->PidNamespace, event->CgroupId};
+        }
+        break;
+    case LxInitMessageSystemAudit:
+        if (const auto* event = gslhelpers::try_get_struct<LX_INIT_SYSTEM_AUDIT>(bytes))
+        {
+            return {event->PidNamespace, event->CgroupId};
+        }
+        break;
+    case LxInitMessageProcessExecutedDetails:
+        if (const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes))
+        {
+            return {event->PidNamespace, event->CgroupId};
+        }
+        break;
+    default:
+        break;
+    }
+    return {};
+}
 
+void ReportEvent(
+    EventSource& source, gsl::span<gsl::byte> bytes, uint32_t categories, bool includeCommandLine, const AuditAttribution* attribution)
+{
+    const auto* header = gslhelpers::try_get_struct<MESSAGE_HEADER>(bytes);
     THROW_HR_IF(
         E_INVALIDARG,
-        header->MessageType != LxInitMessageProcessCreated && header->MessageType != LxInitMessageProcessExecutedDetails &&
-            header->MessageType != LxInitMessageNetworkAudit && header->MessageType != LxInitMessageSystemAudit);
-    std::wstring details;
+        !header ||
+            (header->MessageType != LxInitMessageProcessCreated && header->MessageType != LxInitMessageProcessExecutedDetails &&
+             header->MessageType != LxInitMessageNetworkAudit && header->MessageType != LxInitMessageSystemAudit));
+
+    FormattedAuditEvent formatted;
     bool shouldReport = true;
     try
     {
@@ -382,7 +405,7 @@ void ReportEvent(EventSource& source, gsl::span<gsl::byte> bytes, uint32_t categ
                 shouldReport = false;
                 break;
             }
-            details = FormatProcessCreation(bytes, attribution);
+            formatted = FormatProcessCreation(bytes, attribution);
             break;
         }
         case LxInitMessageNetworkAudit:
@@ -394,7 +417,7 @@ void ReportEvent(EventSource& source, gsl::span<gsl::byte> bytes, uint32_t categ
                 shouldReport = false;
                 break;
             }
-            details = FormatNetworkAudit(bytes, attribution);
+            formatted = FormatNetworkAudit(bytes, attribution);
             break;
         }
         case LxInitMessageSystemAudit:
@@ -406,7 +429,7 @@ void ReportEvent(EventSource& source, gsl::span<gsl::byte> bytes, uint32_t categ
                 shouldReport = false;
                 break;
             }
-            details = FormatSystemAudit(bytes, attribution);
+            formatted = FormatSystemAudit(bytes, attribution);
             break;
         }
         case LxInitMessageProcessExecutedDetails:
@@ -418,9 +441,11 @@ void ReportEvent(EventSource& source, gsl::span<gsl::byte> bytes, uint32_t categ
                 shouldReport = false;
                 break;
             }
-            details = FormatProcessExecution(bytes, includeCommandLine, attribution);
+            formatted = FormatProcessExecution(bytes, includeCommandLine, attribution);
             break;
         }
+        default:
+            THROW_HR(E_INVALIDARG);
         }
     }
     catch (const wil::ResultException& error)
@@ -440,27 +465,29 @@ void ReportEvent(EventSource& source, gsl::span<gsl::byte> bytes, uint32_t categ
     case LxInitMessageProcessCreated:
     {
         const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_CREATED>(bytes);
-        ReportProcessCreation(source, event->ChildPid, details);
+        ReportProcessCreation(source, event->ChildPid, formatted);
         break;
     }
     case LxInitMessageNetworkAudit:
     {
         const auto* event = gslhelpers::try_get_struct<LX_INIT_NETWORK_AUDIT>(bytes);
-        ReportNetworkAudit(source, *event, details);
+        ReportNetworkAudit(source, *event, formatted);
         break;
     }
     case LxInitMessageSystemAudit:
     {
         const auto* event = gslhelpers::try_get_struct<LX_INIT_SYSTEM_AUDIT>(bytes);
-        ReportSystemAudit(source, *event, details);
+        ReportSystemAudit(source, *event, formatted);
         break;
     }
     case LxInitMessageProcessExecutedDetails:
     {
         const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes);
-        ReportProcessExecutionDetails(source, event->Pid, details);
+        ReportProcessExecutionDetails(source, event->Pid, formatted);
         break;
     }
+    default:
+        break;
     }
 }
 

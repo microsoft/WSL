@@ -3,17 +3,15 @@
 #pragma once
 
 #include "lxinitshared.h"
-#include <string>
-#include <string_view>
 #include <gsl/gsl>
 
 namespace wsl::windows::common::securityaudit {
 
 class EventSource;
 struct AuditAttribution;
+struct FormattedAuditEvent;
 
-std::wstring FormatNetworkAudit(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution = nullptr);
-std::wstring FormatNetworkAuditDisplay(LX_NETWORK_AUDIT_OPERATION operation, std::wstring_view details);
-void ReportNetworkAudit(EventSource& source, const LX_INIT_NETWORK_AUDIT& event, std::wstring_view details);
+FormattedAuditEvent FormatNetworkAudit(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution = nullptr);
+void ReportNetworkAudit(EventSource& source, const LX_INIT_NETWORK_AUDIT& event, const FormattedAuditEvent& formatted);
 
 } // namespace wsl::windows::common::securityaudit
