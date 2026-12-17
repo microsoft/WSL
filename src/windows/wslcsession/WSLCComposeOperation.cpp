@@ -28,6 +28,8 @@ WSLCComposeOperation::Request WSLCComposeOperation::CaptureRequest(const WSLCCom
     case WSLCComposeActionDown:
     {
         THROW_HR_IF(E_INVALIDARG, request.ActionOptions.Type != WSLCComposeActionOptionsTypeDown);
+        // Projects without containers never reach the per-container stop validation.
+        ValidateStopTimeout(request.ActionOptions.Value.Down.TimeoutSeconds, true);
         const auto removeImages = request.ActionOptions.Value.Down.RemoveImages;
         THROW_HR_IF(E_INVALIDARG, removeImages != WSLCComposeImageRemovalNone && removeImages != WSLCComposeImageRemovalLocal && removeImages != WSLCComposeImageRemovalAll);
         break;

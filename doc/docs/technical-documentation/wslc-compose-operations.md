@@ -90,7 +90,9 @@ The supported document input contains exactly one document.
 
 `Stop` requires `WSLCComposeActionOptionsTypeStop` and a timeout no greater than
 `LONG_MAX`. `Kill` requires `WSLCComposeActionOptionsTypeKill` and `Down` requires
-`WSLCComposeActionOptionsTypeDown`. All other actions require
+`WSLCComposeActionOptionsTypeDown` with a non-negative timeout,
+`WSLC_STOP_TIMEOUT_NONE`, or `WSLC_STOP_TIMEOUT_DEFAULT`, validated before any
+container or network is changed. All other actions require
 `WSLCComposeActionOptionsTypeNone`.
 `Start`, `Attach`, `Kill`, and explicit `Stop` requests fail with `ERROR_NOT_FOUND`
 when no containers match. Cancellation cleanup sets `Stop.AllowEmptyProject` so an

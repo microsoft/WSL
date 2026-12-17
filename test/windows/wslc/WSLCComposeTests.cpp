@@ -1022,6 +1022,44 @@ class WSLCComposeTests
         VERIFY_ARE_NOT_EQUAL(0, runDocker({"/usr/bin/docker", "network", "inspect", networkName}));
     }
 
+    TEST_METHOD(ComposeDownRejectsInvalidTimeoutWithoutContainers)
+    {
+        WSADATA wsaData{};
+        THROW_IF_WIN32_ERROR(WSAStartup(MAKEWORD(2, 2), &wsaData));
+        auto winsockCleanup = wil::scope_exit([] { WSACleanup(); });
+        const std::string projectKey{"compose-down-invalid-timeout"};
+        const auto networkName = projectKey + "_default";
+        const auto runDocker = [&](const std::vector<std::string>& arguments) {
+            wsl::windows::common::WSLCProcessLauncher launcher("/usr/bin/docker", arguments);
+            return launcher.Launch(*m_defaultSession).WaitAndCaptureOutput(c_waitTimeoutMs).Code;
+        };
+        auto cleanup = wil::scope_exit([&] {
+            LOG_IF_FAILED(wil::ResultFromException([&] { runDocker({"/usr/bin/docker", "network", "rm", networkName}); }));
+        });
+
+        VERIFY_ARE_EQUAL(
+            0,
+            runDocker(
+                {"/usr/bin/docker",
+                 "network",
+                 "create",
+                 "--label",
+                 "com.microsoft.wslc.compose.project=" + projectKey,
+                 "--label",
+                 "com.microsoft.wslc.compose.network=default",
+                 "--label",
+                 "com.microsoft.wslc.compose.metadata-version=1",
+                 networkName}));
+
+        ComposeRequestStorage request{projectKey, WSLCComposeActionDown};
+        request.SetDownOptions();
+        request.request.ActionOptions.Value.Down.TimeoutSeconds = -2;
+        ComposeResult rejected;
+        VERIFY_ARE_EQUAL(E_INVALIDARG, m_defaultSession->ExecuteComposeOperation(&request.request, nullptr, nullptr, &rejected.value));
+        ValidateCOMErrorMessage(wsl::shared::Localization::MessageWslcInvalidStopTimeout(-2));
+        VERIFY_ARE_EQUAL(0, runDocker({"/usr/bin/docker", "network", "inspect", networkName}));
+    }
+
     TEST_METHOD(ComposeContainerNameCollisionPreservesExistingProject)
     {
         const std::string projectKey{"compose-container-collision"};

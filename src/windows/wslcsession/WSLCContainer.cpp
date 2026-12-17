@@ -74,15 +74,15 @@ namespace wslc_schema = wsl::windows::common::wslc_schema;
 using DockerInspectContainer = wsl::windows::common::docker_schema::InspectContainer;
 using WslcInspectContainer = wsl::windows::common::wslc_schema::InspectContainer;
 
-namespace {
-
-void ValidateStopTimeout(LONG TimeoutSeconds, bool allowDefault)
+void wsl::windows::service::wslc::ValidateStopTimeout(LONG TimeoutSeconds, bool AllowDefault)
 {
     THROW_HR_WITH_USER_ERROR_IF(
         E_INVALIDARG,
         Localization::MessageWslcInvalidStopTimeout(TimeoutSeconds),
-        TimeoutSeconds < 0 && TimeoutSeconds != WSLC_STOP_TIMEOUT_NONE && (!allowDefault || TimeoutSeconds != WSLC_STOP_TIMEOUT_DEFAULT));
+        TimeoutSeconds < 0 && TimeoutSeconds != WSLC_STOP_TIMEOUT_NONE && (!AllowDefault || TimeoutSeconds != WSLC_STOP_TIMEOUT_DEFAULT));
 }
+
+namespace {
 
 void ValidateSignal(WSLCSignal signal)
 {
