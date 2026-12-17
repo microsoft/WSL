@@ -322,6 +322,10 @@ namespace {
             LoadTestImage(*session, "python:3.12-alpine");
             WSLCContainerLauncher launcher("python:3.12-alpine", "", {"/bin/sleep", "120"}, {}, "none");
             auto container = launcher.Launch(*session);
+            WSLCContainerId containerIdBuffer{};
+            VERIFY_SUCCEEDED(container.Get().GetId(containerIdBuffer));
+            const std::string containerId(containerIdBuffer);
+            VERIFY_ARE_EQUAL(size_t{WSLC_CONTAINER_ID_LENGTH}, containerId.size());
             const auto gid = 10000 + (id.Data1 % 50000);
             const std::string script =
                 "import os,socket,sys\n"
@@ -357,13 +361,13 @@ namespace {
                 const auto eventDeadline = std::chrono::steady_clock::now() + 15s;
                 do
                 {
-                    event = FindAuditEvent(containerAfter, [eventId, pid, gid](const AuditEvent& candidate) {
+                    event = FindAuditEvent(containerAfter, [eventId, pid, gid, &containerId](const AuditEvent& candidate) {
                         if (candidate.id != eventId || candidate.strings.size() != 5)
                         {
                             return false;
                         }
                         const auto fields = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(candidate.strings[2]));
-                        if (!fields.contains("wslDeviceId"))
+                        if (!fields.contains("wslDeviceId") || fields.value("containerId", "") != containerId)
                         {
                             return false;
                         }

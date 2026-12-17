@@ -1749,6 +1749,7 @@ struct LX_INIT_AUDIT_CONTAINER_INFO
 
 struct LX_INIT_SECURITY_AUDIT_CONFIG
 {
+    using TResponse = RESULT_MESSAGE<int32_t>;
     static inline auto Type = LxInitMessageSecurityAuditConfig;
     MESSAGE_HEADER Header;
     uint32_t Categories;

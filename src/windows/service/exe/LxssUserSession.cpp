@@ -2911,7 +2911,7 @@ std::shared_ptr<LxssRunningInstance> LxssUserSessionImpl::_CreateInstance(_In_op
                 if (version == LXSS_WSL_VERSION_2)
                 {
                     auto cleanupOnFailure = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-                        m_utilityVm->UnregisterAuditDistribution(distributionInfo->PidNamespace);
+                        m_utilityVm->UnregisterAuditDistribution(distributionInfo->PidNamespace, true);
                         m_runningInstances.erase(registration.Id());
                     });
                     try
