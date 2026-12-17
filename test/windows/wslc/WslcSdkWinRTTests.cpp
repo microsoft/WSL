@@ -1672,6 +1672,141 @@ class WslcSdkWinRtTests
         VERIFY_ARE_EQUAL(container.State(), WSLCSDK::ContainerState::Deleted);
     }
 
+    WSLC_TEST_METHOD(ContainerRestartReplacesInitProcess)
+    {
+        auto procSettings = WSLCSDK::ProcessSettings();
+        procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sleep", L"99"}));
+
+        auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+        containerSettings.InitProcess(procSettings);
+
+        auto container = m_defaultSession.CreateContainer(containerSettings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+
+        auto initProcess = container.InitProcess();
+
+        container.Start();
+        container.Stop(WSLCSDK::Signal::SIGKILL, TimeSpan::zero());
+        VERIFY_ARE_NOT_EQUAL(initProcess.State(), WSLCSDK::ProcessState::Running);
+
+        VERIFY_NO_THROW(container.Start());
+        VERIFY_ARE_EQUAL(container.State(), WSLCSDK::ContainerState::Running);
+        VERIFY_ARE_EQUAL(initProcess.State(), WSLCSDK::ProcessState::Running);
+
+        // The Exited event must be raised for the new run.
+        wil::unique_event exited{wil::EventOptions::ManualReset};
+        auto revoker = initProcess.Exited(winrt::auto_revoke, [&](int32_t) { exited.SetEvent(); });
+
+        initProcess.Signal(WSLCSDK::Signal::SIGKILL);
+        VERIFY_IS_TRUE(exited.wait(30 * 1000));
+    }
+
+    WSLC_TEST_METHOD(OpenedContainerRestartReplacesInitProcess)
+    {
+        constexpr auto c_containerName = L"wslc-winrt-open-restart-test";
+
+        auto procSettings = WSLCSDK::ProcessSettings();
+        procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sleep", L"99"}));
+
+        auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+        containerSettings.InitProcess(procSettings);
+        containerSettings.Name(c_containerName);
+
+        auto container = m_defaultSession.CreateContainer(containerSettings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+
+        container.Start();
+        container.Stop(WSLCSDK::Signal::SIGKILL, TimeSpan::zero());
+
+        // Opening the exited container attaches the init process of the previous run.
+        auto opened = m_defaultSession.OpenContainer(c_containerName, WSLCSDK::ProcessOutputMode::Discard);
+        VERIFY_ARE_NOT_EQUAL(opened.InitProcess().State(), WSLCSDK::ProcessState::Running);
+
+        VERIFY_NO_THROW(opened.Start());
+        VERIFY_ARE_EQUAL(opened.InitProcess().State(), WSLCSDK::ProcessState::Running);
+
+        opened.Stop(WSLCSDK::Signal::SIGKILL, TimeSpan::zero());
+    }
+
+    WSLC_TEST_METHOD(ContainerRestartInitProcessEvents)
+    {
+        std::string stdoutData;
+
+        auto procSettings = WSLCSDK::ProcessSettings();
+        procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"echo RUN"}));
+        procSettings.OutputMode(WSLCSDK::ProcessOutputMode::Event);
+
+        auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+        containerSettings.InitProcess(procSettings);
+
+        auto container = m_defaultSession.CreateContainer(containerSettings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+
+        auto revoker = container.InitProcess().OutputReceived(winrt::auto_revoke, [&](winrt::array_view<uint8_t const> data) {
+            stdoutData.append(reinterpret_cast<const char*>(data.data()), data.size());
+        });
+
+        StartContainerAndWaitForInitProcessExit(container);
+        VERIFY_ARE_EQUAL(stdoutData, "RUN\n");
+
+        // The restarted run must deliver its output and exit events too.
+        StartContainerAndWaitForInitProcessExit(container);
+        VERIFY_ARE_EQUAL(stdoutData, "RUN\nRUN\n");
+    }
+
+    WSLC_TEST_METHOD(ContainerRestartFromInitProcessExitedEvent)
+    {
+        std::string stdoutData;
+
+        auto procSettings = WSLCSDK::ProcessSettings();
+        procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"echo RUN"}));
+        procSettings.OutputMode(WSLCSDK::ProcessOutputMode::Event);
+
+        auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+        containerSettings.InitProcess(procSettings);
+
+        auto container = m_defaultSession.CreateContainer(containerSettings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+
+        auto initProcess = container.InitProcess();
+        auto outputRevoker = initProcess.OutputReceived(winrt::auto_revoke, [&](winrt::array_view<uint8_t const> data) {
+            stdoutData.append(reinterpret_cast<const char*>(data.data()), data.size());
+        });
+
+        // The first exit restarts the container from the IO callback of the run that just exited.
+        int exitCount = 0;
+        HRESULT restartResult = E_UNEXPECTED;
+        wil::unique_event restarted{wil::EventOptions::ManualReset};
+        wil::unique_event secondExit{wil::EventOptions::ManualReset};
+        auto exitRevoker = initProcess.Exited(winrt::auto_revoke, [&](int32_t) {
+            if (exitCount++ > 0)
+            {
+                secondExit.SetEvent();
+                return;
+            }
+
+            try
+            {
+                container.Start();
+                restartResult = S_OK;
+            }
+            catch (...)
+            {
+                restartResult = wil::ResultFromCaughtException();
+            }
+
+            restarted.SetEvent();
+        });
+
+        container.Start();
+
+        VERIFY_IS_TRUE(restarted.wait(2 * 60 * 1000));
+        VERIFY_ARE_EQUAL(restartResult, S_OK);
+        VERIFY_IS_TRUE(secondExit.wait(2 * 60 * 1000));
+        VERIFY_ARE_EQUAL(exitCount, 2);
+        VERIFY_ARE_EQUAL(stdoutData, "RUN\nRUN\n");
+    }
+
     WSLC_TEST_METHOD(ProcessIOHandles)
     {
         auto procSettings = WSLCSDK::ProcessSettings();

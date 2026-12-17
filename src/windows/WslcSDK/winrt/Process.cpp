@@ -19,6 +19,18 @@ Abstract:
 
 namespace winrt::Microsoft::WSL::Containers::implementation {
 
+namespace {
+    struct DeferredProcessRelease
+    {
+        UniqueProcessHandle Handle;
+
+        void Close()
+        {
+            Handle.reset();
+        }
+    };
+} // namespace
+
 Process::Process(winrt::Microsoft::WSL::Containers::Container const& container, winrt::Microsoft::WSL::Containers::ProcessSettings const& settings) :
     Process(settings)
 {
@@ -81,12 +93,33 @@ winrt::Windows::Foundation::IAsyncAction Process::StartWaitingForExitAsync()
 
 void Process::AttachHandle(WslcProcess handle)
 {
-    if (m_process)
+    UniqueProcessHandle process{handle};
+
+    // A restarted container has a new init process, which replaces the handle of the previous run.
+    if (m_waitForExitAction)
     {
-        throw winrt::hresult_illegal_method_call(L"Process handle has already been attached");
+        m_waitForExitAction.Cancel();
+        m_waitForExitAction = nullptr;
     }
 
-    m_process.reset(handle);
+    if (m_process)
+    {
+        const auto hr = WslcReleaseProcess(m_process.get());
+        if (hr == HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE))
+        {
+            // The previous run's IO callback restarted the container and can't release its own handle.
+            auto deferred = std::make_unique<DeferredProcessRelease>();
+            deferred->Handle = std::move(m_process);
+            ReleaseOnBackgroundThread(std::move(deferred));
+        }
+        else
+        {
+            winrt::check_hresult(hr);
+            std::ignore = m_process.release();
+        }
+    }
+
+    m_process = std::move(process);
     StartWaitingForExit();
 }
 

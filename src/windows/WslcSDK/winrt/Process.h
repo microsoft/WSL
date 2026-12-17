@@ -17,6 +17,8 @@ Abstract:
 
 namespace winrt::Microsoft::WSL::Containers::implementation {
 
+using UniqueProcessHandle = wil::unique_any<WslcProcess, decltype(&WslcReleaseProcess), &WslcReleaseProcess>;
+
 struct Process : ProcessT<Process>
 {
     Process() = default;
@@ -77,7 +79,7 @@ private:
 
     // Releasing the process handle will disconnect the callbacks.
     // Keep this at the end so that it is released first, ensuring the events aren't destroyed while they may still be signaled.
-    wil::unique_any<WslcProcess, decltype(&WslcReleaseProcess), &WslcReleaseProcess> m_process{nullptr};
+    UniqueProcessHandle m_process{nullptr};
 };
 
 } // namespace winrt::Microsoft::WSL::Containers::implementation
