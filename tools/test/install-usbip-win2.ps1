@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 $arch = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
-$testDataPath = Join-Path $PSScriptRoot "$arch\test_data"
+$testDataPath = Join-Path $PSScriptRoot 'test_data'
 $installers = @(Get-ChildItem -LiteralPath $testDataPath -Filter "USBip-*-$arch.exe" -File)
 if ($installers.Count -ne 1) {
     throw "Expected one USB/IP installer in $testDataPath, found $($installers.Count)."

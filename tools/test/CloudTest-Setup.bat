@@ -13,4 +13,4 @@ powershell -NoProfile -Command "Add-MpPreference -ExclusionProcess @('wsl.exe', 
 if errorlevel 1 exit /b %errorlevel%
 
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0install-usbip-win2.ps1"
-if errorlevel 1 exit /b %errorlevel%
+if %errorlevel% neq 0 exit /b 1
