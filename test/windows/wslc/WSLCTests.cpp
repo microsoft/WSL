@@ -13600,6 +13600,17 @@ sys.exit(1 if queries else 0)
             ValidateProcessOutput(process, {{1, "OK\n"}});
         }
 
+        // Validate that an exec'd process can be signaled.
+        {
+            auto process = WSLCProcessLauncher({}, {"/bin/cat"}, {}, WSLCProcessFlagsStdin).Launch(container.Get());
+
+            VERIFY_SUCCEEDED(process.Get().Signal(WSLCSignalSIGKILL));
+            VERIFY_ARE_EQUAL(128 + WSLCSignalSIGKILL, process.Wait(30 * 1000));
+
+            // Validate that the process can't be signaled after it exited.
+            VERIFY_ARE_EQUAL(process.Get().Signal(WSLCSignalSIGKILL), HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
+        }
+
         // Validate that Exec rejects invalid flags and a null output pointer.
         {
             WSLCProcessOptions options{};
