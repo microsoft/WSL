@@ -1618,7 +1618,7 @@ void WslCoreVm::InitializeGuest()
     message->EnableInboxGpuLibs = m_enableInboxGpuLibs;
     try
     {
-        const auto categories = securityaudit::QueryEnabledCategories();
+        const auto categories = m_vmConfig.EnableSecurityAudit ? securityaudit::QueryEnabledCategories() : LxSecurityAuditNone;
         message->SecurityAuditCategories = categories;
         message->EnableSecurityAudit = categories != LxSecurityAuditNone;
         message->IncludeAuditCommandLine =

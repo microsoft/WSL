@@ -159,6 +159,10 @@ WslConfigSetting GetWslConfigSetting(WslConfig_t wslConfig, WslConfigEntry wslCo
         static_assert(std::is_same<decltype(wslConfigSetting.BoolValue), decltype(wslConfig->Config.EnableGuiApps)>::value);
         wslConfigSetting.BoolValue = wslConfig->Config.EnableGuiApps;
         break;
+    case SecurityAuditEnabled:
+        static_assert(std::is_same<decltype(wslConfigSetting.BoolValue), decltype(wslConfig->Config.EnableSecurityAudit)>::value);
+        wslConfigSetting.BoolValue = wslConfig->Config.EnableSecurityAudit || !wsl::core::Config::IsSecurityAuditUserSettingAllowed();
+        break;
     case NestedVirtualizationEnabled:
         static_assert(std::is_same<decltype(wslConfigSetting.BoolValue), decltype(wslConfig->Config.EnableNestedVirtualization)>::value);
         wslConfigSetting.BoolValue = wslConfig->Config.EnableNestedVirtualization;
@@ -492,6 +496,18 @@ unsigned long SetWslConfigSetting(WslConfig_t wslConfig, WslConfigSetting wslCon
     case GUIApplicationsEnabled:
         return SetWslConfigSetting(
             wslConfig, ConfigSetting::GuiApplications, defaultConfig.EnableGuiApps, wslConfigSetting.BoolValue, wslConfig->Config.EnableGuiApps);
+    case SecurityAuditEnabled:
+        if (!wsl::core::Config::IsSecurityAuditUserSettingAllowed())
+        {
+            return ERROR_ACCESS_DISABLED_BY_POLICY;
+        }
+
+        return SetWslConfigSetting(
+            wslConfig,
+            ConfigSetting::SecurityAudit,
+            defaultConfig.EnableSecurityAudit,
+            wslConfigSetting.BoolValue,
+            wslConfig->Config.EnableSecurityAudit);
     case NestedVirtualizationEnabled:
         return SetWslConfigSetting(
             wslConfig,
@@ -573,5 +589,16 @@ unsigned long SetWslConfigSetting(WslConfig_t wslConfig, WslConfigSetting wslCon
             wslConfig->Config.InstanceIdleTimeout);
     default:
         FAIL_FAST();
+    }
+}
+
+bool IsWslConfigSettingConfigurable(WslConfigEntry wslConfigEntry)
+{
+    switch (wslConfigEntry)
+    {
+    case SecurityAuditEnabled:
+        return wsl::core::Config::IsSecurityAuditUserSettingAllowed();
+    default:
+        return true;
     }
 }

@@ -6,3 +6,4 @@ EXPORTS
     FreeWslConfig
     GetWslConfigSetting
     SetWslConfigSetting
+    IsWslConfigSettingConfigurable

@@ -133,6 +133,17 @@
       </disabledValue>
     </policy>
 
+    <policy name="SecurityAuditUserSettingConfigurable" class="Machine" displayName="$(string.SecurityAuditUserSettingConfigurable)" explainText="$(string.SecurityAuditExplain)" key="Software\Policies\WSL" valueName="AllowSecurityAuditUserSetting">
+      <parentCategory ref="WSL" />
+      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <enabledValue>
+        <decimal value="1" />
+      </enabledValue>
+      <disabledValue>
+        <decimal value="0" />
+      </disabledValue>
+    </policy>
+
     <policy name="AllowDiskMount" class="Machine" displayName="$(string.AllowDiskMount)" explainText="$(string.AllowDiskMountExplain)" key="Software\Policies\WSL" valueName="AllowDiskMount">
       <parentCategory ref="WSL" />
       <supportedOn ref="windows:SUPPORTED_Windows10" />

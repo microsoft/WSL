@@ -259,10 +259,10 @@ namespace {
         });
     }
 
-    void VerifyWslcAuditPolicy(bool processCreation, bool applicationGenerated)
+    void VerifyWslcAuditPolicy(bool processCreation, bool applicationGenerated, std::optional<bool> expectedEnabled = {})
     {
-        const bool enabled = processCreation && applicationGenerated;
-        WithAuditPolicy(processCreation, applicationGenerated, enabled, [&] {
+        const bool enabled = expectedEnabled.value_or(processCreation && applicationGenerated);
+        WithAuditPolicy(processCreation, applicationGenerated, processCreation && applicationGenerated, [&] {
             using namespace wsl::windows::common;
             WSADATA data{};
             VERIFY_ARE_EQUAL(0, WSAStartup(MAKEWORD(2, 2), &data));
@@ -388,6 +388,42 @@ namespace {
             }
         });
     }
+
+    void VerifyWslAuditSetting(bool enabled)
+    {
+        WslConfigChange config(enabled ? L"[general]\nsecurityAudit=true\n" : L"[general]\nsecurityAudit=false\n");
+        WithAuditPolicy(true, true, false, [&] {
+            GUID id{};
+            VERIFY_SUCCEEDED(CoCreateGuid(&id));
+            const auto executable = std::format(
+                L"/tmp/wsl-audit-{}", wsl::shared::string::GuidToString<wchar_t>(id, wsl::shared::string::GuidToStringFlags::None));
+            const auto expected = wsl::shared::string::WideToMultiByte(executable);
+            LxsstuLaunchWslAndCaptureOutput(std::format(L"--exec /bin/sh -c \"cp /bin/true '{}'\"", executable));
+            auto cleanup = wil::scope_exit_log(
+                WI_DIAGNOSTICS_INFO, [&] { LxsstuLaunchWslAndCaptureOutput(std::format(L"--exec /bin/rm -f {}", executable)); });
+            const auto after = LatestSecurityRecord();
+            std::optional<AuditEvent> event;
+            const auto deadline = std::chrono::steady_clock::now() + (enabled ? 60s : 3s);
+            do
+            {
+                LxsstuLaunchWslAndCaptureOutput(std::format(L"--exec {}", executable));
+                std::this_thread::sleep_for(250ms);
+                event = FindAuditEvent(after, [&](const AuditEvent& candidate) {
+                    if (candidate.id != MSG_PROCESS_EXECUTED_DETAILS || candidate.strings.size() != 4)
+                    {
+                        return false;
+                    }
+                    const auto fields = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(candidate.strings[2]));
+                    return fields.contains("executablePath") && fields.at("executablePath") == expected;
+                });
+                if (event)
+                {
+                    break;
+                }
+            } while (std::chrono::steady_clock::now() < deadline);
+            VERIFY_ARE_EQUAL(enabled, event.has_value());
+        });
+    }
 } // namespace
 
 class SecurityAuditTests
@@ -433,6 +469,30 @@ class SecurityAuditTests
     WSLC_TEST_METHOD(WslcApplicationGeneratedPolicyDisabled)
     {
         VerifyWslcAuditPolicy(true, false);
+    }
+
+    WSLC_TEST_METHOD(WslcSecurityAuditSettingDisabled)
+    {
+        WslConfigChange config(L"[general]\nsecurityAudit=false\n");
+        VerifyWslcAuditPolicy(true, true, false);
+    }
+
+    WSLC_TEST_METHOD(WslcSecurityAuditPolicyOverridesDisabledSetting)
+    {
+        const auto policies = wsl::windows::common::registry::OpenKey(HKEY_LOCAL_MACHINE, ROOT_POLICIES_KEY, KEY_CREATE_SUB_KEY, 0);
+        VERIFY_IS_TRUE(!!policies);
+        const auto wslPolicies = wsl::windows::common::registry::CreateKey(policies.get(), L"WSL");
+        VERIFY_IS_TRUE(!!wslPolicies);
+        RegistryKeyChange policy(
+            HKEY_LOCAL_MACHINE, wsl::windows::policies::c_registryKey, wsl::windows::policies::c_allowSecurityAuditUserSetting, DWORD{0});
+        WslConfigChange config(L"[general]\nsecurityAudit=false\n");
+        VerifyWslcAuditPolicy(true, true, true);
+    }
+
+    WSL2_TEST_METHOD(SecurityAuditSettingControlsWsl)
+    {
+        VerifyWslAuditSetting(false);
+        VerifyWslAuditSetting(true);
     }
 
     TEST_METHOD(FormatProcessCreationIncludesAttribution)

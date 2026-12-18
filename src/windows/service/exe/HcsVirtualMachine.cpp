@@ -452,7 +452,11 @@ try
     try
     {
         auditCategories = securityaudit::QueryEnabledCategories();
-        if (auditCategories != LxSecurityAuditNone)
+        if (auditCategories != LxSecurityAuditNone && !wsl::core::Config::ReadSecurityAuditSetting(m_userToken.get()))
+        {
+            auditCategories = LxSecurityAuditNone;
+        }
+        if ((auditCategories & LxSecurityAuditProcessExecution) != 0)
         {
             includeCommandLine = securityaudit::IncludeProcessCommandLine();
         }
