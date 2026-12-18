@@ -268,7 +268,7 @@ private:
 
     _Requires_lock_held_(m_guestDeviceLock)
     std::pair<std::wstring, std::wstring> AddKernelVirtioFsShare(
-        bool Admin, std::wstring_view Path, PCWSTR Options, std::string_view Ranges, _Out_ std::shared_ptr<KernelVirtioFsShare>& MountLease);
+        bool Admin, std::wstring_view Path, PCWSTR Options, _Out_ std::shared_ptr<KernelVirtioFsShare>& MountLease);
 
     static std::string s_GetMountTargetName(_In_ PCWSTR Disk, _In_opt_ PCWSTR Name, _In_ int PartitionIndex);
 
@@ -283,7 +283,6 @@ private:
     struct KernelVirtioFsShare
     {
         std::wstring Tag;
-        std::string RamMap;
         wil::unique_hfile Provision;
         bool Retiring = false;
     };

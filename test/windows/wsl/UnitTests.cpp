@@ -2349,6 +2349,25 @@ Usage:
         }
     }
 
+    WSL2_TEST_METHOD(KernelVirtioFsPool)
+    {
+        using wsl::windows::common::helpers::IsKernelVirtioFsPoolSupported;
+        constexpr UINT64 c_memory = 8 * _1GB;
+        constexpr UINT64 c_base = 128 * _1MB;
+        constexpr UINT64 c_size = 64 * _1MB;
+        VERIFY_IS_TRUE(IsKernelVirtioFsPoolSupported(c_base, c_size, c_memory));
+        VERIFY_IS_TRUE(IsKernelVirtioFsPoolSupported(16 * _1MB, 16 * _1MB, c_memory));
+        VERIFY_IS_TRUE(IsKernelVirtioFsPoolSupported(4 * _1GB - c_size, c_size, c_memory));
+        VERIFY_IS_FALSE(IsKernelVirtioFsPoolSupported(0, c_size, c_memory));
+        VERIFY_IS_FALSE(IsKernelVirtioFsPoolSupported(c_base, 0, c_memory));
+        VERIFY_IS_FALSE(IsKernelVirtioFsPoolSupported(c_base + 1, c_size, c_memory));
+        VERIFY_IS_FALSE(IsKernelVirtioFsPoolSupported(c_base, c_size - 1, c_memory));
+        VERIFY_IS_FALSE(IsKernelVirtioFsPoolSupported(c_base, 512 * _1MB, c_memory));
+        VERIFY_IS_FALSE(IsKernelVirtioFsPoolSupported(c_base, c_size, c_size));
+        VERIFY_IS_FALSE(IsKernelVirtioFsPoolSupported(_1GB - _1MB, c_size, c_memory));
+        VERIFY_IS_FALSE(IsKernelVirtioFsPoolSupported(UINT64_MAX - 4095, c_size, c_memory));
+    }
+
     WSL2_TEST_METHOD(Warnings)
     {
         WslConfigChange configChange(LxssGenerateTestConfig());

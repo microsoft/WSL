@@ -15,7 +15,6 @@ Abstract:
 #include "precomp.h"
 #include "WslCoreVm.h"
 #include <charconv>
-#include <limits>
 #ifdef WSL_HAS_KERNEL_VIRTIOFS_CONTRACT
 #include <VirtioFsHostBackendIoctl.h>
 #endif
@@ -487,10 +486,15 @@ void WslCoreVm::Initialize(const GUID& VmId, const wil::shared_handle& UserToken
         ReadGuestCapabilities();
     }
 
-    // Cache the effective swiotlb configuration. The kernel picks a valid GPA, allocates the pool,
-    // and publishes the actual (base, size) via sysfs. Only warn when swiotlb was actually
-    // requested via the kernel command line; otherwise the kernel correctly doesn't allocate.
-    if (m_hvPciSwiotlbBase != 0 && m_hvPciSwiotlbSize != 0)
+    // Select the backend before creating any DrvFs devices or advertising it to init.
+    // The guest reports the actual DMA pool, which can differ from the requested size.
+    if (m_vmConfig.EnableKernelVirtioFs &&
+        !helpers::IsKernelVirtioFsPoolSupported(m_hvPciSwiotlbBase, m_hvPciSwiotlbSize, m_vmConfig.MemorySizeBytes))
+    {
+        m_vmConfig.EnableKernelVirtioFs = false;
+        EMIT_USER_WARNING(wsl::shared::Localization::MessageKernelVirtioFsPoolUnavailable());
+    }
+    else if (m_hvPciSwiotlbBase != 0 && m_hvPciSwiotlbSize != 0)
     {
         m_guestDeviceManager->SetSwiotlb(m_hvPciSwiotlbBase, m_hvPciSwiotlbSize);
     }
@@ -2921,7 +2925,7 @@ void WslCoreVm::ReclaimKernelVirtioFsShares()
 }
 
 std::pair<std::wstring, std::wstring> WslCoreVm::AddKernelVirtioFsShare(
-    bool Admin, std::wstring_view Path, PCWSTR Options, std::string_view Ranges, _Out_ std::shared_ptr<KernelVirtioFsShare>& MountLease)
+    bool Admin, std::wstring_view Path, PCWSTR Options, _Out_ std::shared_ptr<KernelVirtioFsShare>& MountLease)
 {
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
         (Path.size() != 2 && Path.size() != 3) || Path[1] != L':' ||
@@ -2946,49 +2950,15 @@ std::pair<std::wstring, std::wstring> WslCoreVm::AddKernelVirtioFsShare(
     const HANDLE userToken = Admin ? m_adminDrvfsToken.get() : m_drvfsToken.get();
     THROW_HR_IF(E_ACCESSDENIED, !userToken || Admin != wsl::windows::common::security::IsTokenElevated(userToken));
 
-    constexpr std::size_t maxRanges = LX_INIT_KERNEL_VIRTIOFS_MAX_APERTURE_RANGES;
-    constexpr std::uint64_t pageSize = 4096;
-    constexpr std::uint64_t apertureBoundary = 1ull << 30;
-    THROW_HR_IF_MSG(E_INVALIDARG, Ranges.empty() || Ranges.size() > maxRanges * 34, "Invalid kernel virtio-fs RAM map.");
-
     GUID instanceId{};
     THROW_IF_FAILED(CoCreateGuid(&instanceId));
     const auto instanceString = wsl::shared::string::GuidToString<wchar_t>(instanceId, wsl::shared::string::GuidToStringFlags::None);
     const auto tagUtf8 = wsl::shared::string::WideToMultiByte(instanceString);
-    std::vector<std::string> configuration{"tag=" + tagUtf8, "share-ticket={" + tagUtf8 + "}"};
-    const auto maxConfigurationSize = configuration.size() + maxRanges;
-    std::uint64_t previousEnd = 0;
-    std::uint64_t total = 0;
-    auto remaining = Ranges;
-    while (!remaining.empty())
-    {
-        const auto separator = remaining.find(';');
-        const auto entry = remaining.substr(0, separator);
-        const auto comma = entry.find(',');
-        THROW_HR_IF(E_INVALIDARG, comma == std::string_view::npos || configuration.size() == maxConfigurationSize);
 
-        const auto middle = entry.data() + comma;
-        const auto end = entry.data() + entry.size();
-        std::uint64_t base = 0;
-        std::uint64_t length = 0;
-        const auto parsedBase = std::from_chars(entry.data(), middle, base, 16);
-        const auto parsedLength = std::from_chars(middle + 1, end, length, 16);
-        THROW_HR_IF_MSG(
-            E_INVALIDARG,
-            parsedBase.ec != std::errc{} || parsedBase.ptr != middle || parsedLength.ec != std::errc{} || parsedLength.ptr != end ||
-                base < previousEnd || base % pageSize != 0 || length == 0 || length % pageSize != 0 ||
-                length > apertureBoundary - (base % apertureBoundary) || length > std::numeric_limits<std::uint64_t>::max() - base ||
-                length > m_vmConfig.MemorySizeBytes - total,
-            "Invalid kernel virtio-fs aperture range.");
-        previousEnd = base + length;
-        total += length;
-        configuration.emplace_back(std::format("gparange=0x{:x},0x{:x}", base, length));
-        if (separator == std::string_view::npos)
-        {
-            break;
-        }
-        remaining.remove_prefix(separator + 1);
-    }
+    // VID locks each aperture until teardown. All shares use the same hv_pci SWIOTLB pool;
+    // the transport maps the virtqueue rings separately.
+    const std::vector<std::string> configuration{
+        "tag=" + tagUtf8, "share-ticket={" + tagUtf8 + "}", std::format("gparange=0x{:x},0x{:x}", m_hvPciSwiotlbBase, m_hvPciSwiotlbSize)};
 
     auto readOption = [&](PCWSTR name, int base) {
         const auto option = key.Options.find(name);
@@ -3060,7 +3030,7 @@ std::pair<std::wstring, std::wstring> WslCoreVm::AddKernelVirtioFsShare(
         {"Settings",
          {{"EmulatorId", "d9e22675-bcc0-4452-8072-2ff5d2c3cbd4"}, {"HostingModel", "Internal"}, {"Configuration", configuration}}}};
     const auto [entry, inserted] = m_kernelVirtioFsShares.emplace(
-        std::move(key), std::make_shared<KernelVirtioFsShare>(KernelVirtioFsShare{instanceString, std::string(Ranges), std::move(broker)}));
+        std::move(key), std::make_shared<KernelVirtioFsShare>(KernelVirtioFsShare{instanceString, std::move(broker)}));
     THROW_HR_IF(E_UNEXPECTED, !inserted);
     auto removeOnFailure = wil::scope_exit([&] { m_kernelVirtioFsShares.erase(entry); });
     wsl::windows::common::hcs::ModifyComputeSystem(m_system.get(), wsl::shared::string::MultiByteToWide(settings.dump()).c_str());
@@ -3075,8 +3045,7 @@ void WslCoreVm::ReclaimKernelVirtioFsShares()
     THROW_HR(E_NOTIMPL);
 }
 
-std::pair<std::wstring, std::wstring> WslCoreVm::AddKernelVirtioFsShare(
-    bool, std::wstring_view, PCWSTR, std::string_view, _Out_ std::shared_ptr<KernelVirtioFsShare>&)
+std::pair<std::wstring, std::wstring> WslCoreVm::AddKernelVirtioFsShare(bool, std::wstring_view, PCWSTR, _Out_ std::shared_ptr<KernelVirtioFsShare>&)
 {
     THROW_HR(E_NOTIMPL);
 }
@@ -3121,9 +3090,8 @@ std::vector<char> WslCoreVm::ProcessVirtioFsRequest(
             THROW_HR_IF(E_UNEXPECTED, !addShare);
             const auto path = wsl::shared::string::MultiByteToWide(wsl::shared::string::FromSpan(Request, addShare->PathOffset));
             const auto options = wsl::shared::string::MultiByteToWide(wsl::shared::string::FromSpan(Request, addShare->OptionsOffset));
-            const auto ranges = wsl::shared::string::FromSpan(Request, addShare->RamMapOffset);
             const auto guestDeviceLock = m_guestDeviceLock.lock_exclusive();
-            std::tie(tag, source) = AddKernelVirtioFsShare(addShare->Admin, path, options.c_str(), ranges, MountLease);
+            std::tie(tag, source) = AddKernelVirtioFsShare(addShare->Admin, path, options.c_str(), MountLease);
         });
         return buildResponse(tag, L"", source, result);
     }
@@ -3168,9 +3136,9 @@ std::vector<char> WslCoreVm::ProcessVirtioFsRequest(
                 });
                 THROW_HR_IF(E_INVALIDARG, found == m_kernelVirtioFsShares.end());
                 const auto options = found->first.OptionsString();
-                const auto originalShare = found->second;
-                std::tie(newTag, source) = AddKernelVirtioFsShare(
-                    remountShare->Admin, found->first.Path, options.c_str(), originalShare->RamMap, MountLease);
+                // Keep the source share alive while provisioning can retire idle shares.
+                [[maybe_unused]] const auto originalShare = found->second;
+                std::tie(newTag, source) = AddKernelVirtioFsShare(remountShare->Admin, found->first.Path, options.c_str(), MountLease);
                 return;
             }
             const auto foundShare = FindVirtioFsShare(tagWide.c_str(), !remountShare->Admin);

@@ -211,4 +211,6 @@ void AppendCommonKernelCommandLine(_Inout_ std::wstring& kernelCmdLine, _In_ int
 
 UINT64 ComputeDefaultSwiotlbConfig(_In_ UINT64 memoryBytes);
 
+[[nodiscard]] bool IsKernelVirtioFsPoolSupported(UINT64 base, UINT64 size, UINT64 memoryBytes) noexcept;
+
 } // namespace wsl::windows::common::helpers

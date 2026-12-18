@@ -41,6 +41,12 @@ backend. This requires the matching Windows driver and emulator, and a WSL
 build configured with `WSL_VIRTIOFS_CONTRACT_DIR` pointing to the directory
 containing `VirtioFsHostBackendIoctl.h`.
 
+At VM startup, WSL uses the DMA pool that the guest's Hyper-V PCI driver
+reports through `swiotlb_base` and `swiotlb_size`. The kernel backend shares
+one mapping of that pool across drives. Virtqueue rings are mapped separately.
+If the guest reports no usable pool, WSL warns and selects user-mode VirtioFS
+for this VM before mounting drives. It does not map all guest RAM.
+
 WSL opens each eligible local NTFS or ReFS drive root under the selected
 normal or elevated Windows user's token and provisions a separate share.
 The backend checks the VM account before binding that authorization to
@@ -55,7 +61,7 @@ WSL can reclaim a share after its last mount closes, once no other mount
 is in progress. A drive with an active mount keeps its share.
 
 The mount passes driver options such as `metadata`, ownership and permission
-masks, and `ro` independently from the guest memory map. Buffered writes,
+masks, and `ro`. Buffered writes,
 shared mappings, and directory enumeration execute against Windows backing
 handles. Cached lookups do not block non-empty directory renames; Windows can
 still refuse a move while a descendant is held open by name. An attach or

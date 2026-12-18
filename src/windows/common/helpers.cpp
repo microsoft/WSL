@@ -822,3 +822,15 @@ UINT64 wsl::windows::common::helpers::ComputeDefaultSwiotlbConfig(_In_ UINT64 me
 
     return c_swiotlbSize;
 }
+
+bool wsl::windows::common::helpers::IsKernelVirtioFsPoolSupported(UINT64 base, UINT64 size, UINT64 memoryBytes) noexcept
+{
+    // hv_pci allocates its pool below 4 GiB. A FlexIO aperture must fit one backing block,
+    // and a virtio-fs descriptor cannot span two apertures.
+    constexpr UINT64 c_dmaLimit = 4 * _1GB;
+    constexpr UINT64 c_blockSize = _1GB;
+    constexpr UINT64 c_pageSize = 4 * _1KB;
+    constexpr UINT64 c_maxPoolSize = 256 * _1MB;
+    return base != 0 && base < c_dmaLimit && base % c_pageSize == 0 && size != 0 && size % c_pageSize == 0 &&
+           size <= c_maxPoolSize && size < memoryBytes && size <= c_blockSize - (base % c_blockSize);
+}

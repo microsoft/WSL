@@ -24,12 +24,9 @@ Abstract:
 #include "drvfs.h"
 #include "config.h"
 #include "message.h"
-#include <algorithm>
 #include <cassert>
-#include <charconv>
 #include <filesystem>
 #include <fstream>
-#include <limits>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -54,65 +51,6 @@ constexpr auto c_drvfsMountTimeout = std::chrono::seconds{2};
 constexpr auto c_kernelVirtioFsMountTimeout = std::chrono::seconds{10};
 
 int MountFilesystem(const char* FsType, const char* Source, const char* Target, const char* Options, int* ExitCode = nullptr);
-
-static std::optional<std::string> ReadKernelVirtioFsRamMap()
-{
-    constexpr std::string_view suffix = " : System RAM";
-    constexpr std::uint64_t pageSize = 4096;
-    constexpr std::uint64_t apertureBoundary = 1ull << 30;
-    constexpr std::size_t maxRanges = LX_INIT_KERNEL_VIRTIOFS_MAX_APERTURE_RANGES;
-    std::ifstream input{"/proc/iomem"};
-    std::string line;
-    std::string result;
-    std::size_t count = 0;
-    std::uint64_t previousEnd = 0;
-    while (std::getline(input, line))
-    {
-        std::string_view range{line};
-        if (range.starts_with(' ') || !range.ends_with(suffix))
-        {
-            continue;
-        }
-
-        range.remove_suffix(suffix.size());
-        const auto separator = range.find('-');
-        if (separator == std::string_view::npos)
-        {
-            return std::nullopt;
-        }
-        const auto middle = range.data() + separator;
-        const auto end = range.data() + range.size();
-        std::uint64_t base = 0;
-        std::uint64_t last = 0;
-        const auto parsedBase = std::from_chars(range.data(), middle, base, 16);
-        const auto parsedLast = std::from_chars(middle + 1, end, last, 16);
-        if (parsedBase.ec != std::errc{} || parsedBase.ptr != middle || parsedLast.ec != std::errc{} || parsedLast.ptr != end ||
-            base < previousEnd || base >= last || last == std::numeric_limits<std::uint64_t>::max() || base % pageSize != 0 ||
-            (last + 1) % pageSize != 0)
-        {
-            return std::nullopt;
-        }
-
-        previousEnd = last + 1;
-        // A Linux RAM entry can span Hyper-V backing blocks. Keep apertures within aligned 1 GiB intervals.
-        while (base < previousEnd)
-        {
-            if (count++ == maxRanges)
-            {
-                return std::nullopt;
-            }
-            const auto length = std::min(previousEnd - base, apertureBoundary - (base % apertureBoundary));
-            if (!result.empty())
-            {
-                result += ';';
-            }
-            result += std::format("{:x},{:x}", base, length);
-            base += length;
-        }
-    }
-
-    return input.bad() || result.empty() ? std::nullopt : std::make_optional(std::move(result));
-}
 
 int MountWithRetry(
     const char* Source,
@@ -875,20 +813,9 @@ try
     //
 
     const bool useKernelVirtioFs = WSL_USE_KERNEL_VIRTIO_FS();
-    std::optional<std::string> ramMap;
-    if (useKernelVirtioFs)
+    if (useKernelVirtioFs && Config.VirtioFsMetadataTtlMs != 0)
     {
-        if (Config.VirtioFsMetadataTtlMs != 0)
-        {
-            Plan9Options += ";virtiofs_attr_timeout_ms=" + std::to_string(Config.VirtioFsMetadataTtlMs);
-        }
-        ramMap = ReadKernelVirtioFsRamMap();
-        if (!ramMap)
-        {
-            LOG_WARNING("A complete kernel virtio-fs RAM map is unavailable");
-            errno = EINVAL;
-            return -1;
-        }
+        Plan9Options += ";virtiofs_attr_timeout_ms=" + std::to_string(Config.VirtioFsMetadataTtlMs);
     }
 
     wsl::shared::SocketChannel Channel{UtilConnectVsock(LX_INIT_UTILITY_VM_VIRTIOFS_PORT, true), "VirtoFs"};
@@ -899,13 +826,12 @@ try
 
     gsl::span<gsl::byte> ResponseSpan;
     const auto& Response = [&]() -> const LX_INIT_ADD_VIRTIOFS_SHARE_RESPONSE_MESSAGE& {
-        if (ramMap)
+        if (useKernelVirtioFs)
         {
             wsl::shared::MessageWriter<LX_INIT_ADD_KERNEL_VIRTIOFS_SHARE_MESSAGE> request(LxInitMessageAddKernelVirtioFsDevice);
             request->Admin = Admin.value();
             request.WriteString(request->PathOffset, Source);
             request.WriteString(request->OptionsOffset, Plan9Options);
-            request.WriteString(request->RamMapOffset, *ramMap);
             return Channel.Transaction<LX_INIT_ADD_KERNEL_VIRTIOFS_SHARE_MESSAGE>(request.Span(), &ResponseSpan);
         }
 

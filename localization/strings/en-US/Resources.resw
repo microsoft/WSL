@@ -1177,6 +1177,10 @@ Attempting web download...</value>
     <value>The running kernel is missing a patch that significantly improves virtio device performance. Update to a more recent WSL kernel to enable this optimization.</value>
     <comment>{Locked="virtio"}</comment>
   </data>
+  <data name="MessageKernelVirtioFsPoolUnavailable" xml:space="preserve">
+    <value>The guest did not report a usable DMA buffer for kernel VirtioFS. WSL will use user-mode VirtioFS for this virtual machine.</value>
+    <comment>{Locked="DMA"}{Locked="VirtioFS"}{Locked="WSL"}</comment>
+  </data>
   <data name="MessageInstallationCorrupted" xml:space="preserve">
     <value>WSL installation appears to be corrupted (Error code: {}).
 Press any key to repair WSL, or CTRL-C to cancel.

@@ -1242,9 +1242,6 @@ typedef struct _LX_INIT_ADD_VIRTIOFS_SHARE_MESSAGE
     PRETTY_PRINT(FIELD(Header), FIELD(Admin), STRING_FIELD(PathOffset), STRING_FIELD(OptionsOffset));
 } LX_INIT_ADD_VIRTIOFS_SHARE_MESSAGE, *PLX_INIT_ADD_VIRTIOFS_SHARE_MESSAGE;
 
-// Keep in sync with the Windows backend's extended queue registration limit.
-#define LX_INIT_KERNEL_VIRTIOFS_MAX_APERTURE_RANGES 32768u
-
 typedef struct _LX_INIT_ADD_KERNEL_VIRTIOFS_SHARE_MESSAGE
 {
     static inline auto Type = LxInitMessageAddKernelVirtioFsDevice;
@@ -1254,10 +1251,9 @@ typedef struct _LX_INIT_ADD_KERNEL_VIRTIOFS_SHARE_MESSAGE
     bool Admin;
     unsigned int PathOffset;
     unsigned int OptionsOffset;
-    unsigned int RamMapOffset;
     char Buffer[];
 
-    PRETTY_PRINT(FIELD(Header), FIELD(Admin), STRING_FIELD(PathOffset), STRING_FIELD(OptionsOffset), STRING_FIELD(RamMapOffset));
+    PRETTY_PRINT(FIELD(Header), FIELD(Admin), STRING_FIELD(PathOffset), STRING_FIELD(OptionsOffset));
 } LX_INIT_ADD_KERNEL_VIRTIOFS_SHARE_MESSAGE;
 
 typedef struct _LX_INIT_REMOUNT_VIRTIOFS_SHARE_MESSAGE
