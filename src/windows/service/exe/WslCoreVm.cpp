@@ -2386,12 +2386,15 @@ try
 {
     auto self = wil::run_as_self();
     securityaudit::EventSource source;
-    const auto hostDeviceId = securityaudit::GetHostDeviceId();
-    const auto wslDeviceId = wsl::shared::string::GuidToString<char>(m_runtimeId);
+    securityaudit::AuditAttribution baseAttribution{
+        securityaudit::GetHostDeviceId(), wsl::shared::string::GuidToString<char>(m_runtimeId)};
+    securityaudit::QueuedEventWriter writer{[&](gsl::span<gsl::byte> eventBytes, const securityaudit::AuditAttribution& attribution) {
+        baseAttribution.DistroId = attribution.DistroId;
+        baseAttribution.DistroName = attribution.DistroName;
+        securityaudit::ReportEvent(source, eventBytes, categories, includeCommandLine, &baseAttribution);
+    }};
     const auto buildAttribution = [&](uint32_t pidNamespace) {
         securityaudit::AuditAttribution attribution;
-        attribution.HostDeviceId = hostDeviceId;
-        attribution.WslDeviceId = wslDeviceId;
         if (pidNamespace != 0)
         {
             auto lock = m_auditDistributionLock.lock_shared();
@@ -2409,8 +2412,12 @@ try
     {
         gsl::span<gsl::byte> bytes;
         (void)channel.ReceiveMessage<MESSAGE_HEADER>(&bytes);
-        const auto attribution = buildAttribution(securityaudit::GetAuditEventContext(bytes).PidNamespace);
-        securityaudit::ReportEvent(source, bytes, categories, includeCommandLine, &attribution);
+        auto attribution = buildAttribution(securityaudit::GetAuditEventContext(bytes).PidNamespace);
+        writer.Enqueue(bytes, std::move(attribution));
+        if (FAILED(writer.FatalError()))
+        {
+            return;
+        }
     }
 }
 catch (...)
