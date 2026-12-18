@@ -4,6 +4,17 @@
     "registrations": [
         {
             "component": {
+                "type": "other",
+                "other": {
+                    "name": "libarchive",
+                    "version": "3.8.11",
+                    "downloadUrl": "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.gz",
+                    "hash": "sha256:900fe9fc7237c2b04f090f3c3648de8fe597525771f5035016537ce2d667d12b"
+                }
+            }
+        },
+        {
+            "component": {
                 "type": "git",
                 "git": {
                     "repositoryUrl": "https://github.com/llvm/llvm-project",

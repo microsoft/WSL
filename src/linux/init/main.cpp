@@ -2588,8 +2588,9 @@ void ProcessImportExportMessage(gsl::span<gsl::byte> Buffer, wsl::shared::Socket
         return;
     }
 
+    wil::unique_fd RootfsFd;
     Result = -1;
-    auto ReportStatus = wil::scope_exit([&Channel, &Result, MessageType = Message->Header.MessageType]() {
+    auto ReportStatus = wil::scope_exit([&Channel, &Result, &RootfsFd, MessageType = Message->Header.MessageType]() {
         wsl::shared::MessageWriter<LX_MINI_INIT_IMPORT_RESULT> message;
 
         if (MessageType != LxMiniInitMessageExport && Result == 0)
@@ -2597,7 +2598,13 @@ void ProcessImportExportMessage(gsl::span<gsl::byte> Buffer, wsl::shared::Socket
             PostProcessImportedDistribution(message, DISTRO_PATH);
         }
 
-        sync();
+        if (RootfsFd && TEMP_FAILURE_RETRY(syncfs(RootfsFd.get())) < 0)
+        {
+            LOG_ERROR("syncfs({}) failed, {}", DISTRO_PATH, errno);
+            Result = -1;
+        }
+
+        RootfsFd.reset();
 
         if (umount(DISTRO_PATH) < 0)
         {
@@ -2618,6 +2625,10 @@ void ProcessImportExportMessage(gsl::span<gsl::byte> Buffer, wsl::shared::Socket
             Channel.SendMessage<LX_MINI_INIT_IMPORT_RESULT>(message.Span());
         }
     });
+
+    // Open before extraction so syncfs observes writeback errors from the entire import.
+    RootfsFd.reset(open(DISTRO_PATH, O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    THROW_LAST_ERROR_IF(!RootfsFd);
 
     wil::unique_fd DataSocket{UtilAcceptVsock(ListenSocket.get(), ListenAddress, SESSION_LEADER_ACCEPT_TIMEOUT_MS)};
     THROW_LAST_ERROR_IF(!DataSocket);
