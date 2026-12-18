@@ -502,33 +502,25 @@ void SetExtendedAttributes(_In_ PCWSTR Path, _In_ ULONG Mode, _In_ ULONG Uid, _I
 } // namespace
 
 wsl::windows::common::filesystem::TempFile::TempFile(
-    _In_ DWORD DesiredAccess, _In_ DWORD ShareMode, _In_ DWORD CreationDisposition, _In_ TempFileFlags Flags, _In_opt_ std::wstring_view Extension) :
+    _In_ DWORD DesiredAccess, _In_ DWORD ShareMode, _In_ DWORD CreationDisposition, _In_ TempFileFlags Flags, _In_ std::optional<std::wstring_view> Extension) :
     TempFile(GetTempFilename(Extension), DesiredAccess, ShareMode, CreationDisposition, Flags)
 {
 }
 
 wsl::windows::common::filesystem::TempFile::TempFile(
-    std::filesystem::path path, DWORD desiredAccess, DWORD shareMode, DWORD creationDisposition, TempFileFlags flags) :
+    std::filesystem::path path, DWORD desiredAccess, DWORD shareMode, DWORD creationDisposition, TempFileFlags flags, _In_opt_ PSECURITY_DESCRIPTOR securityDescriptor) :
     Path(std::move(path)), Flags(flags)
 {
-    LPSECURITY_ATTRIBUTES SecurityAttributes{};
-    SECURITY_ATTRIBUTES Attributes = {sizeof(SECURITY_ATTRIBUTES), nullptr, true};
-    if (WI_IsFlagSet(Flags, TempFileFlags::InheritHandle))
-    {
-        SecurityAttributes = &Attributes;
-    }
+    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), securityDescriptor, WI_IsFlagSet(Flags, TempFileFlags::InheritHandle)};
 
     DWORD FlagsAndAttributes = FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_OPEN_REPARSE_POINT;
     WI_SetFlagIf(FlagsAndAttributes, FILE_FLAG_DELETE_ON_CLOSE, WI_IsFlagSet(Flags, TempFileFlags::DeleteOnClose));
-    Handle.reset(CreateFileW(Path.c_str(), desiredAccess, shareMode, SecurityAttributes, creationDisposition, FlagsAndAttributes, nullptr));
+    Handle.reset(CreateFileW(Path.c_str(), desiredAccess, shareMode, &attributes, creationDisposition, FlagsAndAttributes, nullptr));
     THROW_LAST_ERROR_IF(!Handle);
 }
 
 wsl::windows::common::filesystem::TempFile wsl::windows::common::filesystem::TempFile::CreateProtected(const std::filesystem::path& path)
 {
-    TempFile file(path, GENERIC_WRITE | WRITE_DAC | WRITE_OWNER, 0, CREATE_ALWAYS, TempFileFlags::None);
-
-    // Replace the owner and DACL even if CREATE_ALWAYS reopened an existing file.
     const auto tokenUser = wil::get_token_information<TOKEN_USER>(GetCurrentThreadEffectiveToken());
 
     wil::unique_hlocal_string userSid;
@@ -539,6 +531,9 @@ wsl::windows::common::filesystem::TempFile wsl::windows::common::filesystem::Tem
     wil::unique_hlocal_security_descriptor descriptor;
     THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr));
 
+    TempFile file(path, GENERIC_WRITE | WRITE_DAC | WRITE_OWNER, 0, CREATE_ALWAYS, TempFileFlags::None, descriptor.get());
+
+    // CREATE_ALWAYS ignores the supplied security descriptor when reopening an existing file.
     THROW_IF_WIN32_BOOL_FALSE(SetKernelObjectSecurity(
         file.Handle.get(),
         OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
@@ -941,7 +936,7 @@ std::filesystem::path wsl::windows::common::filesystem::GetKnownFolderPath(const
     return std::filesystem::path(path.get());
 }
 
-std::filesystem::path wsl::windows::common::filesystem::GetTempFilename(std::wstring_view extension)
+std::filesystem::path wsl::windows::common::filesystem::GetTempFilename(std::optional<std::wstring_view> extension)
 {
     WCHAR Path[MAX_PATH + 1];
     std::wstring File(MAX_PATH + 1, L'\0');
@@ -949,9 +944,9 @@ std::filesystem::path wsl::windows::common::filesystem::GetTempFilename(std::wst
     THROW_LAST_ERROR_IF(GetTempFileNameW(Path, L"lx", 0, File.data()) == 0);
     File.resize(wcsnlen(File.c_str(), File.size()));
     std::filesystem::path result(std::move(File));
-    if (!extension.empty())
+    if (extension && !extension->empty())
     {
-        result.replace_extension(extension);
+        result.replace_extension(*extension);
     }
 
     return result;
