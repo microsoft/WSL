@@ -144,8 +144,8 @@
     <value>Podsystem Windows dla systemu Linux umożliwia deweloperom uruchamianie środowiska GNU/Linux — a w tym większości narzędzi wiersza polecenia, narzędzi i aplikacji — bezpośrednio w systemie Windows, bez modyfikacji, bez obciążenia tradycyjnej maszyny wirtualnej lub konfiguracji uruchomienia jednego z kilku systemów operacyjnych.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Nie można odłączyć dysku: {}. Aby uzyskać więcej szczegółów, uruchom polecenie "dmesg" wewnątrz podsystemu WSL2.
-Aby wymusić zatrzymanie i odłączenie dysku w podsystemie WSL2, uruchom polecenie "wsl.exe {}".</value>
+    <value>Nie można odłączyć dysku: błąd systemu Linux {}. Aby uzyskać więcej informacji, uruchom polecenie "dmesg" w podsystemie WSL2.
+Aby wymusić zatrzymanie i odłączenie dysku przez podsystem WSL2, uruchom polecenie "wsl.exe {}".</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,7 +171,7 @@ Aby odinstalować i odłączyć dysk, uruchom polecenie „wsl.exe {} {}”.</va
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Dysk został dołączony, ale nie można go zainstalować: {}.
+    <value>Dysk został podłączony, ale nie udało się go zamontować: błąd systemu Linux {}.
 Aby uzyskać więcej szczegółów, uruchom polecenie „dmesg” w podsystemie WSL2.
 Aby odłączyć dysk, uruchom polecenie „wsl.exe {} {}”.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
@@ -911,6 +911,14 @@ Więcej informacji na temat Admin Protection można znaleźć na stronie https:/
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>Nie można utworzyć sieci wirtualnej z zakresem adresów: „{}”. Utworzono nową sieć z zakresem: „{}”, {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>Zapisane ustawienia sieci NAT WSL (zakres: '{}', brama: '{}') są nieprawidłowe. WSL spróbuje wybrać nowy zakres sieci.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Zapisany adres IP NAT WSL '{}' jest nieprawidłowy dla zapisanego zakresu sieci '{}'. WSL spróbuje przypisać nowy adres.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">

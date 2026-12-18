@@ -144,8 +144,8 @@
     <value>Windows Subsystem for Linux 使开发人员可以直接在 Windows 上运行未经修改的 GNU/Linux 环境 -- 包括大多数命令行工具、实用工具和应用程序 -- 而无需传统虚拟机或双引导设置的开销。</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>磁盘分离失败： {}。有关详细信息，请在 WSL2 内运行 “dmesg”。
-若要强制 WSL2 停止并分离磁盘，请运行“wsl.exe {}”。</value>
+    <value>磁盘分离失败: Linux 错误 {}。如需更多详细信息，请在 WSL2 中运行 "dmesg"。
+若要强制 WSL2 停止并分离磁盘，请运行 "wsl.exe {}"。</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,9 +171,9 @@
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>已连接磁盘，但装载失败: {}。
-有关更多详细信息，请在 WSL2 中运行“dmesg”。
-若要分离磁盘，请运行“wsl.exe {} {}”。</value>
+    <value>磁盘已附加但装载失败: Linux 错误 {}。
+如需更多详细信息，请在 WSL2 中运行 "dmesg"。
+若要分离磁盘，请运行 "wsl.exe {} {}"。</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -911,6 +911,14 @@ Windows 版本: {}</value>
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>无法创建地址范围为“{}”的虚拟网络，已创建具有以下范围的新网络:“{}”，{}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>保存 (范围“{}”、网关“{}”) 的 WSL NAT 网络设置无效。WSL 将尝试选择新的网络范围。</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>保存的 WSL NAT IP 地址“{}”对于保存的网络范围“{}”无效。WSL 将尝试分配新地址。</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">

@@ -144,7 +144,7 @@
     <value>A Linuxos Windows-alrendszer lehetővé teszi, hogy a fejlesztők GNU/Linux környezetet futtassanak -- beleértve a legáltalánosabb parancssori eszközöket, segédprogramokat és alkalmazásokat -- közvetlenül a Windowsban, módosítások nélkül, a hagyományos virtuális gépek vagy kettős rendszerindítási beállítások okozta többletterhelés nélkül.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Nem sikerült leválasztani a lemezt: {}. További részletekért futtassa a dmesg parancsot a WSL2-ben.
+    <value>Nem sikerült leválasztani a lemezt: Linux-hiba {}. További részletekért futtassa a dmesg parancsot a WSL2-ben.
 A WSL2 leállításának és leválasztásának kényszerítéséhez futtassa a wsl.exe {} parancsot.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
@@ -171,9 +171,9 @@ A lemez csatlakoztatásának bontásához és leválasztásához futtassa a 'wsl
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>A lemez csatlakoztatva van, de nem sikerült csatlakoztatni: {}.
-További részletekért futtassa a "dmesg" parancsot a WSL2-ben.
-A lemez leválasztásához futtassa a wsl.exe {} {} parancsot.</value>
+    <value>A lemezt csatolták, de nem sikerült csatolni: Linux-hiba {}.
+További részletekért futtassa a „dmesg” parancsot a WSL2-ben.
+A lemez leválasztásához futtassa a „wsl.exe {} {}” parancsot.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -911,6 +911,14 @@ A Admin Protection kapcsolatos további információért látogasson el a https:
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>Nem sikerült létrehozni a(z) {} címtartományú virtuális hálózatot, új hálózat létrehozva a következő tartománnyal: {}, {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>A mentett WSL NAT-hálózati beállítások (tartomány: „{}”, átjáró: „{}”) érvénytelenek. A WSL megpróbál új hálózati tartományt választani.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>A mentett WSL NAT IP-címe („{}”) érvénytelen a mentett hálózati tartományhoz („{}”). A WSL megpróbál új címet hozzárendelni.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">

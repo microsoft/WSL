@@ -2493,6 +2493,12 @@ void WSLCContainerImpl::Exec(const WSLCProcessOptions* Options, const WSLCProces
 
     THROW_HR_WITH_USER_ERROR_IF(WSLC_E_CONTAINER_NOT_RUNNING, Localization::MessageWslcContainerNotRunning(m_id), m_state != WslcContainerStateRunning);
 
+    const bool detach = StartOptions != nullptr && StartOptions->Detach;
+    THROW_HR_IF_MSG(
+        E_INVALIDARG,
+        detach && WI_IsFlagSet(Options->Flags, WSLCProcessFlagsStdin),
+        "Stdin can't be attached to a detached process");
+
     if (StartOptions != nullptr)
     {
         THROW_HR_IF_MSG(
@@ -2504,8 +2510,8 @@ void WSLCContainerImpl::Exec(const WSLCProcessOptions* Options, const WSLCProces
     }
 
     common::docker_schema::CreateExec request{};
-    request.AttachStdout = true;
-    request.AttachStderr = true;
+    request.AttachStdout = !detach;
+    request.AttachStderr = !detach;
 
     request.Cmd = StringArrayToVector(Options->CommandLine);
     request.Env = StringArrayToVector(Options->Environment);
@@ -2547,14 +2553,15 @@ void WSLCContainerImpl::Exec(const WSLCProcessOptions* Options, const WSLCProces
         // N.B. There's no way to delete a created exec instance, it is removed when the container is deleted.
 
         auto stream = m_runtime.Docker().StartExec(
-            result.Id, common::docker_schema::StartExec{.Tty = request.Tty, .ConsoleSize = request.ConsoleSize});
+            result.Id, common::docker_schema::StartExec{.Tty = request.Tty, .Detach = detach, .ConsoleSize = request.ConsoleSize});
 
+        // A detached process has no IO, so GetStdHandle() fails with ERROR_NOT_SUPPORTED.
         std::unique_ptr<WSLCProcessIO> io;
-        if (request.Tty)
+        if (!detach && request.Tty)
         {
             io = std::make_unique<TTYProcessIO>(TypedHandle{std::move(stream), WSLCHandleTypeSocket});
         }
-        else
+        else if (!detach)
         {
             io = CreateRelayedProcessIO(wil::shared_socket{std::move(stream)}, Options->Flags);
         }
@@ -4020,6 +4027,7 @@ try
     *Process = nullptr;
 
     THROW_HR_IF_MSG(E_INVALIDARG, WI_IsAnyFlagSet(Flags, ~WSLCContainerStartFlagsValid), "Invalid flags: 0x%x", Flags);
+    THROW_HR_IF_MSG(E_INVALIDARG, StartOptions != nullptr && StartOptions->Detach, "Detach is only supported for exec");
 
     auto vmLease = m_session.Runtime().AcquireVmLease();
     auto [lock, impl] = LockImpl();

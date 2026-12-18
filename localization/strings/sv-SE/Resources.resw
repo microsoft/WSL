@@ -144,7 +144,7 @@
     <value>Windows-undersystem för Linux gör att utvecklare kan köra en GNU/Linux-miljö, inklusive de flesta kommandoradsverktyg, verktyg och program, direkt i Windows, oförändrade, utan att behöva använda en traditionell virtuell dator eller installation med dubbel start.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Det gick inte att koppla från disken: {}. Mer information finns i 'dmesg' i WSL2.
+    <value>Det gick inte att koppla från disken: Linux-fel {}. Mer information finns i 'dmesg' i WSL2.
 Om du vill tvinga WSL2 att stoppa och koppla från disken kör du 'wsl.exe {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
@@ -171,9 +171,9 @@ Om du vill demontera och koppla från disken kör du 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Disken anslöts men kunde inte monteras: {}.
-Kör dmesg i WSL2 om du vill ha mer information.
-Om du vill koppla från disken kör du wsl.exe {} {}.</value>
+    <value>Disken anslöts men kunde inte monteras: Linux-fel {}.
+Mer information finns i ''dmesg'', som du kör i WSL2.
+Om du vill koppla från disken kör du ''wsl.exe {} {}''.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -911,6 +911,14 @@ Mer information om Admin Protection finns på https://aka.ms/apdevguide</value>
   </data>
   <data name="MessageFailedToCreateNetwork" xml:space="preserve">
     <value>Det gick inte att skapa ett virtuellt nätverk med adressintervallet '{}', ett nytt nätverk med intervallet '{}', {} skapades</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>De sparade WSL NAT-nätverksinställningarna (intervall: '{}', gateway: '{}') är ogiltiga. WSL försöker välja ett nytt nätverksintervall.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Den sparade WSL NAT IP-adressen '{}' är ogiltig för det sparade nätverksintervallet '{}'. WSL försöker tilldela en ny adress.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">

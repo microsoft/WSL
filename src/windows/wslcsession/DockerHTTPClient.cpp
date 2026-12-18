@@ -682,9 +682,16 @@ docker_schema::CreateExecResponse DockerHTTPClient::CreateExec(const std::string
 
 wil::unique_socket DockerHTTPClient::StartExec(const std::string& Id, const common::docker_schema::StartExec& Request)
 {
-    std::map<std::string, std::string> headers{{"Upgrade", "tcp"}, {"Connection", "upgrade"}};
-
     auto url = URL::Create("/exec/{}/start", Id);
+
+    // A detached exec has no stream to upgrade the connection to.
+    if (Request.Detach)
+    {
+        Transaction(verb::post, url, Request);
+        return {};
+    }
+
+    std::map<std::string, std::string> headers{{"Upgrade", "tcp"}, {"Connection", "upgrade"}};
 
     auto body = wsl::shared::ToJson(Request);
     auto [response, socket] = SendRequest(verb::post, url, body, headers);

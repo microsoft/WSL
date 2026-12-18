@@ -786,10 +786,11 @@ int ContainerService::Exec(Terminal& terminal, Session& session, const std::stri
     THROW_IF_FAILED(session.Get()->OpenContainer(id.c_str(), &container));
 
     auto execFlags = WSLCProcessFlagsNone;
-    WI_SetFlagIf(execFlags, WSLCProcessFlagsStdin, options.Interactive);
+    WI_SetFlagIf(execFlags, WSLCProcessFlagsStdin, options.Interactive && !options.Detach);
     WI_SetFlagIf(execFlags, WSLCProcessFlagsTty, options.TTY);
 
     auto processLauncher = wsl::windows::common::WSLCProcessLauncher({}, options.Arguments, options.EnvironmentVariables, execFlags);
+    processLauncher.SetDetach(options.Detach);
 
     wsl::windows::common::ConsoleState console;
     if (options.TTY)
@@ -808,7 +809,13 @@ int ContainerService::Exec(Terminal& terminal, Session& session, const std::stri
         processLauncher.SetWorkingDirectory(std::move(options.WorkingDirectory));
     }
 
-    return ConsoleService::AttachToCurrentConsole(terminal, console, processLauncher.Launch(*container));
+    auto process = processLauncher.Launch(*container);
+    if (options.Detach)
+    {
+        return 0;
+    }
+
+    return ConsoleService::AttachToCurrentConsole(terminal, console, std::move(process));
 }
 
 InspectContainer ContainerService::Inspect(Session& session, const std::string& id, bool size)

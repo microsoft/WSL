@@ -481,14 +481,18 @@ class WSLCE2EContainerExecTests
         auto result = RunWslc(std::format(L"container run -d --name {} {} sleep infinity", WslcContainerName, DebianImage.NameAndTag()));
         result.Verify({.Stderr = L"", .ExitCode = 0});
 
-        constexpr auto markerPath = L"/tmp/wslc-exec-detach-marker";
-        result = RunWslc(std::format(L"container exec -d {} sh -c \"sleep 1 && echo wslc-detach-ok > {}\"", WslcContainerName, markerPath));
+        // The detached process outlives the exec command, which must return without waiting for it.
+        constexpr auto pidPath = L"/tmp/wslc-exec-detach-pid";
+        const auto start = std::chrono::steady_clock::now();
+        result = RunWslc(std::format(L"container exec -d {} sh -c \"echo $$ > {} && exec sleep 60\"", WslcContainerName, pidPath));
+        const auto elapsed = std::chrono::steady_clock::now() - start;
         result.Verify({.Stdout = L"", .Stderr = L"", .ExitCode = 0});
+        VERIFY_IS_TRUE(elapsed < std::chrono::seconds(30));
 
         VERIFY_NO_THROW(wsl::shared::retry::RetryWithTimeout<void>(
             [&]() {
-                auto readResult = RunWslc(std::format(L"container exec {} cat {}", WslcContainerName, markerPath));
-                readResult.Verify({.Stdout = L"wslc-detach-ok\n", .Stderr = L"", .ExitCode = 0});
+                auto checkResult = RunWslc(std::format(L"container exec {} sh -c \"kill -0 $(cat {})\"", WslcContainerName, pidPath));
+                checkResult.Verify({.Stdout = L"", .Stderr = L"", .ExitCode = 0});
             },
             std::chrono::milliseconds(200),
             std::chrono::seconds(10)));
