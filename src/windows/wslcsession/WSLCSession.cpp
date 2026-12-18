@@ -19,6 +19,7 @@ Abstract:
 #include "WSLCNetworkMetadata.h"
 #include "ContainerNameGenerator.h"
 #include "ServiceProcessLauncher.h"
+#include "RegistryAuthFile.h"
 #include "WindowsCertStore.h"
 #include "WslCoreFilesystem.h"
 #include "WSLCSessionDefaults.h"
@@ -1184,6 +1185,36 @@ try
 
     std::vector<std::string> buildEnv;
 
+    std::string authConfigDirectory;
+    auto removeAuthConfig = [&]() {
+        if (!authConfigDirectory.empty())
+        {
+            ServiceProcessLauncher cleanup("/bin/rm", {"/bin/rm", "-rf", "--", authConfigDirectory});
+            const auto result = cleanup.Launch(runtime.Vm()).WaitAndCaptureOutput();
+            THROW_HR_WITH_USER_ERROR_IF(E_FAIL, Localization::WSLCCLI_BuildAuthCleanupFailed(), result.Code != 0);
+            authConfigDirectory.clear();
+        }
+    };
+    auto authCleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { removeAuthConfig(); });
+
+    if (Options->RegistryAuthConfig != nullptr)
+    {
+        // Validate again at the service boundary and forward only registry credentials, never helper commands.
+        const auto authFile = wsl::windows::wslc::services::RegistryAuthFile::Parse(Options->RegistryAuthConfig);
+        GUID id{};
+        THROW_IF_FAILED(CoCreateGuid(&id));
+        auto directory = std::format("/run/wslc-auth-{}", wsl::shared::string::GuidToString<char>(id));
+
+        ServiceProcessLauncher mkdir("/bin/mkdir", {"/bin/mkdir", "-m", "0700", "--", directory});
+        const auto result = mkdir.Launch(runtime.Vm()).WaitAndCaptureOutput();
+        THROW_HR_WITH_USER_ERROR_IF(E_FAIL, Localization::WSLCCLI_BuildAuthDirectoryFailed(), result.Code != 0);
+        authConfigDirectory = std::move(directory);
+
+        // The VM root overlay is memory-backed. Keep credentials private and remove them on cancellation/failure too.
+        runtime.Vm().WriteGuestFile(authConfigDirectory + "/config.json", authFile.DockerConfig(), WSLCWriteFileFlagsNoCreateParents, 0600);
+        buildEnv.emplace_back("DOCKER_CONFIG=" + authConfigDirectory);
+    }
+
     if (policyState == WSLCVirtualMachine::BuildKitPolicyState::Configured)
     {
         buildEnv.emplace_back(std::string{"EXPERIMENTAL_BUILDKIT_SOURCE_POLICY="} + WSLCVirtualMachine::c_buildKitPolicyPath);
@@ -1708,6 +1739,8 @@ try
     THROW_HR_IF_MSG(E_ABORT, cancelled, "Cancellation handle was signaled");
 
     int exitCode = buildProcess.Wait();
+    removeAuthConfig();
+    authCleanup.release();
     WSL_LOG("BuildImageComplete", TraceLoggingValue(exitCode, "ExitCode"));
     // Strip \r from the error output. The captured docker output sometimes contains
     // \r\n line endings (e.g., in the Dockerfile context BuildKit prints on failure).

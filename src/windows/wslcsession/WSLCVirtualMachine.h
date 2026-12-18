@@ -198,7 +198,7 @@ public:
     void RemoveDirectory(_In_ const std::string& Path);
     std::vector<std::string> ListDirectory(_In_ const std::string& Path);
 
-    void WriteGuestFile(_In_ const std::string& Path, _In_ std::string_view Content, _In_ unsigned int Flags = WSLCWriteFileFlagsNone);
+    void WriteGuestFile(_In_ const std::string& Path, _In_ std::string_view Content, _In_ unsigned int Flags = WSLCWriteFileFlagsNone, _In_ int Permissions = 0644);
 
     // Throws HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) if the file doesn't exist, and
     // HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) if it is larger than MaxSize.
