@@ -27,6 +27,7 @@ Abstract:
 #include "DnsResolver.h"
 #include "ConsommeNetworking.h"
 #include "SecurityAudit.h"
+#include "securityaudit/ProcessExecutionAuditFormatter.h"
 
 #include <TraceLoggingProvider.h>
 
@@ -1617,7 +1618,11 @@ void WslCoreVm::InitializeGuest()
     message->EnableInboxGpuLibs = m_enableInboxGpuLibs;
     try
     {
-        message->EnableSecurityAudit = securityaudit::Enabled();
+        const auto categories = securityaudit::QueryEnabledCategories();
+        message->SecurityAuditCategories = categories;
+        message->EnableSecurityAudit = categories != LxSecurityAuditNone;
+        message->IncludeAuditCommandLine =
+            (categories & LxSecurityAuditProcessExecution) != 0 && securityaudit::IncludeProcessCommandLine();
     }
     CATCH_LOG();
 
@@ -1675,7 +1680,8 @@ void WslCoreVm::InitializeGuest()
     {
         // This listener is shared: a failed accept must not leave a late connection for the next operation.
         auto socket = AcceptConnection(m_vmConfig.KernelBootTimeout);
-        m_securityAuditThread = std::thread(&WslCoreVm::SecurityAuditWorker, this, std::move(socket));
+        m_securityAuditThread =
+            std::thread(&WslCoreVm::SecurityAuditWorker, this, std::move(socket), message->SecurityAuditCategories, message->IncludeAuditCommandLine);
     }
 }
 
@@ -2335,17 +2341,76 @@ void WslCoreVm::VerifyPlan9Servers()
     }
 }
 
-void WslCoreVm::SecurityAuditWorker(wil::unique_socket socket)
+void WslCoreVm::RegisterAuditDistribution(const WSLDistributionInformation& Distribution)
+{
+    if (!m_securityAuditThread.joinable())
+    {
+        return;
+    }
+
+    THROW_HR_IF(E_INVALIDARG, Distribution.PidNamespace == 0 || Distribution.Id == GUID{} || !Distribution.Name || !*Distribution.Name);
+    constexpr auto c_auditDistributionGracePeriod = std::chrono::seconds{30};
+    const auto now = std::chrono::steady_clock::now();
+    auto lock = m_auditDistributionLock.lock_exclusive();
+    std::erase_if(m_auditDistributions, [&](const auto& entry) {
+        return entry.second.RetiredAt.has_value() && (now - *entry.second.RetiredAt) >= c_auditDistributionGracePeriod;
+    });
+    m_auditDistributions.insert_or_assign(
+        Distribution.PidNamespace, AuditDistributionEntry{{Distribution.Id, Distribution.Name}, std::nullopt});
+}
+
+void WslCoreVm::UnregisterAuditDistribution(uint64_t PidNamespace, bool Immediate)
+{
+    auto lock = m_auditDistributionLock.lock_exclusive();
+    if (Immediate)
+    {
+        m_auditDistributions.erase(PidNamespace);
+        return;
+    }
+
+    // Retain retired distro metadata briefly so trailing audit events still resolve attribution.
+    constexpr auto c_auditDistributionGracePeriod = std::chrono::seconds{30};
+    const auto now = std::chrono::steady_clock::now();
+    if (const auto found = m_auditDistributions.find(PidNamespace); found != m_auditDistributions.end())
+    {
+        found->second.RetiredAt = now;
+    }
+
+    std::erase_if(m_auditDistributions, [&](const auto& entry) {
+        return entry.second.RetiredAt.has_value() && (now - *entry.second.RetiredAt) >= c_auditDistributionGracePeriod;
+    });
+}
+
+void WslCoreVm::SecurityAuditWorker(wil::unique_socket socket, uint32_t categories, bool includeCommandLine)
 try
 {
     auto self = wil::run_as_self();
     securityaudit::EventSource source;
+    const auto hostDeviceId = securityaudit::GetHostDeviceId();
+    const auto wslDeviceId = wsl::shared::string::GuidToString<char>(m_runtimeId);
+    const auto buildAttribution = [&](uint32_t pidNamespace) {
+        securityaudit::AuditAttribution attribution;
+        attribution.HostDeviceId = hostDeviceId;
+        attribution.WslDeviceId = wslDeviceId;
+        if (pidNamespace != 0)
+        {
+            auto lock = m_auditDistributionLock.lock_shared();
+            if (const auto found = m_auditDistributions.find(pidNamespace); found != m_auditDistributions.end())
+            {
+                attribution.DistroId = found->second.Distribution.Id;
+                attribution.DistroName = found->second.Distribution.Name;
+            }
+        }
+        return attribution;
+    };
+
     wsl::shared::SocketChannel channel{std::move(socket), "SecurityAudit", {m_terminatingEvent.get()}};
     for (;;)
     {
-        const auto& event = channel.ReceiveMessage<LX_INIT_PROCESS_EXECUTED>();
-        THROW_HR_IF(E_INVALIDARG, event.Header.MessageSize != sizeof(event));
-        source.ProcessExecuted(event.Pid);
+        gsl::span<gsl::byte> bytes;
+        (void)channel.ReceiveMessage<MESSAGE_HEADER>(&bytes);
+        const auto attribution = buildAttribution(securityaudit::GetAuditEventPidNamespace(bytes));
+        securityaudit::ReportEvent(source, bytes, categories, includeCommandLine, &attribution);
     }
 }
 catch (...)
@@ -2577,8 +2642,9 @@ void WslCoreVm::ValidateNetworkingMode()
         else if (!wsl::core::networking::IsFlowSteeringSupportedByHns() || !m_vmConfig.FirewallConfig.Enabled())
         {
             m_vmConfig.NetworkingMode = NetworkingMode::Nat;
-            EMIT_USER_WARNING(Localization::MessageMirroredNetworkingNotSupportedReason(Localization::MessageMirroredNetworkingNotSupportedWindowsVersion(
-                m_windowsVersion.BuildNumber, m_windowsVersion.UpdateBuildRevision)));
+            EMIT_USER_WARNING(Localization::MessageMirroredNetworkingNotSupportedReason(
+                Localization::MessageMirroredNetworkingNotSupportedWindowsVersion(
+                    m_windowsVersion.BuildNumber, m_windowsVersion.UpdateBuildRevision)));
         }
     }
 

@@ -2,7 +2,14 @@
 
 #include "precomp.h"
 #include "SecurityAudit.h"
+#include "securityaudit/ProcessCreationAuditFormatter.h"
+#include "securityaudit/ProcessExecutionAuditFormatter.h"
+#include "securityaudit/NetworkAuditFormatter.h"
+#include "securityaudit/SystemAuditFormatter.h"
 #include "WslSecurity.h"
+#include "registry.hpp"
+#include "stringshared.h"
+#include "wslpolicies.h"
 #include "wslutil.h"
 #include "wslsecurityaudit.h"
 // precomp.h already supplies winternl's STRING and UNICODE_STRING definitions.
@@ -11,11 +18,11 @@
 #include <ntsecapi.h>
 #pragma pop_macro("_NTDEF_")
 #include <wil/token_helpers.h>
+#include <nlohmann/json.hpp>
 
 namespace wsl::windows::common::securityaudit {
 namespace {
     constexpr wchar_t c_source[] = L"Microsoft-Windows-WSL-SecurityAudit";
-    static_assert(MSG_PROCESS_EXECUTED <= UINT16_MAX);
 
     wil::unique_handle AcquireTokenWithPrivilege(PCWSTR privilege)
     {
@@ -51,15 +58,170 @@ namespace {
     }
 } // namespace
 
-bool Enabled()
+uint32_t QueryEnabledCategories()
 {
     auto self = wil::run_as_self();
-    // Both collection policy and the policy required by Authz must already be enabled.
-    GUID categories[] = {c_processCreationAuditSubcategory, c_applicationGeneratedAuditSubcategory};
+    // Both category policy and Object Access -> Application Generated (required by Authz) must be enabled.
+    GUID categories[] = {
+        c_applicationGeneratedAuditSubcategory,
+        c_processCreationAuditSubcategory,
+        c_filteringPlatformConnectionAuditSubcategory,
+        c_securitySystemExtensionAuditSubcategory,
+        c_authorizationPolicyChangeAuditSubcategory};
     wil::unique_any<PAUDIT_POLICY_INFORMATION, decltype(&AuditFree), AuditFree> policy;
     THROW_LAST_ERROR_IF(!AuditQuerySystemPolicy(categories, ARRAYSIZE(categories), &policy));
-    return (policy.get()[0].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0 &&
-           (policy.get()[1].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0;
+
+    if ((policy.get()[0].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) == 0)
+    {
+        return LxSecurityAuditNone;
+    }
+
+    uint32_t enabled = LxSecurityAuditNone;
+    if ((policy.get()[1].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
+    {
+        enabled |= LxSecurityAuditProcessExecution | LxSecurityAuditProcessCreation;
+    }
+    if ((policy.get()[2].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
+    {
+        enabled |= LxSecurityAuditNetworkSuccess;
+    }
+    if ((policy.get()[2].AuditingInformation & POLICY_AUDIT_EVENT_FAILURE) != 0)
+    {
+        enabled |= LxSecurityAuditNetworkFailure;
+    }
+    if ((policy.get()[3].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
+    {
+        enabled |= LxSecurityAuditKernelModuleSuccess;
+    }
+    if ((policy.get()[4].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
+    {
+        enabled |= LxSecurityAuditPrivilegeSuccess;
+    }
+
+    const auto policiesKey = wsl::windows::policies::OpenPoliciesKey();
+    const auto mountNamespacePolicy = wsl::windows::policies::GetAuditMountNamespaceChangesPolicy(policiesKey.get());
+    if ((mountNamespacePolicy & wsl::windows::policies::c_auditMountNamespaceSuccess) != 0)
+    {
+        enabled |= LxSecurityAuditNamespaceSuccess;
+    }
+    if ((mountNamespacePolicy & wsl::windows::policies::c_auditMountNamespaceFailure) != 0)
+    {
+        enabled |= LxSecurityAuditNamespaceFailure;
+    }
+
+    return enabled;
+}
+
+bool Enabled()
+{
+    return QueryEnabledCategories() != LxSecurityAuditNone;
+}
+
+std::optional<std::string> GetHostDeviceId()
+try
+{
+    auto self = wil::run_as_self();
+    const auto key = registry::OpenKey(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", KEY_READ);
+    const auto machineGuid = registry::ReadString(key.get(), nullptr, L"MachineGuid", {});
+    if (machineGuid.empty())
+    {
+        return std::nullopt;
+    }
+    return wsl::shared::string::WideToMultiByte(machineGuid);
+}
+catch (...)
+{
+    LOG_CAUGHT_EXCEPTION();
+    return std::nullopt;
+}
+
+bool ShouldReportNetworkAudit(uint32_t categories, const LX_INIT_NETWORK_AUDIT& event)
+{
+    return ShouldAuditNetworkEvent(categories, event);
+}
+
+bool ShouldReportSystemAudit(uint32_t categories, const LX_INIT_SYSTEM_AUDIT& event)
+{
+    return ShouldAuditSystemEvent(categories, event);
+}
+
+void AddAttributionJson(nlohmann::json& data, const AuditAttribution* attribution)
+{
+    if (attribution == nullptr)
+    {
+        return;
+    }
+    if (attribution->HostDeviceId && !attribution->HostDeviceId->empty())
+    {
+        data["hostDeviceId"] = *attribution->HostDeviceId;
+    }
+    if (attribution->WslDeviceId && !attribution->WslDeviceId->empty())
+    {
+        data["wslDeviceId"] = *attribution->WslDeviceId;
+    }
+    if (attribution->DistroId && *attribution->DistroId != GUID{})
+    {
+        data["distroId"] = wsl::shared::string::GuidToString<char>(*attribution->DistroId);
+    }
+    if (attribution->DistroName && !attribution->DistroName->empty())
+    {
+        data["distro"] = wsl::shared::string::WideToMultiByte(*attribution->DistroName);
+    }
+    if (attribution->ContainerId && !attribution->ContainerId->empty())
+    {
+        data["containerId"] = *attribution->ContainerId;
+    }
+}
+
+void AddNamespaceIdsJson(nlohmann::json& data, uint32_t pidNamespace, uint32_t mountNamespace, uint32_t networkNamespace)
+{
+    for (const auto& [name, value] :
+         {std::pair{"pid", pidNamespace}, {"mount", mountNamespace}, {"network", networkNamespace}})
+    {
+        if (value != 0)
+        {
+            data["namespaceIds"][name] = value;
+        }
+    }
+}
+
+void AddTimestampJson(nlohmann::json& data, uint64_t timestampNs)
+{
+    if (timestampNs != 0)
+    {
+        data["timestampNs"] = std::to_string(timestampNs);
+        data["timestampClock"] = "monotonic";
+    }
+}
+
+std::wstring SerializeEventJson(const nlohmann::json& data)
+{
+    return wsl::shared::string::MultiByteToWide(EscapeEventParameters(data.dump(-1, ' ', true)));
+}
+
+std::wstring FormatAttributionDisplay(const nlohmann::json& data, bool includeDistribution)
+{
+    if (includeDistribution)
+    {
+        if (!data.contains("hostDeviceId") && !data.contains("wslDeviceId") && !data.contains("distro") &&
+            !data.contains("distroId") && !data.contains("containerId"))
+        {
+            return {};
+        }
+        return wsl::shared::Localization::MessageSecurityAuditAttributionDisplay(
+            FormatEventField(data, "hostDeviceId"),
+            FormatEventField(data, "wslDeviceId"),
+            FormatEventField(data, "distro"),
+            FormatEventField(data, "distroId"),
+            FormatEventField(data, "containerId"));
+    }
+
+    if (!data.contains("hostDeviceId") && !data.contains("wslDeviceId") && !data.contains("containerId"))
+    {
+        return {};
+    }
+    return wsl::shared::Localization::MessageSecurityAuditDeviceAttributionDisplay(
+        FormatEventField(data, "hostDeviceId"), FormatEventField(data, "wslDeviceId"), FormatEventField(data, "containerId"));
 }
 
 void Uninstall()
@@ -74,6 +236,64 @@ void Uninstall()
     }
 }
 
+std::string EscapeEventParameters(std::string_view text)
+{
+    std::string escaped;
+    escaped.reserve(text.size());
+    for (const char character : text)
+    {
+        if (character == '%')
+        {
+            escaped += "\\u0025"; // Prevent Event Viewer parameter-message expansion.
+        }
+        else
+        {
+            escaped += character;
+        }
+    }
+    return escaped;
+}
+
+std::wstring FormatEventField(const nlohmann::json& object, const char* name)
+{
+    const auto value = object.find(name);
+    if (value == object.end())
+    {
+        return L"-";
+    }
+    auto text = value->dump(-1, ' ', true);
+    if (value->is_string())
+    {
+        text = text.substr(1, text.size() - 2);
+    }
+    return wsl::shared::string::MultiByteToWide(EscapeEventParameters(text));
+}
+
+std::wstring NormalizeEventMessage(std::wstring_view text)
+{
+    std::wstring display;
+    for (const auto character : text)
+    {
+        if (character == L'\r')
+        {
+            continue;
+        }
+        if (character == L'\n')
+        {
+            display += L'\r';
+        }
+        display += character;
+    }
+    return display;
+}
+
+std::wstring FormatSyscallEventDisplay(std::string_view syscall, std::wstring_view text)
+{
+    return NormalizeEventMessage(
+        wsl::shared::Localization::MessageSecurityAuditSystemCall(wsl::shared::string::MultiByteToWide(std::string(syscall))) +
+        L"\n\n" + std::wstring(text));
+}
+
 EventSource::EventSource() : m_token(AcquireTokenWithPrivilege(SE_AUDIT_NAME))
 {
     auto impersonation = wil::impersonate_token(m_token.get());
@@ -86,22 +306,175 @@ void EventSource::Close(AUTHZ_SECURITY_EVENT_PROVIDER_HANDLE provider) noexcept
     LOG_IF_WIN32_BOOL_FALSE(AuthzUnregisterSecurityEventSource(0, &provider));
 }
 
-void EventSource::ProcessExecuted(uint32_t pid)
+void EventSource::Report(DWORD eventId, std::span<std::wstring> fields)
 {
-    THROW_HR_IF(E_INVALIDARG, pid == 0);
+    THROW_HR_IF(E_INVALIDARG, eventId > UINT16_MAX || fields.empty() || fields.size() > USHRT_MAX);
     auto impersonation = wil::impersonate_token(m_token.get());
-    std::wstring text[] = {
-        std::to_wstring(pid),
-        wsl::shared::Localization::MessageSecurityAuditProcessExecuted(),
-        wsl::shared::Localization::MessageSecurityAuditProcessId()};
-    AUDIT_PARAM inserts[ARRAYSIZE(text)]{};
-    for (size_t index = 0; index < ARRAYSIZE(text); ++index)
+    std::array<AUDIT_PARAM, 8> stackValues{};
+    std::vector<AUDIT_PARAM> heapValues;
+    AUDIT_PARAM* values = stackValues.data();
+    if (fields.size() > stackValues.size())
     {
-        inserts[index].Type = APT_String;
-        inserts[index].String = text[index].data();
+        heapValues.resize(fields.size());
+        values = heapValues.data();
     }
-    AUDIT_PARAMS parameters{sizeof(AUDIT_PARAMS), APF_AuditSuccess, ARRAYSIZE(inserts), inserts};
-    THROW_IF_WIN32_BOOL_FALSE(AuthzReportSecurityEventFromParams(0, m_provider.get(), MSG_PROCESS_EXECUTED, nullptr, &parameters));
+    for (size_t index = 0; index < fields.size(); ++index)
+    {
+        values[index].Type = APT_String;
+        values[index].String = fields[index].data();
+    }
+    AUDIT_PARAMS parameters{sizeof(AUDIT_PARAMS), APF_AuditSuccess, static_cast<USHORT>(fields.size()), values};
+    THROW_IF_WIN32_BOOL_FALSE(AuthzReportSecurityEventFromParams(0, m_provider.get(), eventId, nullptr, &parameters));
+}
+
+uint32_t GetAuditEventPidNamespace(gsl::span<const gsl::byte> bytes)
+{
+    const auto* header = gslhelpers::try_get_struct<const MESSAGE_HEADER>(bytes);
+    if (!header)
+    {
+        return 0;
+    }
+    switch (header->MessageType)
+    {
+    case LxInitMessageProcessCreated:
+        if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_PROCESS_CREATED>(bytes))
+        {
+            return event->PidNamespace;
+        }
+        break;
+    case LxInitMessageNetworkAudit:
+        if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_NETWORK_AUDIT>(bytes))
+        {
+            return event->PidNamespace;
+        }
+        break;
+    case LxInitMessageSystemAudit:
+        if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_SYSTEM_AUDIT>(bytes))
+        {
+            return event->PidNamespace;
+        }
+        break;
+    case LxInitMessageProcessExecutedDetails:
+        if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes))
+        {
+            return event->PidNamespace;
+        }
+        break;
+    default:
+        break;
+    }
+    return 0;
+}
+
+void ReportEvent(
+    EventSource& source, gsl::span<gsl::byte> bytes, uint32_t categories, bool includeCommandLine, const AuditAttribution* attribution)
+{
+    const auto* header = gslhelpers::try_get_struct<MESSAGE_HEADER>(bytes);
+    THROW_HR_IF(
+        E_INVALIDARG,
+        !header ||
+            (header->MessageType != LxInitMessageProcessCreated && header->MessageType != LxInitMessageProcessExecutedDetails &&
+             header->MessageType != LxInitMessageNetworkAudit && header->MessageType != LxInitMessageSystemAudit));
+
+    FormattedAuditEvent formatted;
+    bool shouldReport = true;
+    try
+    {
+        switch (header->MessageType)
+        {
+        case LxInitMessageProcessCreated:
+        {
+            const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_CREATED>(bytes);
+            THROW_HR_IF(E_INVALIDARG, !event);
+            if ((categories & LxSecurityAuditProcessCreation) == 0)
+            {
+                shouldReport = false;
+                break;
+            }
+            formatted = FormatProcessCreation(bytes, attribution);
+            break;
+        }
+        case LxInitMessageNetworkAudit:
+        {
+            const auto* event = gslhelpers::try_get_struct<LX_INIT_NETWORK_AUDIT>(bytes);
+            THROW_HR_IF(E_INVALIDARG, !event);
+            if (!ShouldReportNetworkAudit(categories, *event))
+            {
+                shouldReport = false;
+                break;
+            }
+            formatted = FormatNetworkAudit(bytes, attribution);
+            break;
+        }
+        case LxInitMessageSystemAudit:
+        {
+            const auto* event = gslhelpers::try_get_struct<LX_INIT_SYSTEM_AUDIT>(bytes);
+            THROW_HR_IF(E_INVALIDARG, !event);
+            if (!ShouldReportSystemAudit(categories, *event))
+            {
+                shouldReport = false;
+                break;
+            }
+            formatted = FormatSystemAudit(bytes, attribution);
+            break;
+        }
+        case LxInitMessageProcessExecutedDetails:
+        {
+            const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes);
+            THROW_HR_IF(E_INVALIDARG, !event);
+            if ((categories & LxSecurityAuditProcessExecution) == 0)
+            {
+                shouldReport = false;
+                break;
+            }
+            formatted = FormatProcessExecution(bytes, includeCommandLine, attribution);
+            break;
+        }
+        default:
+            THROW_HR(E_INVALIDARG);
+        }
+    }
+    catch (const wil::ResultException& error)
+    {
+        THROW_HR_IF(error.GetErrorCode(), error.GetErrorCode() != E_INVALIDARG);
+        LOG_CAUGHT_EXCEPTION();
+        return;
+    }
+
+    if (!shouldReport)
+    {
+        return;
+    }
+
+    switch (header->MessageType)
+    {
+    case LxInitMessageProcessCreated:
+    {
+        const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_CREATED>(bytes);
+        ReportProcessCreation(source, event->ChildPid, formatted);
+        break;
+    }
+    case LxInitMessageNetworkAudit:
+    {
+        const auto* event = gslhelpers::try_get_struct<LX_INIT_NETWORK_AUDIT>(bytes);
+        ReportNetworkAudit(source, *event, formatted);
+        break;
+    }
+    case LxInitMessageSystemAudit:
+    {
+        const auto* event = gslhelpers::try_get_struct<LX_INIT_SYSTEM_AUDIT>(bytes);
+        ReportSystemAudit(source, *event, formatted);
+        break;
+    }
+    case LxInitMessageProcessExecutedDetails:
+    {
+        const auto* event = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes);
+        ReportProcessExecutionDetails(source, event->Pid, formatted);
+        break;
+    }
+    default:
+        break;
+    }
 }
 
 } // namespace wsl::windows::common::securityaudit
