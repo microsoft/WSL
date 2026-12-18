@@ -150,6 +150,10 @@ COMMAND_LINE_TEST_CASE(L"container run --restart on-failure ubuntu", L"run", tru
 COMMAND_LINE_TEST_CASE(L"container run --restart on-failure:3 ubuntu", L"run", true)
 COMMAND_LINE_TEST_CASE(L"container run --restart unless-stopped ubuntu", L"run", true)
 COMMAND_LINE_TEST_CASE(L"container run --restart bogus ubuntu", L"run", false)
+COMMAND_LINE_TEST_CASE(L"container run --init ubuntu", L"run", true)
+COMMAND_LINE_TEST_CASE(L"container run --rm -it --init ubuntu bash", L"run", true)
+COMMAND_LINE_TEST_CASE(L"container run --init=false ubuntu", L"run", true)
+COMMAND_LINE_TEST_CASE(L"container run --init=maybe ubuntu", L"run", false) // --init is a boolean flag
 COMMAND_LINE_TEST_CASE(L"container run --restart always:1 ubuntu", L"run", false)
 COMMAND_LINE_TEST_CASE(L"container run --rm --restart always ubuntu", L"run", false)
 COMMAND_LINE_TEST_CASE(L"container run --rm --restart no ubuntu", L"run", true)
@@ -184,6 +188,7 @@ COMMAND_LINE_TEST_CASE(L"container create --pull=always ubuntu", L"create", true
 COMMAND_LINE_TEST_CASE(L"container create --pull missing ubuntu", L"create", true)
 COMMAND_LINE_TEST_CASE(L"container create --pull never ubuntu", L"create", true)
 COMMAND_LINE_TEST_CASE(L"container create --pull invalid ubuntu", L"create", false)
+COMMAND_LINE_TEST_CASE(L"container create --init ubuntu", L"create", true)
 COMMAND_LINE_TEST_CASE(L"container create --restart always ubuntu", L"create", true)
 COMMAND_LINE_TEST_CASE(L"container create --restart no ubuntu", L"create", true)
 COMMAND_LINE_TEST_CASE(L"container create --restart on-failure ubuntu", L"create", true)

@@ -194,6 +194,17 @@ class WSLCE2EContainerRunTests
         VerifyContainerIsListed(WslcContainerName, L"running");
     }
 
+    WSLC_TEST_METHOD(WSLCE2E_Container_Run_Init)
+    {
+        // With --init, docker-init is PID 1 and runs the command as its child.
+        auto result = RunWslc(std::format(L"container run --rm --init {} cat /proc/1/comm", DebianImage.NameAndTag()));
+        result.Verify({.Stdout = L"docker-init\n", .Stderr = L"", .ExitCode = 0});
+
+        // Without it (or with --init=false), the command itself is PID 1.
+        result = RunWslc(std::format(L"container run --rm --init=false {} cat /proc/1/comm", DebianImage.NameAndTag()));
+        result.Verify({.Stdout = L"cat\n", .Stderr = L"", .ExitCode = 0});
+    }
+
     WSLC_TEST_METHOD(WSLCE2E_Container_Run_Remove)
     {
         VerifyContainerIsNotListed(WslcContainerName);

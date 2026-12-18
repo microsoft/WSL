@@ -52,6 +52,7 @@ std::vector<Argument> ContainerRunCommand::GetArguments() const
         Argument::Create(ArgType::HealthStartPeriod),
         Argument::Create(ArgType::HealthTimeout),
         Argument::Create(ArgType::Hostname),
+        Argument::Create(ArgType::Init),
         Argument::Create(ArgType::Interactive),
         Argument::Create(ArgType::IpAddress),
         Argument::Create(ArgType::Label, {.Limit = Limit::Unlimited}),
