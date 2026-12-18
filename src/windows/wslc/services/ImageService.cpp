@@ -11,6 +11,7 @@ Abstract:
     This file contains the ImageService implementation
 
 --*/
+#include "precomp.h"
 #include "ImageService.h"
 #include "RegistryService.h"
 #include "SessionService.h"
@@ -235,7 +236,8 @@ void ImageService::Build(
     const std::optional<std::wstring>& iidFilePath,
     WSLCBuildImageFlags flags,
     IProgressCallback* callback,
-    HANDLE cancelEvent)
+    HANDLE cancelEvent,
+    const RegistryAuthFile* authFile)
 {
     auto buildContext = OpenBuildContext(contextPath, dockerfilePath);
 
@@ -371,6 +373,7 @@ void ImageService::Build(
         .ContextHandle = buildContext.ContextHandle != nullptr ? ToCOMInputHandle(buildContext.ContextHandle)
                                                                : WSLCHandle{.Type = WSLCHandleTypeUnknown},
         .DockerfilePath = buildContext.DockerfilePath.empty() ? nullptr : buildContext.DockerfilePath.c_str(),
+        .RegistryAuthConfig = authFile != nullptr ? authFile->DockerConfig().c_str() : nullptr,
     };
 
     THROW_IF_FAILED(session.Get()->BuildImage(&options, callback, cancelEvent));
@@ -475,11 +478,12 @@ std::vector<wsl::windows::wslc::models::DeletedImageEntry> ImageService::Delete(
     return result;
 }
 
-void ImageService::Pull(Terminal& terminal, wsl::windows::wslc::models::Session& session, const std::string& image, IProgressCallback* callback, bool allTags)
+void ImageService::Pull(
+    Terminal& terminal, wsl::windows::wslc::models::Session& session, const std::string& image, IProgressCallback* callback, bool allTags, const RegistryAuthFile* authFile)
 {
     WarningCallback warningCallback(terminal);
     auto server = GetServerFromImage(image);
-    auto auth = RegistryService::Get(server);
+    auto auth = authFile != nullptr ? authFile->Resolve(server) : RegistryService::Get(server);
     THROW_IF_FAILED(session.Get()->PullImage(image.c_str(), auth.c_str(), allTags ? TRUE : FALSE, callback, &warningCallback));
 }
 
@@ -506,11 +510,12 @@ InspectImage ImageService::Inspect(wsl::windows::wslc::models::Session& session,
     return wsl::shared::FromJson<InspectImage>(inspectData.get());
 }
 
-void ImageService::Push(Terminal& terminal, wsl::windows::wslc::models::Session& session, const std::string& image, IProgressCallback* callback, bool allTags)
+void ImageService::Push(
+    Terminal& terminal, wsl::windows::wslc::models::Session& session, const std::string& image, IProgressCallback* callback, bool allTags, const RegistryAuthFile* authFile)
 {
     WarningCallback warningCallback(terminal);
     auto server = GetServerFromImage(image);
-    auto auth = RegistryService::Get(server);
+    auto auth = authFile != nullptr ? authFile->Resolve(server) : RegistryService::Get(server);
     THROW_IF_FAILED(session.Get()->PushImage(image.c_str(), auth.c_str(), allTags ? TRUE : FALSE, callback, &warningCallback));
 }
 

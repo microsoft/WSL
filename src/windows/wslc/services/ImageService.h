@@ -15,6 +15,7 @@ Abstract:
 
 #include "SessionModel.h"
 #include "ImageModel.h"
+#include "RegistryAuthFile.h"
 #include "Terminal.h"
 #include <map>
 #include <optional>
@@ -62,7 +63,8 @@ public:
         const std::optional<std::wstring>& iidFilePath,
         WSLCBuildImageFlags flags,
         IProgressCallback* callback,
-        HANDLE cancelEvent = nullptr);
+        HANDLE cancelEvent = nullptr,
+        const RegistryAuthFile* authFile = nullptr);
 
     // Container counts are only gathered when requested: it costs an extra query, and the service
     // computes it alongside the image list so the two are consistent.
@@ -77,8 +79,20 @@ public:
     static std::vector<wsl::windows::wslc::models::DeletedImageEntry> Delete(
         wsl::windows::wslc::models::Session& session, const std::string& image, bool force, bool noPrune);
     static wsl::windows::common::wslc_schema::InspectImage Inspect(wsl::windows::wslc::models::Session& session, const std::string& image);
-    static void Pull(Terminal& terminal, wsl::windows::wslc::models::Session& session, const std::string& image, IProgressCallback* callback, bool allTags = false);
-    static void Push(Terminal& terminal, wsl::windows::wslc::models::Session& session, const std::string& image, IProgressCallback* callback, bool allTags = false);
+    static void Pull(
+        Terminal& terminal,
+        wsl::windows::wslc::models::Session& session,
+        const std::string& image,
+        IProgressCallback* callback,
+        bool allTags = false,
+        const RegistryAuthFile* authFile = nullptr);
+    static void Push(
+        Terminal& terminal,
+        wsl::windows::wslc::models::Session& session,
+        const std::string& image,
+        IProgressCallback* callback,
+        bool allTags = false,
+        const RegistryAuthFile* authFile = nullptr);
     static void Save(wsl::windows::wslc::models::Session& session, const std::vector<std::string>& images, const std::wstring& output, HANDLE cancelEvent = nullptr);
     static void Save(wsl::windows::wslc::models::Session& session, const std::vector<std::string>& images, HANDLE outputHandle, HANDLE cancelEvent = nullptr);
     static void Tag(wsl::windows::wslc::models::Session& session, const std::string& sourceImage, const std::string& targetImage);

@@ -38,6 +38,7 @@ _(All,              "all",                  L"a",             Kind::Flag,       
 _(AllTags,          "all-tags",             L"a",             Kind::Flag,       NoConversion, Localization::WSLCCLI_AllTagsArgDescription()) \
 _(Archive,          "archive",              L"a",             Kind::Flag,       NoConversion, Localization::WSLCCLI_ArchiveArgDescription()) \
 _(Attach,           "attach",               L"a",             Kind::Flag,       NoConversion, Localization::WSLCCLI_AttachArgDescription()) \
+_(AuthFile,         "authfile",             NO_ALIAS,         Kind::Value,      RegistryAuthFile, Localization::WSLCCLI_AuthFileArgDescription()) \
 _(BuildArg,         "build-arg",            NO_ALIAS,         Kind::Value,      NoConversion, Localization::WSLCCLI_BuildArgDescription()) \
 _(BuildLabel,       "label",                L"l",             Kind::Value,      NoConversion, Localization::WSLCCLI_LabelArgDescription()) \
 _(BuildOutput,      "output",               L"o",             Kind::Value,      BuildOutput,  Localization::WSLCCLI_OutputArgDescription()) \
