@@ -26,21 +26,22 @@ namespace {
         LOG_IF_FAILED(CoGetCurrentLogicalThreadId(&logicalThreadId));
         return logicalThreadId;
     }
-
-    struct DeferredProcessRelease
-    {
-        // The IO callback of the handle uses the wrapper as its context, so keep the wrapper alive until releasing the handle has
-        // waited for that callback to return.
-        winrt::com_ptr<Process> Owner;
-        std::shared_ptr<UniqueProcessHandle> Handle;
-
-        void Close()
-        {
-            Handle.reset();
-            Owner = nullptr;
-        }
-    };
 } // namespace
+
+struct Process::DeferredProcessRelease
+{
+    // The IO callback of the handle uses the wrapper as its context, so keep the wrapper alive until releasing the handle has
+    // waited for that callback to return.
+    winrt::com_ptr<Process> Owner;
+    std::shared_ptr<UniqueProcessHandle> Handle;
+
+    void Close()
+    {
+        Handle.reset();
+        Owner->DeferredReleaseCompleted();
+        Owner = nullptr;
+    }
+};
 
 Process::Process(winrt::Microsoft::WSL::Containers::Container const& container, winrt::Microsoft::WSL::Containers::ProcessSettings const& settings) :
     Process(settings)
@@ -77,8 +78,32 @@ void Process::StartWaitingForExit()
         return;
     }
 
-    std::erase_if(m_exitWaits, [](const auto& wait) { return wait.Status() != winrt::Windows::Foundation::AsyncStatus::Started; });
-    m_exitWaits.push_back(StartWaitingForExitAsync(m_process));
+    // Start the wait without holding the lock, since an exited process raises Exited synchronously and its handlers can restart
+    // the container.
+    auto wait = StartWaitingForExitAsync(m_process);
+
+    // Declared before the lock so that completed waits, which can own the handle of a previous run, are released outside of it.
+    std::vector<winrt::Windows::Foundation::IAsyncAction> completedWaits;
+    auto lock = m_exitWaitsLock.lock_exclusive();
+    auto completed = std::ranges::partition(
+        m_exitWaits, [](const auto& exitWait) { return exitWait.Status() == winrt::Windows::Foundation::AsyncStatus::Started; });
+    completedWaits.assign(std::make_move_iterator(completed.begin()), std::make_move_iterator(completed.end()));
+    m_exitWaits.erase(completed.begin(), completed.end());
+    m_exitWaits.push_back(std::move(wait));
+}
+
+void Process::CancelExitWaits()
+{
+    std::vector<winrt::Windows::Foundation::IAsyncAction> exitWaits;
+    {
+        auto lock = m_exitWaitsLock.lock_exclusive();
+        exitWaits.swap(m_exitWaits);
+    }
+
+    for (auto& wait : exitWaits)
+    {
+        wait.Cancel();
+    }
 }
 
 winrt::Windows::Foundation::IAsyncAction Process::StartWaitingForExitAsync(std::shared_ptr<UniqueProcessHandle> process)
@@ -141,7 +166,31 @@ void Process::ReleaseProcessHandle(std::shared_ptr<UniqueProcessHandle> process)
     auto deferred = std::make_unique<DeferredProcessRelease>();
     deferred->Owner = get_strong();
     deferred->Handle = std::move(process);
+
+    {
+        auto lock = m_deferredReleaseLock.lock_exclusive();
+        if (m_pendingDeferredReleases++ == 0)
+        {
+            m_deferredReleasesCompleted.ResetEvent();
+        }
+    }
+
     ReleaseOnBackgroundThread(std::move(deferred));
+}
+
+void Process::DeferredReleaseCompleted() noexcept
+{
+    auto lock = m_deferredReleaseLock.lock_exclusive();
+    WI_ASSERT(m_pendingDeferredReleases > 0);
+    if (--m_pendingDeferredReleases == 0)
+    {
+        m_deferredReleasesCompleted.SetEvent();
+    }
+}
+
+void Process::WaitForDeferredReleases() const noexcept
+{
+    m_deferredReleasesCompleted.wait();
 }
 
 WslcProcessCallbacks Process::GetEventCallbacks() const noexcept
@@ -171,12 +220,14 @@ void Process::Start()
         winrt::check_hresult(WslcSetProcessSettingsCallbacks(&settings, &callbacks, this));
     }
 
+    // Write the handle straight into m_process, since the IO callbacks are activated, and can use it, before the call returns.
     wil::unique_cotaskmem_string errorMessage;
-    UniqueProcessHandle process;
-    auto hr = WslcCreateContainerProcess(GetHandle(m_container), &settings, process.put(), errorMessage.put());
+    m_process = std::make_shared<UniqueProcessHandle>();
+    auto resetOnFailure = wil::scope_exit([this]() { m_process.reset(); });
+    auto hr = WslcCreateContainerProcess(GetHandle(m_container), &settings, m_process->put(), errorMessage.put());
     THROW_MSG_IF_FAILED(hr, errorMessage);
+    resetOnFailure.release();
 
-    m_process = std::make_shared<UniqueProcessHandle>(std::move(process));
     m_container = nullptr;
     m_settings = nullptr;
 
@@ -185,7 +236,7 @@ void Process::Start()
 
 void Process::EnsureStarted() const
 {
-    if (!m_process)
+    if (!m_process || !*m_process)
     {
         throw winrt::hresult_illegal_method_call(L"Process has not been started");
     }
@@ -367,30 +418,35 @@ WslcProcess Process::ToHandle()
 
 void Process::Close()
 {
-    for (auto& wait : m_exitWaits)
+    CancelExitWaits();
+
+    // Only Event mode handles have IO callbacks, and releasing one waits for its callback to return.
+    if (m_outputMode != ProcessOutputMode::Event)
     {
-        wait.Cancel();
+        m_process.reset();
+        return;
+    }
+
+    if (IsInIOCallback())
+    {
+        if (m_process)
+        {
+            throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
+        }
+
+        return;
     }
 
     // EnsureStarted() rejects native operations after a successful release clears the process handle.
     if (m_process)
     {
-        // Only Event mode handles have IO callbacks, and releasing one waits for its callback to return.
-        if (m_outputMode == ProcessOutputMode::Event)
-        {
-            if (IsInIOCallback())
-            {
-                throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
-            }
-
-            winrt::check_hresult(WslcReleaseProcess(m_process->get()));
-            std::ignore = m_process->release();
-        }
-
+        winrt::check_hresult(WslcReleaseProcess(m_process->get()));
+        std::ignore = m_process->release();
         m_process.reset();
     }
 
-    m_exitWaits.clear();
+    // The callbacks of previous runs can still be running until the release of their handles completes.
+    WaitForDeferredReleases();
 }
 
 void Process::final_release(std::unique_ptr<Process> self) noexcept

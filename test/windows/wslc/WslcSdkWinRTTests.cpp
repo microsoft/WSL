@@ -1837,6 +1837,121 @@ class WslcSdkWinRtTests
         VERIFY_ARE_EQUAL(stdoutData, "RUN\nRUN\n");
     }
 
+    WSLC_TEST_METHOD(ContainerRestartFromInitProcessExitedEventDiscardMode)
+    {
+        auto procSettings = WSLCSDK::ProcessSettings();
+        procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sleep", L"1"}));
+
+        auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+        containerSettings.InitProcess(procSettings);
+
+        auto container = m_defaultSession.CreateContainer(containerSettings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+
+        // The first exit restarts the container from the worker raising Exited, which registers the exit wait of the new run.
+        auto initProcess = container.InitProcess();
+        std::atomic<int> exitCount{0};
+        HRESULT restartResult = E_UNEXPECTED;
+        wil::unique_event restarted{wil::EventOptions::ManualReset};
+        wil::unique_event secondExit{wil::EventOptions::ManualReset};
+        auto exitRevoker = initProcess.Exited(winrt::auto_revoke, [&](int32_t) {
+            if (exitCount++ > 0)
+            {
+                secondExit.SetEvent();
+                return;
+            }
+
+            try
+            {
+                container.Start();
+                restartResult = S_OK;
+            }
+            catch (...)
+            {
+                restartResult = wil::ResultFromCaughtException();
+            }
+
+            restarted.SetEvent();
+        });
+
+        container.Start();
+
+        VERIFY_IS_TRUE(restarted.wait(2 * 60 * 1000));
+        VERIFY_ARE_EQUAL(restartResult, S_OK);
+        VERIFY_IS_TRUE(secondExit.wait(2 * 60 * 1000));
+        VERIFY_ARE_EQUAL(exitCount.load(), 2);
+    }
+
+    WSLC_TEST_METHOD(CloseWaitsForInitProcessCallbacksOfPreviousRun)
+    {
+        for (const bool closeContainer : {false, true})
+        {
+            const std::wstring_view commandLine[] = {L"/bin/sh", L"-c", L"echo RUN"};
+            auto settings = WSLCSDK::ContainerSettings(L"debian:latest");
+            settings.InitProcess(MakeProcessSettings(commandLine));
+
+            // The opened container can be closed while the created one still deletes the container.
+            auto container = m_defaultSession.CreateContainer(settings);
+            auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+            auto opened = m_defaultSession.OpenContainer(container.Id(), WSLCSDK::ProcessOutputMode::Event);
+
+            // The first exit restarts the container, deferring the release of the handle whose callback is still running.
+            auto initProcess = opened.InitProcess();
+            std::atomic<int> exitCount{0};
+            std::atomic<bool> handlerReturned{false};
+            HRESULT restartResult = E_UNEXPECTED;
+            wil::unique_event restarted{wil::EventOptions::ManualReset};
+            wil::unique_event allowReturn{wil::EventOptions::ManualReset};
+            auto exitRevoker = initProcess.Exited(winrt::auto_revoke, [&](int32_t) {
+                if (exitCount++ > 0)
+                {
+                    return;
+                }
+
+                try
+                {
+                    opened.Start();
+                    restartResult = S_OK;
+                }
+                catch (...)
+                {
+                    restartResult = wil::ResultFromCaughtException();
+                }
+
+                restarted.SetEvent();
+                allowReturn.wait(2 * 60 * 1000);
+                handlerReturned = true;
+            });
+
+            // Declared before the scope exit so that a failure unblocks the handler before waiting for Close() to return.
+            std::future<bool> closed;
+            auto unblockHandler = wil::scope_exit([&]() { allowReturn.SetEvent(); });
+
+            opened.Start();
+            VERIFY_IS_TRUE(restarted.wait(2 * 60 * 1000));
+            VERIFY_ARE_EQUAL(restartResult, S_OK);
+
+            // Close() must not return while the callback of the previous run is still running.
+            closed = std::async(std::launch::async, [&]() {
+                if (closeContainer)
+                {
+                    opened.Close();
+                }
+                else
+                {
+                    initProcess.Close();
+                }
+
+                return handlerReturned.load();
+            });
+
+            VERIFY_ARE_EQUAL(closed.wait_for(1s), std::future_status::timeout);
+            allowReturn.SetEvent();
+            VERIFY_ARE_EQUAL(closed.wait_for(2min), std::future_status::ready);
+            VERIFY_IS_TRUE(closed.get());
+        }
+    }
+
     // A regression here deadlocks, so bound it with TAEF's TestTimeout (not enforced with /inproc).
     TAEF_BEGIN_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE(ProcessExitedHandlerCloseFromStaCallIsRejected)
     TEST_METHOD_PROPERTY(L"Ignore[not(@Version=2)]", L"true")
@@ -1858,6 +1973,7 @@ class WslcSdkWinRtTests
         auto initProcess = container.InitProcess();
 
         HRESULT staCloseResult = S_OK;
+        HRESULT staContainerCloseResult = S_OK;
         std::function<void()> closeOnSta = [&]() {
             try
             {
@@ -1866,6 +1982,15 @@ class WslcSdkWinRtTests
             catch (winrt::hresult_error const& e)
             {
                 staCloseResult = e.code();
+            }
+
+            try
+            {
+                container.Close();
+            }
+            catch (winrt::hresult_error const& e)
+            {
+                staContainerCloseResult = e.code();
             }
         };
 
@@ -1881,9 +2006,11 @@ class WslcSdkWinRtTests
         VERIFY_ARE_EQUAL(result.wait_for(2min), std::future_status::ready);
         VERIFY_SUCCEEDED(result.get());
         VERIFY_ARE_EQUAL(staCloseResult, HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
+        VERIFY_ARE_EQUAL(staContainerCloseResult, HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
 
         // Positive: The rejected Close() must not release anything, and Close() succeeds once the handler has returned.
         VERIFY_IS_TRUE(WSLCSDK::implementation::GetHandle(initProcess) == processHandle);
+        VERIFY_NO_THROW(std::ignore = container.Id());
         exitRevoker.revoke();
         initProcess.Close();
         VERIFY_THROWS_HR(std::ignore = initProcess.Pid(), E_ILLEGAL_METHOD_CALL);
@@ -2687,8 +2814,18 @@ class WslcSdkWinRtTests
 
         auto execProcess = container.CreateProcess(execProcSettings);
 
+        // IO callbacks can run before Start() returns, and must already be able to use the process.
+        HRESULT callbackStateResult = S_OK;
         execProcess.OutputReceived([&](winrt::array_view<uint8_t const> data) {
             stdoutData.append(reinterpret_cast<const char*>(data.data()), data.size());
+            try
+            {
+                std::ignore = execProcess.State();
+            }
+            catch (...)
+            {
+                callbackStateResult = wil::ResultFromCaughtException();
+            }
         });
         execProcess.ErrorReceived([&](winrt::array_view<uint8_t const> data) {
             stderrData.append(reinterpret_cast<const char*>(data.data()), data.size());
@@ -2696,6 +2833,7 @@ class WslcSdkWinRtTests
 
         StartProcessAndWaitForExit(execProcess);
 
+        VERIFY_ARE_EQUAL(callbackStateResult, S_OK);
         VERIFY_ARE_EQUAL(stdoutData, "EXEC_OUT\n");
         VERIFY_ARE_EQUAL(stderrData, "EXEC_ERR\n");
     }
