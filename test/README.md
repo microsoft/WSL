@@ -12,6 +12,67 @@ Executing tests with TAEF is done by invoking the `TE.exe` binary:
 2. Navigate to the subdirectory containing the built test binaries (`bin/<X64|Arm64>/<Debug|Release>/`)
 3. Execute the binaries via invoking TE and passing the test dll/s as arguments: `TE.exe test1.dll test2.dll test3.dll`
 
+## Reproducing a failure from CI
+
+Record the first failing phase (deployment, distro setup, test body, or
+cleanup), test name, build commit, architecture, configuration, `wsl --version`
+and `wsl -l -v`. Include the distro, whether it uses systemd, and any
+non-default configuration relevant to the test. Use a disposable test
+environment: some tests stop distributions or change their configuration.
+
+1. Deploy the build under test and use the matching test binaries. Use
+   `TE.exe <test.dll> /list` to confirm the method is in that build.
+2. Run just the failing method. For example, from the build output
+   directory containing the generated `test.bat` and `wsltests.dll`:
+
+   ```bat
+   .\test.bat /name:*BinfmtSurvivesDistroTermination*
+   ```
+
+   Confirm the method ran, rather than being skipped or matching zero tests.
+   If it only fails in the suite, rerun with the preceding test and preserve
+   the original distro startup order.
+3. Compare with a known-good build on the same host and distro. If setup
+   timed out, compare the outer job deadline with the inner retry window
+   before debugging the test assertion. Note the last successful setup step.
+4. For an intermittent failure, capture a [WSL trace](../doc/docs/debugging.md)
+   around one reproduction. Record timestamps, exit status and the first
+   error. Review traces for private data before sharing.
+
+### Example: Windows executables stop launching in WSL 2
+
+In the affected Linux shell, compare `command -v cmd.exe` with running
+`/mnt/c/Windows/System32/cmd.exe /c echo ok` (adjust the mount path if
+needed). If the absolute path works, check PATH propagation before debugging
+process creation. If it fails, first confirm the file is mounted and
+interop is intended to be enabled.
+
+Check `/proc/sys/fs/binfmt_misc/WSLInterop` before and after the failing
+transition. A missing registration and an unreachable interop server are
+different failures. For the latter, record whether `WSL_INTEROP` is set;
+an unset variable alone is not proof of failure because `/init` also tries
+parent processes. See [how interop works](../doc/docs/technical-documentation/interop.md).
+
+Use `SystemdBinfmtIsRestored` for startup and `BinfmtSurvivesDistroTermination`
+for a peer distro shutting down. Both are in [UnitTests.cpp](windows/wsl/UnitTests.cpp).
+For an intentionally disabled configuration, verify the same command succeeds
+in the enabled control first. Assert the exit status rather than a localized
+shell error message.
+
+### Example: a packaged DLL has no symbols
+
+Check the input selected by [CMake](../CMakeLists.txt) before looking in
+the build output. In a normal build `wsldevicehost.dll` comes directly
+from `Microsoft.WSL.DeviceHost`; only `wsldevicehost.pdb` is linked into
+the output directory for symbol publishing. With `WSL_DEVICEHOST_BIN`
+set, the local DLL and IDL are used instead and the package PDB link
+is skipped. Do not pair a local binary with a package PDB.
+
+Compare the installed DLL with the selected input for the same architecture.
+Check the matching PDB in the publishing input and verify that the debugger
+loads symbols for the installed DLL. A successful package build alone does
+not confirm symbol availability.
+
 ## test.bat Options
 
 The following options are handled by `test.bat` / `run-tests.ps1` before invoking TE.exe:
