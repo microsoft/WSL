@@ -268,7 +268,7 @@ class WSLCE2EContainerCreateTests
             hostDirectory.wstring(),
             AlpineImage.NameAndTag(),
             fileName));
-        auto errorMessage = std::format(L"sh: can't create /data/{}: Read-only file system\n", fileName);
+        auto errorMessage = std::format(L"sh: line 0: can't create /data/{}: Read-only file system\n", fileName);
         result.Verify({.Stdout = L"", .Stderr = errorMessage, .ExitCode = 1});
     }
 
