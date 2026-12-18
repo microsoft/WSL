@@ -282,6 +282,29 @@ int ExportDistribution(_In_ std::wstring_view commandLine)
     }
     else
     {
+        // Opening a directory for writing fails with ERROR_ACCESS_DENIED, which suggests a permission problem.
+        // Report that the target is a directory instead.
+        std::error_code error;
+        if (std::filesystem::is_directory(filePath, error))
+        {
+            LPCWSTR extension = L"tar";
+            if (WI_IsFlagSet(flags, LXSS_EXPORT_DISTRO_FLAGS_VHD))
+            {
+                extension = L"vhdx";
+            }
+            else if (WI_IsFlagSet(flags, LXSS_EXPORT_DISTRO_FLAGS_GZIP))
+            {
+                extension = L"tar.gz";
+            }
+            else if (WI_IsFlagSet(flags, LXSS_EXPORT_DISTRO_FLAGS_XZIP))
+            {
+                extension = L"tar.xz";
+            }
+
+            const auto examplePath = (filePath / std::format(L"{}.{}", name, extension)).wstring();
+            THROW_HR_WITH_USER_ERROR(E_INVALIDARG, Localization::MessageExportPathIsDirectory(filePath.c_str(), examplePath.c_str()));
+        }
+
         file.reset(CreateFileW(
             filePath.c_str(), GENERIC_WRITE, (FILE_SHARE_READ | FILE_SHARE_DELETE), nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
 
