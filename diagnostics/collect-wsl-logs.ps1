@@ -89,10 +89,9 @@ $folder = "WslLogs-" + (Get-Date -Format "yyyy-MM-dd_HH-mm-ss")
 mkdir -p $folder | Out-Null
 
 # Check if LogProfile is a custom file path or a profile name
-if ($LogProfile -ne $null -And [System.IO.File]::Exists($LogProfile))
+if ($LogProfile -ne $null -And (Test-Path -LiteralPath $LogProfile -PathType Leaf -ErrorAction Ignore))
 {
-    # User provided a custom .wprp file path - use it directly
-    $wprpFile = $LogProfile
+    $wprpFile = (Resolve-Path -LiteralPath $LogProfile).ProviderPath
     $wprpProfile = $null  # Use default profile in the file
 }
 else
