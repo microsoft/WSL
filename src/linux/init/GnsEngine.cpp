@@ -20,6 +20,49 @@ using wsl::shared::hns::ModifyRequestType;
 
 extern void SetDockerDaemonMtu(unsigned int NetworkMtu);
 
+namespace
+{
+
+void UpdateDockerBridgeMtu(unsigned int NetworkMtu)
+try
+{
+    if (NetworkMtu == 0)
+    {
+        return;
+    }
+
+    constexpr auto c_dockerBridgeName = "docker0";
+    const std::filesystem::path bridgeSysfsPath = "/sys/class/net/docker0";
+    std::error_code ec;
+    if (!std::filesystem::exists(bridgeSysfsPath, ec))
+    {
+        return;
+    }
+
+    // Update attached bridge port MTUs first so increasing the bridge MTU is not clamped by stale port MTUs.
+    const auto brifPath = bridgeSysfsPath / "brif";
+    if (std::filesystem::exists(brifPath, ec))
+    {
+        for (const auto& entry : std::filesystem::directory_iterator(brifPath, ec))
+        {
+            const auto portName = entry.path().filename().string();
+            try
+            {
+                auto portInterface = Interface::Open(portName);
+                portInterface.SetMtu(static_cast<int>(NetworkMtu));
+            }
+            CATCH_LOG()
+        }
+    }
+
+    GNS_LOG_INFO("Setting MTU to {} on interfaceName {}", NetworkMtu, c_dockerBridgeName);
+    auto bridgeInterface = Interface::Open(c_dockerBridgeName);
+    bridgeInterface.SetMtu(static_cast<int>(NetworkMtu));
+}
+CATCH_LOG()
+
+} // namespace
+
 constexpr auto c_interfaceLookupTimeout = std::chrono::seconds(30);
 constexpr auto c_interfaceLookupRetryPeriod = std::chrono::milliseconds(100);
 constexpr auto c_ipStrings = {"ip", "ip6"};
@@ -357,6 +400,7 @@ void GnsEngine::ProcessLinkChange(Interface& interface, const wsl::shared::hns::
         if (m_wslc && interface.Name() == "eth0")
         {
             SetDockerDaemonMtu(link.NlMtu);
+            UpdateDockerBridgeMtu(link.NlMtu);
         }
     }
 
