@@ -88,6 +88,7 @@ std::optional<LX_INIT_SYSTEM_AUDIT> DecodeSystemAudit(gsl::span<const gsl::byte>
     message.Header.MessageSize = sizeof(message);
     message.Operation = *operation;
     message.TimestampNs = base.timestamp_exit_ns != 0 ? base.timestamp_exit_ns : base.timestamp_enter_ns;
+    message.CgroupId = base.cgroup_id;
     message.Pid = base.pid;
     message.Tid = base.tid;
     message.Uid = message.Euid = message.Gid = message.Egid = INVALID_CRED;

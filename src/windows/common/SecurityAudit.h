@@ -3,6 +3,7 @@
 #pragma once
 
 #include <authz.h>
+#include <gsl/gsl>
 #include <guiddef.h>
 #include <wil/resource.h>
 #include <cstdint>
@@ -10,7 +11,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <gsl/gsl>
 #include <nlohmann/json_fwd.hpp>
 #include "lxinitshared.h"
 
@@ -62,19 +62,26 @@ std::wstring FormatEventField(const nlohmann::json& object, const char* name);
 std::wstring NormalizeEventMessage(std::wstring_view text);
 std::wstring FormatSyscallEventDisplay(std::string_view syscall, std::wstring_view text);
 
-uint32_t GetAuditEventPidNamespace(gsl::span<const gsl::byte> bytes);
+struct AuditEventContext
+{
+    uint32_t PidNamespace{};
+    uint64_t CgroupId{};
+};
+
+AuditEventContext GetAuditEventContext(gsl::span<const gsl::byte> bytes);
 
 class EventSource
 {
 public:
-    EventSource();
+    explicit EventSource(std::wstring wslcVmId = {});
     NON_COPYABLE(EventSource);
     NON_MOVABLE(EventSource);
 
-    void Report(DWORD eventId, std::span<std::wstring> fields);
+    void Report(DWORD eventId, std::span<const std::wstring> fields);
 
 private:
     static void Close(AUTHZ_SECURITY_EVENT_PROVIDER_HANDLE provider) noexcept;
+    std::wstring m_wslcVmId;
     wil::unique_handle m_token;
     wil::unique_any<AUTHZ_SECURITY_EVENT_PROVIDER_HANDLE, decltype(&Close), Close> m_provider;
 };

@@ -2409,7 +2409,7 @@ try
     {
         gsl::span<gsl::byte> bytes;
         (void)channel.ReceiveMessage<MESSAGE_HEADER>(&bytes);
-        const auto attribution = buildAttribution(securityaudit::GetAuditEventPidNamespace(bytes));
+        const auto attribution = buildAttribution(securityaudit::GetAuditEventContext(bytes).PidNamespace);
         securityaudit::ReportEvent(source, bytes, categories, includeCommandLine, &attribution);
     }
 }

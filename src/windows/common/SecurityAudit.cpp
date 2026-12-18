@@ -294,7 +294,8 @@ std::wstring FormatSyscallEventDisplay(std::string_view syscall, std::wstring_vi
         L"\n\n" + std::wstring(text));
 }
 
-EventSource::EventSource() : m_token(AcquireTokenWithPrivilege(SE_AUDIT_NAME))
+EventSource::EventSource(std::wstring wslcVmId) :
+    m_wslcVmId(std::move(wslcVmId)), m_token(AcquireTokenWithPrivilege(SE_AUDIT_NAME))
 {
     auto impersonation = wil::impersonate_token(m_token.get());
     EnsureInstalled();
@@ -306,64 +307,77 @@ void EventSource::Close(AUTHZ_SECURITY_EVENT_PROVIDER_HANDLE provider) noexcept
     LOG_IF_WIN32_BOOL_FALSE(AuthzUnregisterSecurityEventSource(0, &provider));
 }
 
-void EventSource::Report(DWORD eventId, std::span<std::wstring> fields)
+void EventSource::Report(DWORD eventId, std::span<const std::wstring> fields)
 {
-    THROW_HR_IF(E_INVALIDARG, eventId > UINT16_MAX || fields.empty() || fields.size() > USHRT_MAX);
+    const size_t totalFields = fields.size() + (m_wslcVmId.empty() ? 0 : 1);
+    THROW_HR_IF(E_INVALIDARG, eventId > UINT16_MAX || fields.size() < 2 || totalFields > USHRT_MAX);
+    std::wstring wslcDisplayField;
+    if (!m_wslcVmId.empty())
+    {
+        wslcDisplayField = fields[1] + L"\r\n" + wsl::shared::Localization::MessageWslcAuditVmId(m_wslcVmId);
+    }
     auto impersonation = wil::impersonate_token(m_token.get());
     std::array<AUDIT_PARAM, 8> stackValues{};
     std::vector<AUDIT_PARAM> heapValues;
     AUDIT_PARAM* values = stackValues.data();
-    if (fields.size() > stackValues.size())
+    if (totalFields > stackValues.size())
     {
-        heapValues.resize(fields.size());
+        heapValues.resize(totalFields);
         values = heapValues.data();
     }
     for (size_t index = 0; index < fields.size(); ++index)
     {
         values[index].Type = APT_String;
-        values[index].String = fields[index].data();
+        values[index].String =
+            (index == 1 && !m_wslcVmId.empty()) ? wslcDisplayField.data() : const_cast<PWSTR>(fields[index].c_str());
     }
-    AUDIT_PARAMS parameters{sizeof(AUDIT_PARAMS), APF_AuditSuccess, static_cast<USHORT>(fields.size()), values};
+    if (!m_wslcVmId.empty())
+    {
+        // Append a machine-readable origin without shifting existing PID, JSON or display insertions.
+        values[fields.size()].Type = APT_String;
+        values[fields.size()].String = m_wslcVmId.data();
+    }
+    AUDIT_PARAMS parameters{sizeof(AUDIT_PARAMS), APF_AuditSuccess, static_cast<USHORT>(totalFields), values};
     THROW_IF_WIN32_BOOL_FALSE(AuthzReportSecurityEventFromParams(0, m_provider.get(), eventId, nullptr, &parameters));
 }
 
-uint32_t GetAuditEventPidNamespace(gsl::span<const gsl::byte> bytes)
+AuditEventContext GetAuditEventContext(gsl::span<const gsl::byte> bytes)
 {
     const auto* header = gslhelpers::try_get_struct<const MESSAGE_HEADER>(bytes);
     if (!header)
     {
-        return 0;
+        return {};
     }
     switch (header->MessageType)
     {
     case LxInitMessageProcessCreated:
         if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_PROCESS_CREATED>(bytes))
         {
-            return event->PidNamespace;
+            return {event->PidNamespace, event->CgroupId};
         }
         break;
     case LxInitMessageNetworkAudit:
         if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_NETWORK_AUDIT>(bytes))
         {
-            return event->PidNamespace;
+            return {event->PidNamespace, event->CgroupId};
         }
         break;
     case LxInitMessageSystemAudit:
         if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_SYSTEM_AUDIT>(bytes))
         {
-            return event->PidNamespace;
+            return {event->PidNamespace, event->CgroupId};
         }
         break;
     case LxInitMessageProcessExecutedDetails:
         if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes))
         {
-            return event->PidNamespace;
+            return {event->PidNamespace, event->CgroupId};
         }
         break;
     default:
         break;
     }
-    return 0;
+    return {};
 }
 
 void ReportEvent(
