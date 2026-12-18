@@ -353,6 +353,9 @@ void ImageService::Build(
         iidPathStr = wsl::windows::common::filesystem::GetCanonicalPath(*iidFilePath).wstring();
     }
 
+    // The Dockerfile's base images are only known to the builder, so forward every saved login.
+    auto registryAuthConfigs = RegistryService::GetAllAuthConfigs();
+
     WSLCBuildImageOptions options{
         .ContextPath = buildContext.ContextPath.empty() ? nullptr : buildContext.ContextPath.c_str(),
         .DockerfileHandle = buildContext.DockerfileHandle != nullptr ? ToCOMInputHandle(buildContext.DockerfileHandle)
@@ -371,6 +374,7 @@ void ImageService::Build(
         .ContextHandle = buildContext.ContextHandle != nullptr ? ToCOMInputHandle(buildContext.ContextHandle)
                                                                : WSLCHandle{.Type = WSLCHandleTypeUnknown},
         .DockerfilePath = buildContext.DockerfilePath.empty() ? nullptr : buildContext.DockerfilePath.c_str(),
+        .RegistryAuthConfigs = registryAuthConfigs.empty() ? nullptr : registryAuthConfigs.c_str(),
     };
 
     THROW_IF_FAILED(session.Get()->BuildImage(&options, callback, cancelEvent));
