@@ -24,7 +24,7 @@ Abstract:
 #include "hcs.hpp"
 #include "ContainerNameGenerator.h"
 #include "WSLCE2EHelpers.h"
-#include "HttpHeaderEndDetector.h"
+#include "HttpResponseHeaderParser.h"
 #include "WSLCSessionDefaults.h"
 #include <nlohmann/json.hpp>
 #include <TlHelp32.h>
@@ -15344,37 +15344,51 @@ sys.exit(1 if queries else 0)
         VERIFY_IS_TRUE(payload == output);
     }
 
-    TEST_METHOD(HttpHeaderEndDetector)
+    TEST_METHOD(HttpResponseHeaderSplitReads)
     {
-        // Returns the index of the byte of header end, or -1 if the header never ends.
-        const auto headerEndIndex = [](std::string_view input) {
-            wsl::windows::common::HttpHeaderEndDetector detector;
-            for (size_t i = 0; i < input.size(); i++)
+        constexpr std::string_view response = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nX-Test: value\r\n\r\nbody";
+        const auto verify = [&](size_t firstRead, size_t nextRead) {
+            wsl::windows::common::HttpResponseHeaderParser parser;
+            std::string body;
+            auto remaining = response;
+            for (auto size = firstRead; !remaining.empty(); size = nextRead)
             {
-                if (detector.Consume(input[i]))
-                {
-                    return static_cast<int>(i);
-                }
+                const auto chunk = remaining.substr(0, size);
+                body.append(chunk.substr(parser.Consume(chunk)));
+                remaining.remove_prefix(chunk.size());
             }
 
-            return -1;
+            VERIFY_IS_TRUE(parser.IsDone());
+            VERIFY_ARE_EQUAL(200u, parser.Get().result_int());
+            VERIFY_IS_TRUE(parser.Get()["Content-Length"] == "4");
+            VERIFY_IS_TRUE(parser.Get()["X-Test"] == "value");
+            VERIFY_IS_TRUE(body == "body");
         };
 
-        VERIFY_ARE_EQUAL(3, headerEndIndex("\r\n\r\n"));
-        VERIFY_ARE_EQUAL(4, headerEndIndex("a\r\n\r\n"));
-        VERIFY_ARE_EQUAL(7, headerEndIndex("a\r\nb\r\n\r\n"));
-        VERIFY_ARE_EQUAL(4, headerEndIndex("\r\r\n\r\n"));
-        VERIFY_ARE_EQUAL(3, headerEndIndex("\r\n\r\nbody"));
+        for (size_t split = 1; split <= response.size(); ++split)
+        {
+            verify(split, response.size());
+        }
+        verify(1, 1);
 
-        VERIFY_ARE_EQUAL(-1, headerEndIndex(""));
-        VERIFY_ARE_EQUAL(-1, headerEndIndex("Header: value\r\n"));
-        VERIFY_ARE_EQUAL(-1, headerEndIndex("HTTP/1.1 200 OK\r\n"));
-        VERIFY_ARE_EQUAL(-1, headerEndIndex("\r\n\r"));
+        for (std::string_view input : {"", "HTTP/1.1 200 OK\r\n", "HTTP/1.1 200 OK\r\nX-Test: value\r\n", "HTTP/1.1 200 OK\r\n\r"})
+        {
+            wsl::windows::common::HttpResponseHeaderParser parser;
+            VERIFY_ARE_EQUAL(input.size(), parser.Consume(input));
+            VERIFY_IS_FALSE(parser.IsDone());
+        }
 
-        // Detection is strict.
-        VERIFY_ARE_EQUAL(-1, headerEndIndex("\n\n"));
-        VERIFY_ARE_EQUAL(-1, headerEndIndex("\r\n\n"));
-        VERIFY_ARE_EQUAL(-1, headerEndIndex("\n\r\n"));
+        for (std::string_view field :
+             {"X-Test: value\n\nbody", "X-Test: value\r\n\nbody", "X-Test: value\n\r\nbody", "MissingColon\r\n\r\n"})
+        {
+            wsl::windows::common::HttpResponseHeaderParser parser;
+            parser.Consume("HTTP/1.1 200 OK\r\n");
+            VERIFY_ARE_EQUAL(E_UNEXPECTED, wil::ResultFromException([&] { parser.Consume(field); }));
+        }
+
+        wsl::windows::common::HttpResponseHeaderParser parser;
+        parser.Consume("HTTP/1.1 200 OK\r\nContent-");
+        VERIFY_ARE_EQUAL(E_UNEXPECTED, wil::ResultFromException([&] { parser.Consume("Length: invalid\r\n\r\n"); }));
     }
 
     WSLC_TEST_METHOD(ContainerRecoveryFromStorage)
