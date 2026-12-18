@@ -17,6 +17,8 @@ Abstract:
 
 namespace winrt::Microsoft::WSL::Containers::implementation {
 
+using UniqueProcessHandle = wil::unique_any<WslcProcess, decltype(&WslcReleaseProcess), &WslcReleaseProcess>;
+
 struct Process : ProcessT<Process>
 {
     Process() = default;
@@ -49,6 +51,10 @@ struct Process : ProcessT<Process>
     // Returns the WslcProcessCallbacks struct pointing to the static callbacks with 'this' as context.
     // Only meaningful when OutputMode is Event; the callbacks fire into m_outputReceivedEvent etc.
     WslcProcessCallbacks GetEventCallbacks() const noexcept;
+    // True on a thread running an IO callback, or serving a synchronous COM call made from one.
+    bool IsInIOCallback() const;
+    // Waits for the callbacks of previous runs, whose handles are released on a worker, to return.
+    void WaitForDeferredReleases() const noexcept;
 
 private:
     void EnsureStarted() const;
@@ -56,7 +62,21 @@ private:
     void EnsureCanStart() const;
 
     void StartWaitingForExit();
-    winrt::Windows::Foundation::IAsyncAction StartWaitingForExitAsync();
+    winrt::Windows::Foundation::IAsyncAction StartWaitingForExitAsync(std::shared_ptr<UniqueProcessHandle> process);
+    void CancelExitWaits();
+    void ReleaseProcessHandle(std::shared_ptr<UniqueProcessHandle> process);
+
+    struct DeferredProcessRelease;
+    void DeferredReleaseCompleted() noexcept;
+
+    struct IOCallbackContext
+    {
+        DWORD ThreadId;
+        GUID LogicalThreadId;
+    };
+
+    void EnterIOCallback();
+    void LeaveIOCallback() noexcept;
 
     static void CALLBACK OutputCallback(
         WslcProcessIOHandle ioHandle, _In_reads_bytes_(dataBytes) const BYTE* data, _In_ uint32_t dataBytes, _In_opt_ PVOID context) noexcept;
@@ -68,16 +88,29 @@ private:
 
     winrt::Microsoft::WSL::Containers::ProcessOutputMode m_outputMode{winrt::Microsoft::WSL::Containers::ProcessOutputMode::Discard};
 
-    winrt::Windows::Foundation::IAsyncAction m_waitForExitAction{nullptr};
+    // One wait per run: the wait of a previous run keeps going after a restart so that its Exited event is still raised.
+    // An Exited handler can restart the container from a worker thread, which registers a new wait concurrently.
+    wil::srwlock m_exitWaitsLock;
+    _Guarded_by_(m_exitWaitsLock) std::vector<winrt::Windows::Foundation::IAsyncAction> m_exitWaits;
 
     // For output mode Event
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessOutputHandler> m_outputReceivedEvent;
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessOutputHandler> m_errorReceivedEvent;
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessExitHandler> m_exitedEvent;
 
+    // Threads running an IO callback, and the logical threads of synchronous COM calls they make.
+    mutable wil::srwlock m_ioCallbackLock;
+    _Guarded_by_(m_ioCallbackLock) std::vector<IOCallbackContext> m_ioCallbacks;
+
+    // Handles of previous runs being released on a worker, whose callbacks can still be running. Close() waits for them.
+    wil::srwlock m_deferredReleaseLock;
+    _Guarded_by_(m_deferredReleaseLock) uint32_t m_pendingDeferredReleases { 0 };
+    wil::unique_event m_deferredReleasesCompleted{wil::EventOptions::ManualReset | wil::EventOptions::Signaled};
+
     // Releasing the process handle will disconnect the callbacks.
     // Keep this at the end so that it is released first, ensuring the events aren't destroyed while they may still be signaled.
-    wil::unique_any<WslcProcess, decltype(&WslcReleaseProcess), &WslcReleaseProcess> m_process{nullptr};
+    // The exit wait of a run shares the handle of that run, so the handle outlives its replacement by a restart.
+    std::shared_ptr<UniqueProcessHandle> m_process;
 };
 
 } // namespace winrt::Microsoft::WSL::Containers::implementation
