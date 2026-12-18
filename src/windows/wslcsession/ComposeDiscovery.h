@@ -4,6 +4,7 @@
 
 #include "WSLCContainerMetadata.h"
 #include "docker_schema.h"
+#include <array>
 #include <compare>
 #include <cstdint>
 #include <functional>
@@ -47,6 +48,22 @@ enum class ComposeObservationScope
 {
     Project,
     Containers,
+};
+
+struct ComposeActionObservation
+{
+    WSLCComposeAction Action;
+    ComposeObservationScope Scope;
+};
+
+inline constexpr std::array c_composeActionObservations{
+    ComposeActionObservation{WSLCComposeActionCreate, ComposeObservationScope::Project},
+    ComposeActionObservation{WSLCComposeActionUp, ComposeObservationScope::Project},
+    ComposeActionObservation{WSLCComposeActionStart, ComposeObservationScope::Containers},
+    ComposeActionObservation{WSLCComposeActionAttach, ComposeObservationScope::Containers},
+    ComposeActionObservation{WSLCComposeActionStop, ComposeObservationScope::Containers},
+    ComposeActionObservation{WSLCComposeActionKill, ComposeObservationScope::Containers},
+    ComposeActionObservation{WSLCComposeActionRemove, ComposeObservationScope::Containers},
 };
 
 enum class ComposeHostEvidence

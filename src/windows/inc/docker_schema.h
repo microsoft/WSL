@@ -434,6 +434,7 @@ struct InspectEndpointIPAMConfig
 
 struct EndpointSettings
 {
+    std::string NetworkID;
     std::string IPAddress;
     std::string Gateway;
     std::string MacAddress;
@@ -443,7 +444,7 @@ struct EndpointSettings
     std::optional<std::map<std::string, std::string>> DriverOpts;
     std::optional<InspectEndpointIPAMConfig> IPAMConfig;
 
-    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(EndpointSettings, IPAddress, Gateway, MacAddress, IPPrefixLen, Aliases, Links, DriverOpts, IPAMConfig);
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(EndpointSettings, NetworkID, IPAddress, Gateway, MacAddress, IPPrefixLen, Aliases, Links, DriverOpts, IPAMConfig);
 };
 
 struct NetworkingConfig

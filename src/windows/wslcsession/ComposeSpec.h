@@ -30,6 +30,8 @@ struct ComposeContainerDefinition
     std::vector<std::string> Command;
     std::vector<std::string> Environment;
     std::string WorkingDirectory;
+    bool HasExplicitName{};
+    bool HasExplicitCommand{};
 
     struct Volume
     {
