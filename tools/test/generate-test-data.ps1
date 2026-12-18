@@ -11,7 +11,7 @@ Set-StrictMode -Version Latest
 $WorkingDirectory = Join-Path $PSScriptRoot "test-data"
 $OutputDirectory = $PWD.Path
 
-# Images are pinned so adding new content to the nuget package does't risk breaking existing tests.
+# Images are pinned so adding new content to the nuget package doesn't risk breaking existing tests.
 $TestImages = @(
     @{ Name = "alpine:latest"; Repository = "docker.io/library/alpine"; Digest = "sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"; FileName = "alpine-latest.tar" }
     @{ Name = "debian:latest"; Repository = "docker.io/library/debian"; Digest = "sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2"; FileName = "debian-latest.tar" }
