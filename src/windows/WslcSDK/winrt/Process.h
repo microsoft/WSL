@@ -17,6 +17,8 @@ Abstract:
 
 namespace winrt::Microsoft::WSL::Containers::implementation {
 
+using unique_wslc_process = wil::unique_any<WslcProcess, decltype(&WslcReleaseProcess), &WslcReleaseProcess>;
+
 struct Process : ProcessT<Process>
 {
     Process() = default;
@@ -45,18 +47,31 @@ struct Process : ProcessT<Process>
 
     WslcProcess ToHandle();
     ProcessOutputMode OutputMode();
+    // Takes ownership of the handle, replacing the one from a previous container run.
     void AttachHandle(WslcProcess handle);
     // Returns the WslcProcessCallbacks struct pointing to the static callbacks with 'this' as context.
     // Only meaningful when OutputMode is Event; the callbacks fire into m_outputReceivedEvent etc.
     WslcProcessCallbacks GetEventCallbacks() const noexcept;
 
 private:
-    void EnsureStarted() const;
+    // Holds the lock during the call, so that Close() can't release the handle while it is in use.
+    template <typename TFunction, typename... TArgs>
+    HRESULT CallProcess(TFunction function, TArgs&&... args) const
+    {
+        auto lock = m_lock.lock_shared();
+        if (!m_process || !*m_process)
+        {
+            throw winrt::hresult_illegal_method_call(L"Process has not been started");
+        }
+
+        return function(m_process->get(), std::forward<TArgs>(args)...);
+    }
+
     void EnsureNotStarted() const;
     void EnsureCanStart() const;
 
-    void StartWaitingForExit();
-    winrt::Windows::Foundation::IAsyncAction StartWaitingForExitAsync();
+    void StartWaitingForExit(std::shared_ptr<unique_wslc_process> process);
+    winrt::Windows::Foundation::IAsyncAction StartWaitingForExitAsync(std::shared_ptr<unique_wslc_process> process);
 
     static void CALLBACK OutputCallback(
         WslcProcessIOHandle ioHandle, _In_reads_bytes_(dataBytes) const BYTE* data, _In_ uint32_t dataBytes, _In_opt_ PVOID context) noexcept;
@@ -68,16 +83,19 @@ private:
 
     winrt::Microsoft::WSL::Containers::ProcessOutputMode m_outputMode{winrt::Microsoft::WSL::Containers::ProcessOutputMode::Discard};
 
-    winrt::Windows::Foundation::IAsyncAction m_waitForExitAction{nullptr};
-
     // For output mode Event
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessOutputHandler> m_outputReceivedEvent;
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessOutputHandler> m_errorReceivedEvent;
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessExitHandler> m_exitedEvent;
 
+    mutable wil::srwlock m_lock;
+
+    _Guarded_by_(m_lock) winrt::Windows::Foundation::IAsyncAction m_waitForExitAction { nullptr };
+
     // Releasing the process handle will disconnect the callbacks.
     // Keep this at the end so that it is released first, ensuring the events aren't destroyed while they may still be signaled.
-    wil::unique_any<WslcProcess, decltype(&WslcReleaseProcess), &WslcReleaseProcess> m_process{nullptr};
+    // The exit wait holds its own reference, so a container restart can replace it while the wait still uses it.
+    _Guarded_by_(m_lock) std::shared_ptr<unique_wslc_process> m_process;
 };
 
 } // namespace winrt::Microsoft::WSL::Containers::implementation

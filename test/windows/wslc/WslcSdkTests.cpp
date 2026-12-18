@@ -3098,7 +3098,8 @@ class WslcSdkTests
                 return;
             }
 
-            // Both calls should fail with ERROR_INVALID_HANDLE_STATE without consuming the handles.
+            // An init process handle doesn't own the container's IO callbacks, so it can be released from them. The container
+            // release waits for its IO callbacks, so it must fail with ERROR_INVALID_HANDLE_STATE without consuming the handle.
             cx->releaseProcessHr.store(WslcReleaseProcess(process));
             cx->releaseContainerHr.store(WslcReleaseContainer(container));
             cx->done.SetEvent();
@@ -3131,7 +3132,8 @@ class WslcSdkTests
 
         VERIFY_ARE_EQUAL(WaitForSingleObject(ctx.done.get(), 30 * 1000), static_cast<DWORD>(WAIT_OBJECT_0));
 
-        VERIFY_ARE_EQUAL(ctx.releaseProcessHr.load(), HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
+        VERIFY_SUCCEEDED(ctx.releaseProcessHr.load());
+        std::ignore = process.release();
         VERIFY_ARE_EQUAL(ctx.releaseContainerHr.load(), HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
     }
 
