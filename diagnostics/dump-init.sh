@@ -18,7 +18,7 @@ fi
 declare -a pids_to_dump
 
 for proc in /proc/[0-9]*; do
-  stat=$(<"$proc/stat") || continue
+  IFS= read -r stat < "$proc/stat" || continue
   read -r _ parent _ _ _ _ flags _ <<< "${stat##*) }"
 
   # Skip kernel threads to make the output easier to read
