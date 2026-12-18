@@ -359,14 +359,11 @@ $wslgJob = Start-Job -ScriptBlock {
     $destWsl = "$(& wsl.exe --system --user root -e wslpath -u "$DestFull" 2>$null)".Trim()
     if ([string]::IsNullOrWhiteSpace($destWsl)) { return }
 
-    # Destination is passed as $1 so paths containing a single quote are handled safely. In
-    # `sh -c '<script>' sh <arg>`, the token after the script becomes $0 (here "sh") and the
-    # next becomes $1 (the destination path).
-    & wsl.exe --system --user root -e sh -c 'cp /mnt/wslg/pulseaudio.log /mnt/wslg/weston.log /mnt/wslg/wlog.log /mnt/wslg/stderr.log /mnt/wslg/versions.txt "$1/" 2>/dev/null; exit 0' sh "$destWsl"
+    & wsl.exe --system --user root -e cp /mnt/wslg/pulseaudio.log /mnt/wslg/weston.log /mnt/wslg/wlog.log /mnt/wslg/stderr.log /mnt/wslg/versions.txt "$destWsl/" 2>$null
 
     if ($CollectDumps)
     {
-        & wsl.exe --system --user root -e sh -c '[ -d /mnt/wslg/dumps ] && cp -r /mnt/wslg/dumps "$1/dumps"; exit 0' sh "$destWsl"
+        & wsl.exe --system --user root -e cp -r /mnt/wslg/dumps/ "$destWsl/" 2>$null
     }
 } -ArgumentList (Resolve-Path $wslgFolder).Path, ([bool]$Dump)
 
