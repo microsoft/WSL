@@ -265,13 +265,10 @@ void StartCompose(CLIExecutionContext& context)
 
 void StopCompose(CLIExecutionContext& context)
 {
-    constexpr LONG c_defaultTimeout = 10;
-    const LONG timeout = context.Args.Contains(ArgType::Time) ? context.Args.GetValue<ArgType::Time>() : c_defaultTimeout;
-    THROW_HR_IF(E_INVALIDARG, timeout < 0);
+    const LONG timeout = context.Args.GetValue<ArgType::Timeout>(WSLC_STOP_TIMEOUT_DEFAULT);
 
     auto& session = context.Data.Get<Data::Session>();
-    ComposeService::Stop(
-        context.Terminal, session, context.Data.Get<Data::ComposeProject>(), static_cast<ULONG>(timeout), context.CreateCancelEvent());
+    ComposeService::Stop(context.Terminal, session, context.Data.Get<Data::ComposeProject>(), timeout, context.CreateCancelEvent());
 }
 
 void KillCompose(CLIExecutionContext& context)

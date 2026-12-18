@@ -284,7 +284,7 @@ class WSLCCLICommandUnitTests
         VERIFY_IS_TRUE(subcommands[6]->GetArguments().empty());
         VERIFY_IS_TRUE(subcommands[7]->GetArguments().empty());
         VERIFY_ARE_EQUAL(1u, subcommands[8]->GetArguments().size());
-        VERIFY_ARE_EQUAL(ArgType::Time, subcommands[8]->GetArguments()[0].Type());
+        VERIFY_ARE_EQUAL(ArgType::Timeout, subcommands[8]->GetArguments()[0].Type());
         VERIFY_IS_TRUE(subcommands[9]->GetArguments().empty());
         VERIFY_ARE_EQUAL(2u, subcommands[6]->Aliases().size());
         VERIFY_ARE_EQUAL(std::wstring_view{L"delete"}, subcommands[6]->Aliases()[0]);

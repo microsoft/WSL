@@ -31,7 +31,7 @@ struct ComposeService
     static int Up(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent, HANDLE forceCancelEvent);
     static void Start(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent);
     static int Attach(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent);
-    static void Stop(Terminal& terminal, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent);
+    static void Stop(Terminal& terminal, models::Session& session, const models::ComposeProject& project, LONG timeout, HANDLE cancelEvent);
     static void Remove(Terminal& terminal, models::Session& session, const models::ComposeProject& project, HANDLE cancelEvent);
     static void ForceKill(Terminal& terminal, models::Session& session, const std::string& projectKey);
 
