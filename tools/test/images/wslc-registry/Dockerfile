@@ -1,4 +1,4 @@
-FROM registry:3
+FROM registry:3@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
 
 RUN apk add --no-cache apache2-utils
 
