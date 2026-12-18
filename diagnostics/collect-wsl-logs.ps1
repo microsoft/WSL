@@ -200,12 +200,6 @@ get-acl "C:\ProgramData\Microsoft\Windows\WindowsApps" -ErrorAction Ignore | For
 Get-WindowsOptionalFeature -Online > $folder/optional-components.txt
 bcdedit.exe > $folder/bcdedit.txt
 
-$uninstallLogs = "$env:TEMP/wsl-uninstall-logs.txt"
-if (Test-Path $uninstallLogs)
-{
-    Copy-Item $uninstallLogs $folder | Out-Null
-}
-
 $wprOutputLog = "$folder/wpr.txt"
 
 # Build wpr command - if wprpProfile is set, use profile syntax, otherwise use file only
@@ -437,6 +431,7 @@ Copy-Item "C:\Windows\temp\wsl-install-log.txt" $folder -ErrorAction ignore
 
 # Collect MSI verbose install log (preserved on failure by wsl --update or WslInstaller service).
 Copy-Item "$env:TEMP\wsl-install-logs.txt" $folder -ErrorAction ignore
+Copy-Item "$env:TEMP\wsl-uninstall-logs.txt" $folder -ErrorAction ignore
 
 $logArchive = "$(Resolve-Path $folder).tar.gz"
 $archiveCreated = $false
