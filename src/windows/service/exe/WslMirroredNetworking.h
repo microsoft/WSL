@@ -224,6 +224,8 @@ private:
     _Guarded_by_(m_networkLock) DnsInfo m_trackedDnsInfo;
     // The current DNS info on the host
     _Guarded_by_(m_networkLock) DnsInfo m_dnsInfo;
+    // Indicates whether a DNS refresh is pending.
+    _Guarded_by_(m_networkLock) bool m_dnsRefreshPending = false;
 
     std::wstring m_dnsTunnelingIpAddress;
 
