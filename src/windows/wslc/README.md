@@ -41,6 +41,8 @@ build stages, Dockerfile frontends, and registry exporters used by a build.
 An explicit authfile is authoritative: a missing registry is accessed
 anonymously, **never** using a saved login. Malformed files fail without
 falling back. Empty `{"auths": {}}` explicitly selects anonymous access.
+Files with duplicate JSON keys or multiple entries that normalize to the
+same registry are rejected.
 Without `--authfile`, existing credential behavior is unchanged.
 
 Files are limited to 1 MiB. Registry keys may include an HTTP/HTTPS scheme,

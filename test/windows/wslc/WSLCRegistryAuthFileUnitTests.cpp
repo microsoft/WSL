@@ -113,6 +113,27 @@ class WSLCRegistryAuthFileUnitTests
         VERIFY_ARE_EQUAL(BuildRegistryAuthHeader("first", largeToken), first.Resolve("registry.example.com"));
     }
 
+    TEST_METHOD(RejectsDuplicateJsonKeysWithoutLeakingCredentials)
+    {
+        const auto valid = RegistryAuthFile::Parse(
+            R"({"auths":{"first.example.com":{"auth":"dTpw"},"second.example.com":{"auth":"dTpw"}},"ignored":[{"name":"one"},{"name":"two"}]})");
+        VERIFY_ARE_EQUAL(BuildRegistryAuthHeader("u", "p"), valid.Resolve("first.example.com"));
+        VERIFY_ARE_EQUAL(BuildRegistryAuthHeader("u", "p"), valid.Resolve("second.example.com"));
+
+        for (const auto* content :
+             {R"({"auths":{"example.com":{},"example.com":{"password":"sensitive-test-value"}}})",
+              R"({"auths":{"example.com":{},"example\u002ecom":{"password":"sensitive-test-value"}}})",
+              R"({"auths":{},"auths":{"example.com":{"password":"sensitive-test-value"}}})",
+              R"({"auths":{"example.com":{"password":"sensitive-test-value","password":"other"}}})",
+              R"({"credsStore":"sensitive-test-value","credsStore":"","auths":{}})"})
+        {
+            VERIFY_THROWS_SPECIFIC(RegistryAuthFile::Parse(content), wil::ResultException, [](const wil::ResultException& exception) {
+                return exception.GetErrorCode() == WSL_E_INVALID_JSON &&
+                       std::string{exception.what()}.find("sensitive-test-value") == std::string::npos;
+            });
+        }
+    }
+
     TEST_METHOD(LoadTakesAReadOnlySnapshotAndRejectsOversizedFiles)
     {
         filesystem::TempFile file(GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS);

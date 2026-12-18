@@ -124,7 +124,7 @@ class WSLCE2ERegistryTests
         const auto& testImage = AlpineTestImage();
         TestImageRegistry::Instance().EnsureLoaded(testImage);
         auto session = OpenDefaultElevatedSession();
-        auto [registry, address] = StartLocalRegistry(*session, c_username, c_password, 15011);
+        auto [registry, address] = StartLocalRegistry(*session, c_username, c_password, 15021);
         const auto addressW = string::MultiByteToWide(address);
         const auto image = TagImageForRegistry(testImage.NameAndTag(), addressW);
         const auto testRoot = std::filesystem::current_path() / L"wslc-e2e-authfile";
@@ -164,8 +164,8 @@ class WSLCE2ERegistryTests
         const auto& testImage = AlpineTestImage();
         TestImageRegistry::Instance().EnsureLoaded(testImage);
         auto session = OpenDefaultElevatedSession();
-        auto [firstRegistry, firstAddress] = StartLocalRegistry(*session, c_username, c_password, 15012);
-        auto [secondRegistry, secondAddress] = StartLocalRegistry(*session, c_username, "second-password", 15013);
+        auto [firstRegistry, firstAddress] = StartLocalRegistry(*session, c_username, c_password, 15022);
+        auto [secondRegistry, secondAddress] = StartLocalRegistry(*session, c_username, "second-password", 15023);
         const auto firstImage = TagImageForRegistry(testImage.NameAndTag(), string::MultiByteToWide(firstAddress));
         const auto secondImage = TagImageForRegistry(testImage.NameAndTag(), string::MultiByteToWide(secondAddress));
         const auto firstIsolatedImage = firstImage + L"-isolated";

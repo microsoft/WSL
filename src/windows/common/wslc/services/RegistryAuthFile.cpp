@@ -4,6 +4,9 @@
 #include "RegistryAuthFile.h"
 #include "wslutil.h"
 
+#include <set>
+#include <vector>
+
 using namespace wsl::shared;
 using namespace wsl::windows::common::wslutil;
 using namespace wsl::windows::wslc::services;
@@ -91,7 +94,26 @@ RegistryAuthFile RegistryAuthFile::Parse(std::string_view content)
     RequireValid(!content.empty() && content.size() <= c_maxConfigSize);
 
     // Never include a parser exception or input fragment in diagnostics: either can contain credentials.
-    const auto input = nlohmann::json::parse(content, nullptr, false);
+    std::vector<std::set<std::string>> objectKeys;
+    const auto rejectDuplicateKeys = [&](int, nlohmann::json::parse_event_t event, nlohmann::json& value) {
+        switch (event)
+        {
+        case nlohmann::json::parse_event_t::object_start:
+            objectKeys.emplace_back();
+            break;
+        case nlohmann::json::parse_event_t::key:
+            RequireValid(objectKeys.back().insert(value.get<std::string>()).second);
+            break;
+        case nlohmann::json::parse_event_t::object_end:
+            objectKeys.pop_back();
+            break;
+        default:
+            break;
+        }
+
+        return true;
+    };
+    const auto input = nlohmann::json::parse(content, rejectDuplicateKeys, false);
     RequireValid(input.is_object());
     RequireValid(ReadString(input, "credsStore").empty());
     if (const auto helpers = input.find("credHelpers"); helpers != input.end())
