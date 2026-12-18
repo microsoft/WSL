@@ -66,8 +66,7 @@ WSLCComposeOperation::Request WSLCComposeOperation::CaptureRequest(const WSLCCom
             const auto& document = source.Documents[index];
             THROW_HR_IF_NULL(E_POINTER, document.SourcePath);
             THROW_HR_IF_NULL(E_POINTER, document.BaseDirectory);
-            THROW_HR_IF(E_INVALIDARG, document.ContentSize == 0);
-            THROW_HR_IF_NULL(E_POINTER, document.Content);
+            THROW_HR_IF(E_POINTER, document.ContentSize != 0 && document.Content == nullptr);
 
             ComposeDocument captured{
                 .SourcePath = document.SourcePath,
