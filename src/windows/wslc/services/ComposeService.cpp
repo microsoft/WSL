@@ -29,8 +29,6 @@ namespace wsl::windows::wslc::services {
 
 namespace {
 
-    constexpr ULONG c_defaultStopTimeoutSeconds = 10;
-
     std::string ReadComposeDocument(const std::filesystem::path& sourcePath)
     {
         std::ifstream stream{sourcePath, std::ios::binary};
@@ -395,7 +393,7 @@ int ComposeService::Up(Terminal& terminal, models::Session& session, const model
             stopProject,
             WSLCComposeActionStop,
             nullptr,
-            StopActionOptions({.TimeoutSeconds = c_defaultStopTimeoutSeconds, .AllowEmptyProject = TRUE}),
+            StopActionOptions({.TimeoutSeconds = WSLC_STOP_TIMEOUT_DEFAULT, .AllowEmptyProject = TRUE}),
             forceCancelEvent,
             [&]() { ForceKill(terminal, session, *projectKey); });
     });
@@ -440,7 +438,7 @@ int ComposeService::Attach(Terminal& terminal, models::Session& session, const m
     return AttachContainers(result, cancelEvent);
 }
 
-void ComposeService::Stop(Terminal& terminal, models::Session& session, const models::ComposeProject& project, ULONG timeout, HANDLE cancelEvent)
+void ComposeService::Stop(Terminal& terminal, models::Session& session, const models::ComposeProject& project, LONG timeout, HANDLE cancelEvent)
 {
     const auto options = StopActionOptions({.TimeoutSeconds = timeout});
     Execute(terminal, session, project, WSLCComposeActionStop, cancelEvent, options);

@@ -397,6 +397,36 @@ services:
         RunWslc(std::format(L"compose -p {} attach", ProjectName)).Verify({.Stderr = L"", .ExitCode = 0});
     }
 
+    WSLC_TEST_METHOD(WSLCE2E_Compose_StopUsesContainerStopTimeout)
+    {
+        using namespace std::chrono_literals;
+        auto resourceCleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { Cleanup(); });
+
+        // The container ignores SIGTERM, so every stop waits for the full timeout before killing it.
+        RunWslc(std::format(
+                    LR"(container run -d --name {} --stop-timeout 1 --label com.microsoft.wslc.compose.project={} --label com.microsoft.wslc.compose.service=owned --label com.microsoft.wslc.compose.container-number=1 --label com.microsoft.wslc.compose.metadata-version=1 {} /bin/sh -c "trap '' TERM; while true; do sleep 1; done")",
+                    ContainerName,
+                    ProjectName,
+                    AlpineTestImage().NameAndTag()))
+            .Verify({.Stderr = L"", .ExitCode = 0});
+        VerifyComposeProjectStatus(ProjectName, L"running(1)");
+
+        const auto timeStop = [&](std::wstring_view timeoutArguments) {
+            const auto start = std::chrono::steady_clock::now();
+            const auto result = RunWslc(std::format(L"compose -p {} stop{}", ProjectName, timeoutArguments));
+            const auto elapsed = std::chrono::steady_clock::now() - start;
+            VERIFY_ARE_EQUAL(0u, result.ExitCode.value_or(1));
+            VerifyComposeProjectStatus(ProjectName, L"exited(1)");
+            return elapsed;
+        };
+
+        VERIFY_IS_TRUE(timeStop(L"") < 8s);
+
+        RunWslc(std::format(L"compose -p {} start", ProjectName)).Verify({.ExitCode = 0});
+        VerifyComposeProjectStatus(ProjectName, L"running(1)");
+        VERIFY_IS_TRUE(timeStop(L" --timeout 5") >= 4s);
+    }
+
 private:
     static void Cleanup()
     {
