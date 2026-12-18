@@ -1300,8 +1300,7 @@ int Version()
     // Query the Windows version.
     const auto windowsVersion = wsl::windows::common::helpers::GetWindowsVersionString();
     wsl::windows::common::wslutil::PrintMessage(
-        Localization::MessagePackageVersions(
-            WSL_PACKAGE_VERSION, KERNEL_VERSION, WSLG_VERSION, MSRDC_VERSION, DIRECT3D_VERSION, DXCORE_VERSION, windowsVersion),
+        Localization::MessagePackageVersions2(WSL_PACKAGE_VERSION, KERNEL_VERSION, WSLG_VERSION, DIRECT3D_VERSION, DXCORE_VERSION, windowsVersion),
         stdout);
 
     if constexpr (!wsl::shared::OfficialBuild)

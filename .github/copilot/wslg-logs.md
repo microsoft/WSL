@@ -16,7 +16,7 @@ WSLg runs a **system distro** (a small Azure Linux VM, separate from the user di
 - **weston** (Wayland compositor) with the `rdp-backend.so` / `rdprail-shell.so` modules
 - **Xwayland** for X11 apps
 - **pulseaudio** with an RDP sink/source for audio
-- **FreeRDP** to stream the surfaces over an hvsocket to the Windows RDP client (`msrdc.exe`)
+- **FreeRDP** to stream the surfaces over an hvsocket to the inbox Windows RDP client (`mstsc.exe`)
 
 `weston.log` and `wlog.log` are written by weston/FreeRDP, `pulseaudio.log` by pulseaudio, and
 `stderr.log` is the combined stderr of `WSLGd` and the processes it launches.
@@ -64,7 +64,7 @@ WSLg runs a **system distro** (a small Azure Linux VM, separate from the user di
   [rdp-sink] RDP Sink - Trying to connect to /mnt/wslg/PulseAudioRDPSink
   [rdp-sink] Connected failed
   ```
-  If it persists while audio is actively broken, look at the RDP client (`msrdc`) audio channel.
+  If it persists while audio is actively broken, look at the RDP client (`mstsc`) audio channel.
 
 - **Mostly-benign startup noise** (not a root cause on its own):
   - `WSLGd: Exception: No such file or directory @FontMonitor.cpp:280` - font share not mounted.
