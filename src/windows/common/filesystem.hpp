@@ -48,12 +48,14 @@ struct TempFile
     wil::unique_hfile Handle;
     TempFileFlags Flags = TempFileFlags::None;
 
+    static TempFile CreateProtected(_In_ const std::filesystem::path& path);
+
     TempFile(
         _In_ DWORD DesiredAccess,
         _In_ DWORD ShareMode,
         _In_ DWORD CreationDisposition,
         _In_ TempFileFlags Flags = TempFileFlags::None,
-        _In_opt_ std::wstring_view Extension = {});
+        _In_ std::optional<std::wstring_view> Extension = std::nullopt);
 
     ~TempFile();
 
@@ -72,6 +74,9 @@ struct TempFile
         std::swap(Flags, other.Flags);
         return *this;
     }
+
+private:
+    TempFile(std::filesystem::path path, DWORD desiredAccess, DWORD shareMode, DWORD creationDisposition, TempFileFlags flags, _In_opt_ PSECURITY_DESCRIPTOR securityDescriptor = nullptr);
 };
 
 inline void FreeLXSS_ADDMOUNT(_Inout_opt_ PLX_KMAPPATHS_ADDMOUNT pMount)
@@ -170,7 +175,7 @@ std::filesystem::path GetLocalAppDataPath(_In_ HANDLE userToken);
 
 std::filesystem::path GetKnownFolderPath(const KNOWNFOLDERID& id, DWORD flags, HANDLE token = nullptr);
 
-std::filesystem::path GetTempFilename();
+std::filesystem::path GetTempFilename(std::optional<std::wstring_view> extension = std::nullopt);
 
 std::filesystem::path GetTempFolderPath(_In_ HANDLE userToken);
 
