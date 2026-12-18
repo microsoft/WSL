@@ -68,7 +68,7 @@ typedef struct WslcContainerSettings
 DECLARE_HANDLE(WslcContainer);
 
 // Process values
-#define WSLC_CONTAINER_PROCESS_OPTIONS_SIZE 72
+#define WSLC_CONTAINER_PROCESS_OPTIONS_SIZE 80
 #define WSLC_CONTAINER_PROCESS_OPTIONS_ALIGNMENT 8
 typedef struct WslcProcessSettings
 {
@@ -427,6 +427,12 @@ STDAPI WslcSetProcessSettingsWorkingDirectory(_In_ WslcProcessSettings* processS
 STDAPI WslcSetProcessSettingsCmdLine(_In_ WslcProcessSettings* processSettings, _In_reads_(argc) PCSTR const* argv, size_t argc);
 
 STDAPI WslcSetProcessSettingsEnvVariables(_In_ WslcProcessSettings* processSettings, _In_reads_(argc) PCSTR const* key_value, size_t argc);
+
+// Sets the user the process runs as, in the form "user", "user:group", "uid" or "uid:gid".
+// Names must exist in the container image. Pass null to use the image's default user. For
+// WslcCreateContainerProcess, null uses the init process's user.
+// user is not copied and must stay valid until WslcCreateContainer or WslcCreateContainerProcess returns.
+STDAPI WslcSetProcessSettingsUser(_In_ WslcProcessSettings* processSettings, _In_opt_z_ PCSTR user);
 
 // Flags that control optional behavior of a process.
 typedef enum WslcProcessFlags
