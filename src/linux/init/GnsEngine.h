@@ -30,13 +30,15 @@ public:
         const StatusRoutine& statusRoutine,
         NetworkManager& manager,
         std::optional<int> dnsTunnelingFd,
-        const std::string& dnsTunnelingIpAddress);
+        const std::string& dnsTunnelingIpAddress,
+        bool wslc);
 
     void setup();
 
     void run();
 
 private:
+    bool m_wslc;
     std::tuple<bool, int> ProcessNextMessage(wsl::shared::Transaction& transaction);
 
     void ProcessNotification(const nlohmann::json& payload, Interface& interface);

@@ -13,4 +13,8 @@ Networking settings are shared by all WSL2 distributions. While WSL2 is running,
 
 When DNS tunneling is enabled, `gns` is also responsible for replying to DNS requests.
 
+## WSLC container networking
+
+WSLC's session VM receives its interface MTU through GNS, based on the minimum MTU of connected host interfaces. GNS writes Docker's default bridge MTU to `/etc/docker/daemon.json` to match `eth0` after applying the host-derived interface MTU (which Docker reads when it starts) and, if `docker0` already exists, updates `docker0` and its attached bridge port MTUs dynamically via netlink when `eth0`'s MTU changes.
+
 See `src/linux/init/GnsEngine.cpp` and `src/windows/common/GnsChannel.cpp`

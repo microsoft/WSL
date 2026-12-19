@@ -6,6 +6,16 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <algorithm>
+#include <cctype>
+#include <set>
+#include <unordered_set>
+#include <utility>
+#include <fcntl.h>
+#include <sched.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include "address.h"
 #include "common.h"
 #include "GnsEngine.h"
@@ -17,6 +27,146 @@
 using wsl::shared::hns::GuestEndpointResourceType;
 using wsl::shared::hns::ModifyGuestEndpointSettingRequest;
 using wsl::shared::hns::ModifyRequestType;
+
+extern void SetDockerDaemonMtu(unsigned int NetworkMtu);
+
+namespace
+{
+
+std::optional<int> ReadSysfsInt(const std::filesystem::path& Path)
+{
+    std::ifstream file(Path);
+    int value = 0;
+    if (file >> value)
+    {
+        return value;
+    }
+
+    return std::nullopt;
+}
+
+void UpdateContainerPeerMtus(const std::unordered_set<int>& PeerIfindices, int Mtu)
+{
+    if (PeerIfindices.empty())
+    {
+        return;
+    }
+
+    struct stat selfNsStat{};
+    if (stat("/proc/self/ns/net", &selfNsStat) < 0)
+    {
+        return;
+    }
+
+    std::set<std::pair<dev_t, ino_t>> visitedNamespaces;
+    visitedNamespaces.emplace(selfNsStat.st_dev, selfNsStat.st_ino);
+
+    std::error_code ec;
+    for (const auto& procEntry : std::filesystem::directory_iterator("/proc", ec))
+    {
+        const auto pidName = procEntry.path().filename().string();
+        if (pidName.empty() || !std::all_of(pidName.begin(), pidName.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; }))
+        {
+            continue;
+        }
+
+        const auto nsPath = procEntry.path() / "ns" / "net";
+        wil::unique_fd nsFd{open(nsPath.c_str(), O_RDONLY | O_CLOEXEC)};
+        if (!nsFd)
+        {
+            continue;
+        }
+
+        struct stat nsStat{};
+        if (fstat(nsFd.get(), &nsStat) < 0)
+        {
+            continue;
+        }
+
+        if (!visitedNamespaces.emplace(nsStat.st_dev, nsStat.st_ino).second)
+        {
+            continue;
+        }
+
+        const pid_t child = fork();
+        if (child == 0)
+        {
+            if (setns(nsFd.get(), CLONE_NEWNET) == 0)
+            {
+                for (int peerIfindex : PeerIfindices)
+                {
+                    try
+                    {
+                        Interface peerInterface(peerIfindex, "");
+                        peerInterface.SetMtu(Mtu);
+                    }
+                    catch (...)
+                    {
+                    }
+                }
+            }
+
+            _exit(0);
+        }
+        else if (child > 0)
+        {
+            int status = 0;
+            while (waitpid(child, &status, 0) < 0 && errno == EINTR)
+            {
+            }
+        }
+    }
+}
+
+void UpdateDockerBridgeMtu(unsigned int NetworkMtu)
+try
+{
+    if (NetworkMtu == 0)
+    {
+        return;
+    }
+
+    constexpr auto c_dockerBridgeName = "docker0";
+    const std::filesystem::path bridgeSysfsPath = "/sys/class/net/docker0";
+    std::error_code ec;
+    if (!std::filesystem::exists(bridgeSysfsPath, ec))
+    {
+        return;
+    }
+
+    std::unordered_set<int> peerIfindices;
+
+    // Update attached bridge port MTUs first so increasing the bridge MTU is not clamped by stale port MTUs.
+    const auto brifPath = bridgeSysfsPath / "brif";
+    if (std::filesystem::exists(brifPath, ec))
+    {
+        for (const auto& entry : std::filesystem::directory_iterator(brifPath, ec))
+        {
+            const auto portName = entry.path().filename().string();
+            const auto peerIfindex = ReadSysfsInt(std::filesystem::path("/sys/class/net") / portName / "iflink");
+            if (peerIfindex.has_value() && peerIfindex.value() > 0)
+            {
+                peerIfindices.insert(peerIfindex.value());
+            }
+
+            try
+            {
+                auto portInterface = Interface::Open(portName);
+                portInterface.SetMtu(static_cast<int>(NetworkMtu));
+            }
+            CATCH_LOG()
+        }
+    }
+
+    GNS_LOG_INFO("Setting MTU to {} on interfaceName {}", NetworkMtu, c_dockerBridgeName);
+    auto bridgeInterface = Interface::Open(c_dockerBridgeName);
+    bridgeInterface.SetMtu(static_cast<int>(NetworkMtu));
+
+    UpdateContainerPeerMtus(peerIfindices, static_cast<int>(NetworkMtu));
+}
+CATCH_LOG()
+
+} // namespace
 
 constexpr auto c_interfaceLookupTimeout = std::chrono::seconds(30);
 constexpr auto c_interfaceLookupRetryPeriod = std::chrono::milliseconds(100);
@@ -30,8 +180,9 @@ GnsEngine::GnsEngine(
     const StatusRoutine& statusRoutine,
     NetworkManager& manager,
     std::optional<int> dnsTunnelingFd,
-    const std::string& dnsTunnelingIpAddress) :
-    channel(channel), notificationRoutine(notificationRoutine), statusRoutine(statusRoutine), manager(manager)
+    const std::string& dnsTunnelingIpAddress,
+    bool wslc) :
+    m_wslc(wslc), channel(channel), notificationRoutine(notificationRoutine), statusRoutine(statusRoutine), manager(manager)
 {
     if (dnsTunnelingFd.has_value())
     {
@@ -351,6 +502,11 @@ void GnsEngine::ProcessLinkChange(Interface& interface, const wsl::shared::hns::
     {
         GNS_LOG_INFO("Setting MTU to {} on interfaceName {} ", link.NlMtu, interface.Name().c_str());
         interface.SetMtu(link.NlMtu);
+        if (m_wslc && interface.Name() == "eth0")
+        {
+            SetDockerDaemonMtu(link.NlMtu);
+            UpdateDockerBridgeMtu(link.NlMtu);
+        }
     }
 
     if (link.Connected && link.Metric != 0)
