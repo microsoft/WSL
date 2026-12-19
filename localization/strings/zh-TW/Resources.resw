@@ -3457,6 +3457,9 @@ Windows 版本：{}</value>
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>檔案或 - 從 stdin 讀取</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>在容器內執行初始化程序，以轉送訊號並回收處理序</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>提供包含該映像的 tar 封存檔案路徑</value>
   </data>
