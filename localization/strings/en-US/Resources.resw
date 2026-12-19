@@ -391,10 +391,10 @@ Usage:
         Sets the distribution as the default.
 
     /t, /terminate &lt;DistributionName&gt;
-        Terminates the distribution.
+        Immediately stops the distribution. Its files are kept.
 
     /u, /unregister &lt;DistributionName&gt;
-        Unregisters the distribution and deletes the root filesystem.</value>
+        Removes the distribution and permanently deletes all of its files.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
@@ -606,10 +606,10 @@ Arguments for managing distributions in Windows Subsystem for Linux:
         Changes the version of the specified distribution.
 
     --terminate, -t &lt;Distro&gt;
-        Terminates the specified distribution.
+        Immediately stops the specified distribution. Its files are kept.
 
     --unregister &lt;Distro&gt;
-        Unregisters the distribution and deletes the root filesystem.</value>
+        Removes the distribution and permanently deletes all of its files.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell
