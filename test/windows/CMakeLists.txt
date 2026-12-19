@@ -42,6 +42,8 @@ target_link_libraries(wsltests
                       yaml-cpp
                       ${SERVICE_LINK_LIBRARIES}
                       VirtDisk.lib
+                      # TODO: Remove this entry once cfgmgr32.lib is added to common's public dependencies.
+                      cfgmgr32.lib
                       Wer.lib
                       Dbghelp.lib
                       sfc.lib
