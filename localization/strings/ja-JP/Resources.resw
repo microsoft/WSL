@@ -3457,6 +3457,9 @@ Windows バージョン: {}</value>
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>stdin から読み取るには、ファイルまたは - を指定します</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>コンテナー内でシグナルを転送し、プロセスを回収する init を実行します</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>イメージを含む tar アーカイブ ファイルへのパスを指定します</value>
   </data>

@@ -3451,6 +3451,9 @@ Windows sürümü: {}</value>
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Dosya ya da - stdin'den okumak için</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Run an init inside the container that forwards signals and reaps processes</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Görüntüyü içeren tar arşiv dosyasının yolunu sağlar</value>
   </data>

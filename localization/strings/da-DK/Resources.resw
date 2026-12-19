@@ -3451,6 +3451,9 @@ Ved første kørsel oprettes filen med alle indstillinger kommenteret som standa
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Fil eller -, hvis der skal læses fra stdin</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Run an init inside the container that forwards signals and reaps processes</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Angiver stien til den tjære-arkivfil, der indeholder billedet</value>
   </data>

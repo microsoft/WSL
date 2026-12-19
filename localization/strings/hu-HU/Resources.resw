@@ -3451,6 +3451,9 @@ Első futtatáskor a program létrehozza a fájlt, amelyben az összes beállít
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Fájl vagy -, ha az standard bemenetből szeretne olvasni</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Run an init inside the container that forwards signals and reaps processes</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>A lemezképet tartalmazó archív tar fájl elérési útját adja meg</value>
   </data>

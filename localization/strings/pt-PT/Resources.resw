@@ -3450,6 +3450,9 @@ Na primeira execução, cria o ficheiro com todas as definições comentadas nas
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Ficheiro ou - para ler a partir do stdin</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Run an init inside the container that forwards signals and reaps processes</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Fornece o caminho para o ficheiro de arquivo tar que contém a imagem</value>
   </data>

@@ -3458,6 +3458,9 @@ Na primeira execução, cria o arquivo com todas as configurações comentadas n
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Arquivo ou - para ler da entrada padrão</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Executar um init dentro do contêiner que encaminha sinais e coleta processos</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Fornece o caminho para o arquivo morto tar que contém a imagem</value>
   </data>
