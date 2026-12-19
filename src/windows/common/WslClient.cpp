@@ -285,7 +285,18 @@ int ExportDistribution(_In_ std::wstring_view commandLine)
         file.reset(CreateFileW(
             filePath.c_str(), GENERIC_WRITE, (FILE_SHARE_READ | FILE_SHARE_DELETE), nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
 
-        THROW_LAST_ERROR_IF(!file);
+        if (!file)
+        {
+            const auto lastError = GetLastError();
+
+            // Opening a directory fails with ERROR_ACCESS_DENIED, or ERROR_PATH_NOT_FOUND if the path ends with a backslash.
+            // Report that the target is a directory instead.
+            std::error_code error;
+            THROW_HR_WITH_USER_ERROR_IF(
+                E_INVALIDARG, Localization::MessageExportPathIsDirectory(filePath.c_str()), std::filesystem::is_directory(filePath, error));
+
+            THROW_WIN32(lastError);
+        }
 
         fileHandle = file.get();
     }
