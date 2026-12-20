@@ -538,6 +538,22 @@ class WslcSdkWinRtTests
         }
     }
 
+    WSLC_TEST_METHOD(RetrySessionStartAfterInvalidSettings)
+    {
+        constexpr uint64_t c_vhdSize = 4ull * 1024 * 1024 * 1024;
+        const auto storage = m_storagePath / "wslc-winrt-session-retry";
+        auto settings = WSLCSDK::SessionSettings(L"wslc-winrt-session-retry", storage.wstring());
+        settings.VhdRequirements(WSLCSDK::VhdOptions(L"", c_vhdSize, WSLCSDK::VhdType::Fixed));
+
+        auto session = WSLCSDK::Session(settings);
+        VERIFY_THROWS_HR(session.Start(), E_NOTIMPL);
+        VERIFY_THROWS_HR(session.Start(), E_NOTIMPL);
+
+        settings.VhdRequirements(WSLCSDK::VhdOptions(L"", c_vhdSize, WSLCSDK::VhdType::Dynamic));
+        session.Start();
+        session.Terminate();
+    }
+
     WSLC_TEST_METHOD(SessionHostLoopback)
     {
         constexpr uint16_t c_hostLoopbackTestPort = 1239;
