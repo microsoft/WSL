@@ -96,6 +96,77 @@ void IVirtualMachineBackend::NotifyTerminated(const VmInstanceId& Identity) noex
     }
 }
 
+VmTerminationHandle VmTerminationHandle::Create()
+{
+    VmTerminationHandle handle;
+    handle.m_state = std::make_shared<State>();
+    return handle;
+}
+
+VmTerminationHandle::operator bool() const noexcept
+{
+    return m_state != nullptr;
+}
+
+bool VmTerminationHandle::IsTerminated() const noexcept
+{
+    if (!m_state)
+    {
+        return false;
+    }
+
+    auto lock = m_state->Lock.lock_shared();
+    return m_state->Terminated;
+}
+
+void VmTerminationHandle::ForceTerminate() const
+{
+    if (!m_state)
+    {
+        return;
+    }
+
+    std::shared_ptr<Target> target;
+    {
+        auto lock = m_state->Lock.lock_exclusive();
+        m_state->Terminated = true;
+        target = m_state->AttachedTarget;
+    }
+
+    if (target)
+    {
+        target->ForceTerminate();
+    }
+}
+
+bool VmTerminationHandle::Attach(std::shared_ptr<Target> Target) const
+{
+    if (!m_state)
+    {
+        return true;
+    }
+
+    auto lock = m_state->Lock.lock_exclusive();
+    if (m_state->Terminated)
+    {
+        return false;
+    }
+
+    m_state->AttachedTarget = std::move(Target);
+    return true;
+}
+
+void VmTerminationHandle::Detach() const noexcept
+{
+    if (!m_state)
+    {
+        return;
+    }
+
+    auto lock = m_state->Lock.lock_exclusive();
+    m_state->AttachedTarget.reset();
+}
+
 VmGuestListener::VmGuestListener(wil::unique_socket ListenerSocket) noexcept : Socket(std::move(ListenerSocket))
 {
 }

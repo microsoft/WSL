@@ -72,64 +72,52 @@ std::thread wsl::windows::common::relay::CreateThread(
 }
 
 DWORD
-wsl::windows::common::relay::InterruptableRead(
-    _In_ HANDLE InputHandle, _In_ gsl::span<gsl::byte> Buffer, _In_ const std::vector<HANDLE>& ExitHandles, _In_opt_ LPOVERLAPPED Overlapped)
+wsl::windows::common::relay::InterruptableRead(_In_ HANDLE InputHandle, _In_ gsl::span<gsl::byte> Buffer, _In_ const std::vector<HANDLE>& ExitHandles)
 {
-    // Initialize an overlapped structure if one was not provided by the caller.
-    OVERLAPPED overlapped = {};
-    wil::unique_event overlappedEvent = {};
-    if (!ARGUMENT_PRESENT(Overlapped))
+    OverlappedRead read{InputHandle};
+    return InterruptableRead(read, Buffer, {}, ExitHandles);
+}
+
+DWORD
+wsl::windows::common::relay::InterruptableRead(
+    _Inout_ OverlappedRead& Read, _In_ gsl::span<gsl::byte> Buffer, _In_ LARGE_INTEGER Offset, _In_ const std::vector<HANDLE>& ExitHandles)
+{
+    auto result = Read.Start(Buffer, Offset);
+    const bool completedImmediately = result.Completed;
+    while (!result.Completed)
     {
-        overlappedEvent.create(wil::EventOptions::ManualReset);
-        overlapped.hEvent = overlappedEvent.get();
-        Overlapped = &overlapped;
-    }
-
-    DWORD bytesRead = 0;
-    if (!ReadFile(InputHandle, Buffer.data(), gsl::narrow_cast<DWORD>(Buffer.size()), &bytesRead, Overlapped))
-    {
-        auto lastError = GetLastError();
-        if ((lastError == ERROR_HANDLE_EOF) || (lastError == ERROR_BROKEN_PIPE) || (lastError == ERROR_OPERATION_ABORTED))
-        {
-            return 0;
-        }
-
-        THROW_LAST_ERROR_IF_MSG(lastError != ERROR_IO_PENDING, "Handle: 0x%p", (void*)InputHandle);
-
-        auto cancelRead = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
-            CancelIoEx(InputHandle, Overlapped);
-            GetOverlappedResult(InputHandle, Overlapped, &bytesRead, TRUE);
-        });
-
         // Wait for the read to complete, or the client to exit.
-        if (!InterruptableWait(Overlapped->hEvent, ExitHandles))
+        if (!InterruptableWait(Read.GetEvent(), ExitHandles))
         {
+            Read.Cancel();
             return 0;
         }
 
-        if (!GetOverlappedResult(InputHandle, Overlapped, &bytesRead, FALSE))
+        result = Read.Finish();
+        if (!result.Completed)
         {
-            lastError = GetLastError();
-            if ((lastError == ERROR_HANDLE_EOF) || (lastError == ERROR_BROKEN_PIPE))
-            {
-                return 0;
-            }
-
-            THROW_LAST_ERROR();
+            result = Read.Start(Buffer, Offset);
         }
-
-        cancelRead.release();
     }
 
-    return bytesRead;
+    if ((result.Error == ERROR_HANDLE_EOF) || (result.Error == ERROR_BROKEN_PIPE) ||
+        (completedImmediately && result.Error == ERROR_OPERATION_ABORTED))
+    {
+        return 0;
+    }
+
+    THROW_WIN32_IF(result.Error, result.Error != ERROR_SUCCESS);
+    return result.BytesRead;
 }
 
 void wsl::windows::common::relay::InterruptableRelay(_In_ HANDLE InputHandle, _In_opt_ HANDLE OutputHandle, _In_opt_ HANDLE ExitHandle, _In_ size_t BufferSize)
 {
     LARGE_INTEGER readOffset = InitializeFileOffset(InputHandle);
-
     std::vector<gsl::byte> buffer(BufferSize);
     const auto readSpan = gsl::make_span(buffer);
+
+    // N.B. This is declared after the buffer so that a pending read is cancelled before the buffer is destroyed.
+    OverlappedRead read{InputHandle};
 
     std::vector<HANDLE> exitHandles;
     if (ExitHandle)
@@ -142,9 +130,7 @@ void wsl::windows::common::relay::InterruptableRelay(_In_ HANDLE InputHandle, _I
     overlapped.hEvent = overlappedEvent.get();
     for (;;)
     {
-        overlapped.Offset = readOffset.LowPart;
-        overlapped.OffsetHigh = readOffset.HighPart;
-        const auto bytesRead = InterruptableRead(InputHandle, readSpan, exitHandles, &overlapped);
+        const auto bytesRead = InterruptableRead(read, readSpan, readOffset, exitHandles);
         if (bytesRead == 0)
         {
             break;
@@ -168,7 +154,6 @@ void wsl::windows::common::relay::InterruptableRelay(_In_ HANDLE InputHandle, _I
         }
     }
 }
-
 bool wsl::windows::common::relay::InterruptableWait(_In_ HANDLE WaitObject, _In_ const std::vector<HANDLE>& ExitHandles)
 {
     // Wait for the object to become signaled or one of the exit handles to be signaled.
@@ -451,122 +436,97 @@ try
 
     struct Input
     {
-        HANDLE Handle;
+        Input(HANDLE Handle, size_t BufferSize) : Offset(InitializeFileOffset(Handle)), Buffer(BufferSize), Read(Handle)
+        {
+        }
+
         LARGE_INTEGER Offset;
         std::vector<std::byte> Buffer;
-        wil::unique_event Event{wil::EventOptions::ManualReset};
-        OVERLAPPED Overlapped;
+        // N.B. This is declared after the buffer so that a pending read is cancelled before the buffer is destroyed.
+        OverlappedRead Read;
         State State = Standby;
-
-        Input(Input&&) = default;
-        Input& operator=(Input&&) = default;
-
-        Input(HANDLE Handle, LARGE_INTEGER Offset, size_t BufferSize) : Handle(Handle), Offset(Offset), Buffer(BufferSize)
-        {
-            Overlapped.hEvent = Event.get();
-        }
-
-        ~Input()
-        {
-            // Cancel outstanding IO, if any.
-            if (State == Pending)
-            {
-                CancelIoEx(Handle, &Overlapped);
-                DWORD bytesRead{};
-                GetOverlappedResult(Handle, &Overlapped, &bytesRead, TRUE);
-            }
-        }
     };
 
-    std::vector<Input> Inputs;
+    // N.B. Inputs aren't movable, since a pending read uses their OVERLAPPED.
+    std::vector<std::unique_ptr<Input>> Inputs;
     for (const auto& e : Handles)
     {
-        Inputs.emplace_back(e, InitializeFileOffset(e), BufferSize);
+        Inputs.emplace_back(std::make_unique<Input>(e, BufferSize));
     }
+
+    // Writes the data that a read returned, or marks the input as completely read.
+    auto onReadResult = [&Write](size_t Index, Input& e, const OverlappedReadResult& Result) {
+        if ((Result.Error == ERROR_HANDLE_EOF) || (Result.Error == ERROR_BROKEN_PIPE) ||
+            (Result.Error == ERROR_SUCCESS && Result.BytesRead == 0))
+        {
+            e.State = Eof;
+            return;
+        }
+
+        THROW_WIN32_IF(Result.Error, Result.Error != ERROR_SUCCESS);
+
+        // IO is available.
+        Write(Index, gsl::make_span(e.Buffer.data(), Result.BytesRead));
+
+        // Update input state.
+        e.Offset.QuadPart += Result.BytesRead;
+        e.State = Standby;
+    };
 
     while (true)
     {
         // Exit if all inputs are completed, or if the exit event is set.
-        if (m_exitEvent.is_signaled() || std::all_of(Inputs.begin(), Inputs.end(), [](const auto& e) { return e.State == Eof; }))
+        if (m_exitEvent.is_signaled() || std::all_of(Inputs.begin(), Inputs.end(), [](const auto& e) { return e->State == Eof; }))
         {
             return;
         }
 
         for (size_t i = 0; i < Inputs.size(); i++)
         {
-            auto& e = Inputs[i];
+            auto& e = *Inputs[i];
 
             // If a read has been scheduled, check if IO is available.
-            if (e.State == Pending)
+            if (e.State == Pending && WaitForSingleObject(e.Read.GetEvent(), 0) == WAIT_OBJECT_0)
             {
-                if (e.Event.is_signaled())
+                e.State = Standby;
+                const auto result = e.Read.Finish();
+                if (result.Completed)
                 {
-                    DWORD Transferred{};
-                    if (!GetOverlappedResult(e.Handle, &e.Overlapped, &Transferred, TRUE))
-                    {
-                        auto lastError = GetLastError();
-                        if ((lastError == ERROR_HANDLE_EOF) || (lastError == ERROR_BROKEN_PIPE))
-                        {
-                            e.State = Eof;
-                            continue;
-                        }
-
-                        THROW_LAST_ERROR_IF(lastError != ERROR_IO_PENDING);
-                    }
-
-                    // IO is available.
-                    Write(i, gsl::make_span(e.Buffer.data(), Transferred));
-
-                    // Update input state.
-                    e.Offset.QuadPart += Transferred;
-                    e.State = Standby;
+                    onReadResult(i, e, result);
                 }
             }
 
             // If no read is pending, start one.
             if (e.State == Standby)
             {
-                e.Event.ResetEvent();
-
-                e.Overlapped.Offset = e.Offset.LowPart;
-                e.Overlapped.OffsetHigh = e.Offset.HighPart;
-
-                DWORD BytesRead{};
-                if (ReadFile(e.Handle, e.Buffer.data(), static_cast<DWORD>(e.Buffer.size()), &BytesRead, &e.Overlapped))
+                const auto result = e.Read.Start(gsl::make_span(e.Buffer), e.Offset);
+                if (result.Completed)
                 {
-                    // IO is available.
-                    Write(i, gsl::make_span(e.Buffer.data(), BytesRead));
-
-                    // Update input state.
-                    e.Offset.QuadPart += BytesRead;
-                    e.State = Standby;
+                    onReadResult(i, e, result);
                 }
                 else
                 {
-                    auto lastError = GetLastError();
-                    if ((lastError == ERROR_HANDLE_EOF) || (lastError == ERROR_BROKEN_PIPE))
-                    {
-                        e.State = Eof;
-                        continue;
-                    }
-
-                    THROW_LAST_ERROR_IF(lastError != ERROR_IO_PENDING);
                     e.State = Pending;
                 }
             }
         }
 
-        // Only wait if all non-completed inputs have a scheduled ReadFile to avoid a pipe hang.
-        if (std::all_of(Inputs.begin(), Inputs.end(), [](const auto& e) { return e.State == Eof || e.State == Pending; }))
+        // Only wait if at least one input is pending and no input is still in standby.
+        if (std::all_of(Inputs.begin(), Inputs.end(), [](const auto& e) { return e->State == Eof || e->State == Pending; }))
         {
             // Wait until a handle is signaled.
             std::vector<HANDLE> waits{m_exitEvent.get()};
             for (const auto& e : Inputs)
             {
-                if (e.State == Pending)
+                if (e->State == Pending)
                 {
-                    waits.emplace_back(e.Event.get());
+                    waits.emplace_back(e->Read.GetEvent());
                 }
+            }
+
+            if (waits.size() == 1)
+            {
+                return;
             }
 
             THROW_LAST_ERROR_IF(WaitForMultipleObjects(static_cast<DWORD>(waits.size()), waits.data(), false, INFINITE) == WAIT_FAILED);

@@ -148,6 +148,7 @@ HRESULT STDMETHODCALLTYPE LxssUserSession::CreateLxProcess(
     _Out_ HANDLE* StandardErr,
     _Out_ HANDLE* CommunicationChannel,
     _Out_ HANDLE* InteropSocket,
+    _Out_ LPWSTR* GuestConnectionHandle,
     _Out_ LXSS_ERROR_INFO* Error)
 try
 {
@@ -179,7 +180,8 @@ try
         StandardOut,
         StandardErr,
         CommunicationChannel,
-        InteropSocket);
+        InteropSocket,
+        GuestConnectionHandle);
 }
 CATCH_RETURN()
 
@@ -843,7 +845,8 @@ HRESULT LxssUserSessionImpl::CreateLxProcess(
     _Out_ HANDLE* StandardOut,
     _Out_ HANDLE* StandardErr,
     _Out_ HANDLE* CommunicationChannel,
-    _Out_ HANDLE* InteropSocket)
+    _Out_ HANDLE* InteropSocket,
+    _Out_ LPWSTR* GuestConnectionHandle)
 try
 {
     // This API handles launching processes three ways:
@@ -895,6 +898,10 @@ try
         parsed, context, consoleData, Columns, Rows, StdHandles, InstanceId, ProcessHandle, ServerHandle, StandardIn, StandardOut, StandardErr, CommunicationChannel, InteropSocket);
 
     *DistributionId = distributionId;
+
+    // Clients connect to guest ports for interop through this handle, which hides the backend's transport.
+    const auto serializedGuestConnection = instance->GetGuestConnector().Serialize();
+    *GuestConnectionHandle = wil::make_unique_string<wil::unique_cotaskmem_string>(serializedGuestConnection.c_str()).release();
     return S_OK;
 }
 CATCH_RETURN()
@@ -2292,17 +2299,17 @@ HRESULT LxssUserSessionImpl::Shutdown(_In_ bool PreventNewInstances, ShutdownBeh
         auto resetVmTerminationCallback = wil::scope_exit([&]() { m_suppressVmTerminationCallback.store(false); });
 
         auto forceTerminate = [this]() {
-            auto vmId = m_vmId.load();
-            if (!IsEqualGUID(vmId, GUID_NULL))
+            VmTerminationHandle terminationHandle;
             {
-                auto vmIdStr = wsl::shared::string::GuidToString<wchar_t>(vmId, wsl::shared::string::GuidToStringFlags::Uppercase);
+                auto lock = m_vmTerminationLock.lock_shared();
+                terminationHandle = m_vmTerminationHandle;
+            }
 
+            if (terminationHandle)
+            {
                 m_suppressVmTerminationCallback.store(true);
 
-                auto result = wil::ResultFromException([&]() {
-                    auto computeSystem = wsl::windows::common::hcs::OpenComputeSystem(vmIdStr.c_str(), GENERIC_ALL);
-                    wsl::windows::common::hcs::TerminateComputeSystem(computeSystem.get());
-                });
+                auto result = wil::ResultFromException([&]() { terminationHandle.ForceTerminate(); });
 
                 WSL_LOG("ForceTerminateVm", TraceLoggingValue(result, "Result"));
             }
@@ -3179,7 +3186,15 @@ void LxssUserSessionImpl::_CreateVm()
         GUID vmId{};
         THROW_IF_FAILED(CoCreateGuid(&vmId));
 
-        m_vmId.store(vmId);
+        auto terminationHandle = VmTerminationHandle::Create();
+        {
+            auto lock = m_vmTerminationLock.lock_exclusive();
+            m_vmTerminationHandle = terminationHandle;
+        }
+        auto clearTerminationHandle = wil::scope_exit([this]() {
+            auto lock = m_vmTerminationLock.lock_exclusive();
+            m_vmTerminationHandle = {};
+        });
 
         const auto weakSession = weak_from_this();
         auto initializeDrvFs = [weakSession, vmId](HANDLE userToken) noexcept {
@@ -3187,7 +3202,8 @@ void LxssUserSessionImpl::_CreateVm()
         };
 
         // Create the utility VM and register for callbacks.
-        m_utilityVm = WslCoreVm::Create(m_userToken, std::move(config), vmId, std::move(initializeDrvFs));
+        m_utilityVm = WslCoreVm::Create(m_userToken, std::move(config), vmId, std::move(initializeDrvFs), std::move(terminationHandle));
+        clearTerminationHandle.release();
 
         if (const auto tracker = m_httpProxyStateTracker)
         {
@@ -3896,8 +3912,8 @@ LxssUserSessionImpl::_RunUtilityVmSetup(_In_ const LXSS_DISTRO_CONFIGURATION& Co
     context.instance = m_utilityVm->CreateInstance(instanceId, Configuration, MessageType, 0, 0, 0, ExportFlags, &connectPort);
 
     // Establish the socket that will be used to transfer the tar file contents.
-    context.tarSocket = wsl::windows::common::hvsocket::Connect(m_utilityVm->GetRuntimeId(), connectPort);
-    context.errorSocket = wsl::windows::common::hvsocket::Connect(m_utilityVm->GetRuntimeId(), connectPort);
+    context.tarSocket = m_utilityVm->ConnectGuest(connectPort);
+    context.errorSocket = m_utilityVm->ConnectGuest(connectPort);
     WI_ASSERT(context.tarSocket.is_valid());
 
     return context;
@@ -4288,7 +4304,10 @@ void LxssUserSessionImpl::_VmTerminate()
     }
 
     m_utilityVm.reset();
-    m_vmId.store(GUID_NULL);
+    {
+        auto lock = m_vmTerminationLock.lock_exclusive();
+        m_vmTerminationHandle = {};
+    }
 
     // VM teardown cancels exit callbacks, so complete any remaining waiters after the VM has released its resources.
     for (const auto& termination : m_pidTerminations)

@@ -123,10 +123,18 @@ enum class VmFeature
     Ipv6PortBinding,
     ScopedIpv6PortBinding,
     SavedStateOnCrash,
+    // The backend provides virtio console ports.
+    VirtioConsole,
+    // Saved state is written only when the guest crashes, so requesting it leaves no file in the folder otherwise.
+    SavedStateWrittenOnCrash,
+    // Network adapters can be added after the VM is created.
+    NetworkAdapterHotAdd,
+    // The backend can serve Plan 9 file system devices.
+    Plan9FileSystem,
     Count
 };
 
-static_assert(static_cast<size_t>(VmFeature::Count) == 18);
+static_assert(static_cast<size_t>(VmFeature::Count) == 22);
 
 enum class VmDiskTransport
 {
@@ -186,6 +194,9 @@ struct VmProcessorRequest
 struct VmMmioRequest
 {
     std::uint64_t HighWindowSizeBytes = 0;
+    // The guest address width the high MMIO window must fit below. Backends that place the window at the top of the
+    // address space place it below this limit; backends that place it above RAM check the layout against the address
+    // width the guest reports instead.
     std::optional<std::uint8_t> MaximumGuestAddressBits;
 };
 
@@ -410,6 +421,43 @@ struct VmNetworkAttachment
     VmNetworkConfiguration EffectiveConfiguration;
 };
 
+// Out-of-lock handle that can forcibly terminate a VM from any point in its lifecycle,
+// including during creation and boot, without taking session or backend locks.
+class VmTerminationHandle
+{
+public:
+    class Target
+    {
+    public:
+        virtual ~Target() noexcept = default;
+        virtual void ForceTerminate() = 0;
+    };
+
+    VmTerminationHandle() = default;
+    static VmTerminationHandle Create();
+
+    explicit operator bool() const noexcept;
+    bool IsTerminated() const noexcept;
+
+    // Forcibly terminates the attached VM, or cancels creation if called before Attach().
+    void ForceTerminate() const;
+
+    // Attaches a backend-owned Target. Returns false (without storing Target) if ForceTerminate()
+    // was already called.
+    bool Attach(std::shared_ptr<Target> Target) const;
+    void Detach() const noexcept;
+
+private:
+    struct State
+    {
+        wil::srwlock Lock;
+        _Guarded_by_(Lock) bool Terminated = false;
+        _Guarded_by_(Lock) std::shared_ptr<Target> AttachedTarget;
+    };
+
+    std::shared_ptr<State> m_state;
+};
+
 struct VmCreateRequest
 {
     VmInstanceId Identity;
@@ -423,6 +471,7 @@ struct VmCreateRequest
     std::vector<VmConsoleRequest> Consoles;
     std::optional<VmCrashCaptureRequest> CrashCapture;
     std::vector<VmNetworkAdapterRequest> NetworkAdapters;
+    VmTerminationHandle TerminationHandle;
 };
 
 struct VmDescription
@@ -610,9 +659,6 @@ struct VmPersistentMemoryRequest
 {
     std::filesystem::path Path;
     bool ReadOnly = true;
-    // Token whose identity is used to reach the backing file. The VM identity token is used when
-    // this is unset.
-    std::optional<wil::shared_handle> UserToken;
 };
 
 struct VmPersistentMemoryDevice

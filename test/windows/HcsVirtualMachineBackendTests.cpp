@@ -32,22 +32,6 @@ std::filesystem::path CreateTestDirectory()
     return path;
 }
 
-void CreateVhd(const std::filesystem::path& Path)
-{
-    VIRTUAL_STORAGE_TYPE storageType{};
-    storageType.DeviceId = VIRTUAL_STORAGE_TYPE_DEVICE_VHDX;
-    storageType.VendorId = VIRTUAL_STORAGE_TYPE_VENDOR_MICROSOFT;
-
-    CREATE_VIRTUAL_DISK_PARAMETERS parameters{};
-    parameters.Version = CREATE_VIRTUAL_DISK_VERSION_2;
-    parameters.Version2.BlockSizeInBytes = 1024 * 1024;
-    parameters.Version2.MaximumSize = 8 * c_mib;
-
-    wil::unique_hfile vhd;
-    THROW_IF_WIN32_ERROR(CreateVirtualDisk(
-        &storageType, Path.c_str(), VIRTUAL_DISK_ACCESS_NONE, nullptr, CREATE_VIRTUAL_DISK_FLAG_SUPPORT_COMPRESSED_VOLUMES, 0, &parameters, nullptr, &vhd));
-}
-
 std::wstring GetDaclAces(const std::filesystem::path& Path)
 {
     PACL acl = nullptr;
@@ -60,18 +44,6 @@ std::wstring GetDaclAces(const std::filesystem::path& Path)
     const std::wstring dacl{value.get()};
     const auto firstAce = dacl.find(L'(');
     return firstAce == std::wstring::npos ? std::wstring{} : dacl.substr(firstAce);
-}
-
-// Tests require elevation, so the test process token is the elevated counterpart of
-// GetNonElevatedToken() and stands in for an administrator's DrvFs share.
-wil::unique_handle GetElevatedTestToken()
-{
-    wil::unique_handle token;
-    THROW_IF_WIN32_BOOL_FALSE(OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &token));
-    wil::unique_handle impersonationToken;
-    THROW_IF_WIN32_BOOL_FALSE(
-        DuplicateTokenEx(token.get(), TOKEN_ALL_ACCESS, nullptr, SecurityImpersonation, TokenImpersonation, &impersonationToken));
-    return impersonationToken;
 }
 
 UINT32 GetLun(const VmDiskAttachment& Disk)
@@ -183,15 +155,24 @@ class HcsVirtualMachineBackendTests
         const auto capabilities = backend->GetCapabilities();
         VERIFY_ARE_EQUAL(BackendKind::Hcs, capabilities.Backend);
         VERIFY_ARE_EQUAL(VmDiskTransport::Scsi, capabilities.DiskTransport);
+        VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::MemoryOvercommit)));
+        VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::DeferredMemoryCommit)));
+        VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::ColdDiscard)));
         VERIFY_ARE_EQUAL(
-            wsl::windows::common::helpers::IsWindows11OrAbove(),
-            capabilities.Features.test(static_cast<size_t>(VmFeature::SavedStateOnCrash)));
+            wsl::windows::common::helpers::IsVmemmSuffixSupported(),
+            capabilities.Features.test(static_cast<size_t>(VmFeature::HostingProcessNameSuffix)));
         VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::SerialConsole)));
         VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::VirtioFsFileBacked)));
         VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::UserModeNatNetwork)));
         VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::TcpPortBinding)));
         VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::UdpPortBinding)));
         VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::Ipv6PortBinding)));
+        VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::NetworkAdapterHotAdd)));
+        VERIFY_IS_TRUE(capabilities.Features.test(static_cast<size_t>(VmFeature::Plan9FileSystem)));
+        VERIFY_ARE_EQUAL(
+            wsl::windows::common::helpers::IsVirtioSerialConsoleSupported(),
+            capabilities.Features.test(static_cast<size_t>(VmFeature::VirtioConsole)));
+        VERIFY_IS_FALSE(capabilities.Features.test(static_cast<size_t>(VmFeature::SavedStateWrittenOnCrash)));
         backend->Terminate();
     }
 

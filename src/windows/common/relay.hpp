@@ -35,7 +35,11 @@ std::thread CreateThread(
     _In_ size_t BufferSize = LX_RELAY_BUFFER_SIZE);
 
 DWORD
-InterruptableRead(_In_ HANDLE InputHandle, _In_ gsl::span<gsl::byte> Buffer, _In_ const std::vector<HANDLE>& ExitHandles, _In_opt_ LPOVERLAPPED Overlapped = nullptr);
+InterruptableRead(_In_ HANDLE InputHandle, _In_ gsl::span<gsl::byte> Buffer, _In_ const std::vector<HANDLE>& ExitHandles);
+
+// Reads with Read at Offset until data is read, end of file, or an exit handle is signaled (which returns 0).
+DWORD
+InterruptableRead(_Inout_ OverlappedRead& Read, _In_ gsl::span<gsl::byte> Buffer, _In_ LARGE_INTEGER Offset, _In_ const std::vector<HANDLE>& ExitHandles);
 
 void InterruptableRelay(_In_ HANDLE InputHandle, _In_opt_ HANDLE OutputHandle, _In_opt_ HANDLE ExitHandle = nullptr, _In_ size_t BufferSize = LX_RELAY_BUFFER_SIZE);
 

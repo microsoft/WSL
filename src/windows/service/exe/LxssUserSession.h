@@ -111,6 +111,7 @@ public:
         _Out_ HANDLE* StandardErr,
         _Out_ HANDLE* CommunicationChannel,
         _Out_ HANDLE* InteropSocket,
+        _Out_ LPWSTR* GuestConnectionHandle,
         _Out_ LXSS_ERROR_INFO* Error) override;
 
     /// <summary>
@@ -361,7 +362,8 @@ public:
         _Out_ HANDLE* StandardOut,
         _Out_ HANDLE* StandardErr,
         _Out_ HANDLE* CommunicationChannel,
-        _Out_ HANDLE* InteropSocket);
+        _Out_ HANDLE* InteropSocket,
+        _Out_ LPWSTR* GuestConnectionHandle);
 
     /// <summary>
     /// Clears the state of an attached disk in the registry
@@ -856,10 +858,11 @@ private:
 
     /// <summary>
     /// The running utility vm for WSL2 distributions.
-    ///
+    /// </summary>
     _Guarded_by_(m_instanceLock) std::unique_ptr<WslCoreVm> m_utilityVm;
 
-    std::atomic<GUID> m_vmId{GUID_NULL};
+    wil::srwlock m_vmTerminationLock;
+    _Guarded_by_(m_vmTerminationLock) VmTerminationHandle m_vmTerminationHandle;
 
     /// <summary>
     /// True when the VM termination callback should not perform session cleanup.

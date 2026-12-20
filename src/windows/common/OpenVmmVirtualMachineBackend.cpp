@@ -50,9 +50,53 @@ void DestroyConfig(WslOpenVmmConfig* Config) noexcept
 
 using UniqueConfig = wil::unique_any<WslOpenVmmConfig*, decltype(&DestroyConfig), DestroyConfig>;
 
-void DeleteOwnedFile(const std::filesystem::path& Path) noexcept
+class OpenVmmTerminationTarget final : public VmTerminationHandle::Target
 {
-    if (!Path.empty() && !DeleteFileW(Path.c_str()))
+public:
+    explicit OpenVmmTerminationTarget(wil::unique_handle Job) : m_job(std::move(Job))
+    {
+    }
+
+    void ForceTerminate() override
+    {
+        THROW_IF_WIN32_BOOL_FALSE(TerminateJobObject(m_job.get(), 1));
+    }
+
+private:
+    wil::unique_handle m_job;
+};
+
+template <typename Fn>
+decltype(auto) RunAsToken(HANDLE Token, Fn&& Operation)
+{
+    const auto impersonate = wil::impersonate_token(Token);
+    return std::forward<Fn>(Operation)();
+}
+
+void CreateDirectoryWithSddl(const std::filesystem::path& Path, const std::wstring& Sddl, HANDLE Token = nullptr)
+{
+    wil::unique_hlocal_security_descriptor security;
+    THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(Sddl.c_str(), SDDL_REVISION_1, &security, nullptr));
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.get(), FALSE};
+    wil::unique_token_reverter impersonate;
+    if (Token)
+    {
+        impersonate = wil::impersonate_token(Token);
+    }
+
+    THROW_IF_WIN32_BOOL_FALSE(CreateDirectoryW(Path.c_str(), &attributes));
+}
+
+void DeleteOwnedFile(const std::filesystem::path& Path, HANDLE Token)
+{
+    if (Path.empty() || !Token)
+    {
+        return;
+    }
+
+    // Impersonate the OpenVMM process token so SYSTEM never deletes a path inside a user-writable socket directory.
+    const auto impersonate = wil::impersonate_token(Token);
+    if (!DeleteFileW(Path.c_str()))
     {
         const auto error = GetLastError();
         if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
@@ -60,6 +104,23 @@ void DeleteOwnedFile(const std::filesystem::path& Path) noexcept
             LOG_WIN32(error);
         }
     }
+}
+
+void RemoveSocketDirectory(const std::filesystem::path& Path, HANDLE Token)
+{
+    if (Path.empty() || !Token)
+    {
+        return;
+    }
+
+    {
+        const auto impersonate = wil::impersonate_token(Token);
+        LOG_IF_FAILED(wil::RemoveDirectoryRecursiveNoThrow(Path.c_str(), wil::RemoveDirectoryOptions::KeepRootDirectory));
+    }
+
+    // Remove the root directory itself from SystemTemp as SYSTEM; RemoveDirectoryW is non-recursive and
+    // SystemTemp prevents the owner from replacing the root directory with a junction.
+    LOG_IF_WIN32_BOOL_FALSE(RemoveDirectoryW(Path.c_str()));
 }
 
 std::filesystem::path PrepareCrashDumpPath(const VmCrashCaptureRequest& Request, const VmInstanceId& Identity)
@@ -70,24 +131,60 @@ std::filesystem::path PrepareCrashDumpPath(const VmCrashCaptureRequest& Request,
     return Request.SavedStateFolder.value() / std::format(L"{}{}-{}{}", c_savedStatePrefix, std::time(nullptr), vmId, c_savedStateExtension);
 }
 
-void ValidateOwnerToken(const std::optional<wil::shared_handle>& Token, HANDLE Owner)
+// Returns a temp directory where users can't modify other accounts' entries. SystemTemp, which only SYSTEM and
+// administrators can modify, is used when the system has it.
+std::filesystem::path GetServiceTempPath()
 {
-    if (!Token)
+    const std::filesystem::path windowsDirectory = wil::GetWindowsDirectoryW<std::wstring>();
+    auto tempPath = windowsDirectory / L"SystemTemp";
+    if (!wsl::windows::common::filesystem::FileExists(tempPath.c_str()))
     {
+        tempPath = windowsDirectory / L"Temp";
+    }
+
+    return tempPath;
+}
+
+// Creates a directory for OpenVMM to write saved state to when it runs elevated for an unelevated VM owner. Only SYSTEM
+// and administrators can modify it, so the owner can't redirect OpenVMM's write to a location that only an administrator
+// can write.
+std::filesystem::path CreateCrashDumpStagingDirectory()
+{
+    GUID directoryId{};
+    THROW_IF_FAILED(CoCreateGuid(&directoryId));
+    auto directory =
+        GetServiceTempPath() /
+        (L"wsl-openvmm-" + wsl::shared::string::GuidToString<wchar_t>(directoryId, wsl::shared::string::GuidToStringFlags::None));
+
+    wil::unique_hlocal_security_descriptor security;
+    THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", SDDL_REVISION_1, &security, nullptr));
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.get(), FALSE};
+    THROW_IF_WIN32_BOOL_FALSE(CreateDirectoryW(directory.c_str(), &attributes));
+    return directory;
+}
+
+// Copies saved state that OpenVMM wrote to its staging directory into the VM owner's folder. The copy is created as the
+// owner, so the owner's access to the folder applies.
+void CopyStagedCrashDump(const std::filesystem::path& StagedPath, const std::filesystem::path& DumpPath, HANDLE UserToken)
+{
+    const wil::unique_hfile staged{
+        CreateFileW(StagedPath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    if (!staged)
+    {
+        const auto error = GetLastError();
+        THROW_WIN32_IF(error, error != ERROR_FILE_NOT_FOUND);
         return;
     }
 
-    const auto token = Token->get();
-    THROW_HR_IF(E_INVALIDARG, !token);
-    if (token != Owner)
+    wil::unique_hfile dump;
     {
-        const auto tokenInfo = wil::get_token_information<TOKEN_STATISTICS>(token);
-        const auto ownerInfo = wil::get_token_information<TOKEN_STATISTICS>(Owner);
-        THROW_HR_IF_MSG(
-            c_notSupported,
-            tokenInfo.TokenId.HighPart != ownerInfo.TokenId.HighPart || tokenInfo.TokenId.LowPart != ownerInfo.TokenId.LowPart,
-            "OpenVMM uses the VM owner identity and does not support alternate user tokens");
+        const auto runAsUser = wil::impersonate_token(UserToken);
+        dump.reset(CreateFileW(DumpPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
+        THROW_LAST_ERROR_IF(!dump);
     }
+
+    wsl::windows::common::relay::InterruptableRelay(staged.get(), dump.get());
 }
 
 std::filesystem::path GetVsockListenerPath(const std::filesystem::path& VsockPath, GuestServicePort Port)
@@ -95,19 +192,124 @@ std::filesystem::path GetVsockListenerPath(const std::filesystem::path& VsockPat
     return std::format(L"{}_{:08x}{}", VsockPath.native(), Port.Value, c_vsockServiceIdSuffix);
 }
 
-// OpenVMM runs under the VM identity and serves a virtio-fs share by impersonating the share's token.
-// Windows lets it impersonate only a token for the same user at no higher integrity level; anything
-// else would hand the VM process access that its identity does not have.
-void ValidateFileSystemToken(HANDLE Token, HANDLE Identity)
+// Returns the primary token that OpenVMM runs with. OpenVMM serves virtio-fs shares by impersonating each share's token,
+// which Windows allows only for a token at no higher integrity level than its own. So that a VM started by an
+// administrator's unelevated session can also serve the administrator's elevated sessions, OpenVMM runs as the
+// elevated token linked to that session's token. Other users only have unelevated sessions, so OpenVMM runs as them.
+wil::unique_handle CreateProcessToken(HANDLE UserToken)
+{
+    wil::unique_token_linked_token linkedToken{};
+    HANDLE sourceToken = UserToken;
+    if (wil::get_token_information<TOKEN_ELEVATION_TYPE>(UserToken) == TokenElevationTypeLimited &&
+        SUCCEEDED(LOG_IF_FAILED(wil::get_token_information_nothrow(linkedToken, UserToken))) && linkedToken.LinkedToken != nullptr)
+    {
+        sourceToken = linkedToken.LinkedToken;
+    }
+
+    wil::unique_handle processToken;
+    THROW_IF_WIN32_BOOL_FALSE(DuplicateTokenEx(sourceToken, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary, &processToken));
+
+    return processToken;
+}
+
+// OpenVMM serves a virtio-fs share by impersonating the share's token. Windows lets it impersonate only a token for the
+// same user at no higher integrity level than its own; anything else would hand the VM process access that it does not
+// have.
+void ValidateFileSystemToken(HANDLE Token, HANDLE ProcessToken)
 {
     // Each user session owns its own VM, so a share token always belongs to the VM owner.
-    WI_ASSERT(
-        EqualSid(wil::get_token_information<TOKEN_USER>(Token)->User.Sid, wil::get_token_information<TOKEN_USER>(Identity)->User.Sid));
+    WI_ASSERT(EqualSid(
+        wil::get_token_information<TOKEN_USER>(Token)->User.Sid, wil::get_token_information<TOKEN_USER>(ProcessToken)->User.Sid));
 
     THROW_HR_IF_MSG(
         E_ACCESSDENIED,
-        wsl::windows::common::security::GetUserBasicIntegrityLevel(Token) > wsl::windows::common::security::GetUserBasicIntegrityLevel(Identity),
-        "OpenVMM cannot serve virtio-fs at a higher integrity level than the VM");
+        wsl::windows::common::security::GetUserBasicIntegrityLevel(Token) > wsl::windows::common::security::GetUserBasicIntegrityLevel(ProcessToken),
+        "OpenVMM cannot serve virtio-fs at a higher integrity level than its own");
+}
+
+// Opens a VHD or VHDX as Token and attaches it for raw access, which lets OpenVMM access the image through the
+// returned handle with Token's rights rather than its own.
+wil::unique_handle OpenVirtualDiskForRawAccess(const std::filesystem::path& Path, bool ReadOnly, HANDLE Token)
+{
+    // N.B. Specifying unknown for device and vendor means the system will determine the type of VHD.
+    VIRTUAL_STORAGE_TYPE storageType{VIRTUAL_STORAGE_TYPE_DEVICE_UNKNOWN, VIRTUAL_STORAGE_TYPE_VENDOR_UNKNOWN};
+    OPEN_VIRTUAL_DISK_PARAMETERS parameters{};
+    parameters.Version = OPEN_VIRTUAL_DISK_VERSION_2;
+    parameters.Version2.ReadOnly = ReadOnly;
+    // A unique resiliency GUID keeps VHDMP from sharing the virtual disk with another open of the same image. Cached I/O
+    // matches how OpenVMM opens disks by path.
+    THROW_IF_FAILED(CoCreateGuid(&parameters.Version2.ResiliencyGuid));
+    auto flags = OPEN_VIRTUAL_DISK_FLAG_CACHED_IO;
+    if (wsl::windows::common::helpers::GetWindowsVersion().BuildNumber >= wsl::windows::common::helpers::WindowsBuildNumbers::Nickel_23H2)
+    {
+        WI_SetFlag(flags, OPEN_VIRTUAL_DISK_FLAG_SUPPORT_ENCRYPTED_FILES);
+    }
+
+    wil::unique_handle disk;
+    {
+        auto runAsUser = wil::impersonate_token(Token);
+        THROW_IF_WIN32_ERROR(OpenVirtualDisk(&storageType, Path.c_str(), VIRTUAL_DISK_ACCESS_NONE, flags, &parameters, &disk));
+    }
+
+    auto attachFlags = ATTACH_VIRTUAL_DISK_FLAG_NO_LOCAL_HOST;
+    WI_SetFlagIf(attachFlags, ATTACH_VIRTUAL_DISK_FLAG_READ_ONLY, ReadOnly);
+    THROW_IF_WIN32_ERROR(AttachVirtualDisk(disk.get(), nullptr, attachFlags, 0, nullptr, nullptr));
+    return disk;
+}
+
+// Returns a scope guard that closes Handle, a handle value that was duplicated into Process.
+auto CloseRemoteHandleOnExit(HANDLE Process, HANDLE Handle)
+{
+    return wil::scope_exit([Process, Handle] {
+        LOG_IF_WIN32_BOOL_FALSE(DuplicateHandle(Process, Handle, nullptr, nullptr, 0, FALSE, DUPLICATE_CLOSE_SOURCE));
+    });
+}
+
+// Fails unless Token may open the image of an attached disk for the access the disk needs, so that another requester
+// can reuse the attachment. The image is already open for raw access and can't be opened again, so this checks its
+// security descriptor instead, including the mandatory integrity label so that an unelevated requester can't write an
+// image labeled at a higher integrity level.
+void CheckAttachedDiskAccess(const std::filesystem::path& Path, bool ReadOnly, HANDLE Token)
+{
+    wil::unique_hlocal_security_descriptor securityDescriptor;
+    THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
+        Path.c_str(),
+        SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION,
+        nullptr,
+        nullptr,
+        nullptr,
+        nullptr,
+        wil::out_param_ptr<PSECURITY_DESCRIPTOR*>(securityDescriptor)));
+
+    wil::unique_handle identificationToken;
+    THROW_IF_WIN32_BOOL_FALSE(DuplicateToken(Token, SecurityIdentification, &identificationToken));
+
+    GENERIC_MAPPING mapping{FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS};
+    const DWORD desiredAccess = FILE_GENERIC_READ | (ReadOnly ? 0 : FILE_GENERIC_WRITE);
+    PRIVILEGE_SET privileges{};
+    DWORD privilegesLength = sizeof(privileges);
+    DWORD grantedAccess{};
+    BOOL accessStatus{};
+    THROW_IF_WIN32_BOOL_FALSE(AccessCheck(
+        securityDescriptor.get(), identificationToken.get(), desiredAccess, &mapping, &privileges, &privilegesLength, &grantedAccess, &accessStatus));
+    THROW_HR_IF(E_ACCESSDENIED, !accessStatus);
+}
+
+// Fails unless Token can open Path for the access a persistent memory device needs. OpenVMM opens the file by path as the
+// VM owner, so the file is first opened as the requester, which applies every access check Windows makes on an open.
+void CheckFileOpenAccess(const std::filesystem::path& Path, bool ReadOnly, HANDLE Token)
+{
+    auto runAsUser = wil::impersonate_token(Token);
+    const wil::unique_hfile file{CreateFileW(
+        Path.c_str(),
+        FILE_GENERIC_READ | (ReadOnly ? 0 : FILE_GENERIC_WRITE),
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr)};
+    THROW_LAST_ERROR_IF(!file);
 }
 
 // OpenVMM attaches every disk as its own virtio-blk device.
@@ -195,18 +397,13 @@ VmDescription wsl::windows::common::vm::openvmm::ValidateCreateRequest(const VmC
             Request.Memory.PageReportingOrder.has_value() || Request.Memory.HostingProcessNameSuffix.has_value());
 
     THROW_HR_IF(E_INVALIDARG, (Request.Mmio.HighWindowSizeBytes % c_mib) != 0);
-    if (Request.Mmio.MaximumGuestAddressBits)
-    {
-        // OpenVMM allocates the high MMIO gap dynamically, immediately above
-        // guest RAM, so the request fits only if RAM plus the gap stays within
-        // the address range the guest can reach.
-        const auto bits = *Request.Mmio.MaximumGuestAddressBits;
-        THROW_HR_IF(E_INVALIDARG, (bits == 0) || (bits >= 64));
-        THROW_HR_IF_MSG(
-            c_notSupported,
-            (description.Memory.SizeBytes + Request.Mmio.HighWindowSizeBytes) > (1ULL << bits),
-            "OpenVMM cannot fit the high MMIO gap below the guest address limit");
-    }
+    // OpenVMM places the high MMIO gap directly above guest RAM and checks that the whole layout fits the address width
+    // the guest reports, so a maximum address width, which positions the window for backends that place it at the top
+    // of the address space, doesn't apply.
+    THROW_HR_IF(
+        E_INVALIDARG,
+        Request.Mmio.MaximumGuestAddressBits &&
+            ((*Request.Mmio.MaximumGuestAddressBits == 0) || (*Request.Mmio.MaximumGuestAddressBits >= 64)));
 
     if (Request.CrashCapture && Request.CrashCapture->SavedStateFolder)
     {
@@ -234,7 +431,6 @@ VmDescription wsl::windows::common::vm::openvmm::ValidateCreateRequest(const VmC
         THROW_HR_IF(E_INVALIDARG, disk.Key.empty() || description.BootDisks.contains(disk.Key));
         description.BootDisks.emplace(disk.Key, VmDiskAttachment{});
         validation::ValidateDiskRequest(disk.Disk);
-        ValidateOwnerToken(disk.Disk.UserToken, Request.Identity.UserToken.get());
         if (const auto* placement = GetVirtioBlkPlacement(disk.Disk.Placement))
         {
             THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), allocated.test(placement->Slot));
@@ -319,11 +515,15 @@ OpenVmmVirtualMachineBackend::~OpenVmmVirtualMachineBackend() noexcept
     m_job.reset();
     for (const auto& [id, socket] : m_hostSockets)
     {
-        DeleteOwnedFile(socket.Path);
+        DeleteOwnedFile(socket.Path, m_processImpersonationToken.get());
     }
     if (m_fileSystemResources.DirectoryCreated)
     {
-        LOG_IF_FAILED(wil::RemoveDirectoryRecursiveNoThrow(m_fileSystemResources.SocketDirectory.c_str()));
+        RemoveSocketDirectory(m_fileSystemResources.SocketDirectory, m_processImpersonationToken.get());
+    }
+    if (m_crashDumpStagingDirectory)
+    {
+        LOG_IF_FAILED(wil::RemoveDirectoryRecursiveNoThrow(m_crashDumpStagingDirectory->c_str()));
     }
     WSL_LOG(
         "OpenVmmDestroyVmEnd",
@@ -347,6 +547,18 @@ std::unique_ptr<OpenVmmVirtualMachineBackend> OpenVmmVirtualMachineBackend::Crea
     try
     {
         auto description = wsl::windows::common::vm::openvmm::ValidateCreateRequest(Request);
+
+        // OpenVMM needs the Windows Hypervisor Platform as it is in Windows 11, which 'wsl --install' doesn't enable because
+        // OpenVMM is opt-in. Check both here, since OpenVMM's own failures don't reliably identify the cause.
+        THROW_HR_WITH_USER_ERROR_IF(
+            WSL_E_OPENVMM_REQUIRES_WINDOWS_11,
+            wsl::shared::Localization::MessageOpenVmmRequiresWindows11(),
+            !wsl::windows::common::helpers::IsWindows11OrAbove());
+        THROW_HR_WITH_USER_ERROR_IF(
+            WSL_E_HYPERVISOR_PLATFORM_NOT_INSTALLED,
+            wsl::shared::Localization::MessageOpenVmmHypervisorPlatformNotInstalled(),
+            !wsl::windows::common::wslutil::IsHypervisorPlatformInstalled());
+
         backend.reset(new OpenVmmVirtualMachineBackend{});
         backend->m_description = std::move(description);
         backend->Initialize(Request);
@@ -374,17 +586,20 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     using namespace wsl::windows::common;
     const auto executable = wslutil::GetBasePath() / L"openvmm.exe";
 
+    m_processToken = CreateProcessToken(Request.Identity.UserToken.get());
+    THROW_IF_WIN32_BOOL_FALSE(DuplicateTokenEx(
+        m_processToken.get(), MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenImpersonation, &m_processImpersonationToken));
+    const bool processElevated = security::IsTokenElevated(m_processToken.get());
+    const bool elevatedForOwner = processElevated && !security::IsTokenElevated(Request.Identity.UserToken.get());
+
     auto id = wsl::shared::string::GuidToString<wchar_t>(Request.Identity.VmId, wsl::shared::string::GuidToStringFlags::None);
     std::erase(id, L'-');
+    // The service and OpenVMM create and delete sockets in this directory, so it's created in the service's temp
+    // directory, which the VM owner can't modify. Otherwise the owner could replace the directory with a junction and
+    // redirect those operations. The owner reaches the sockets through the traverse checking bypass that every user has.
     // An exclusive directory creation prevents shortened path IDs from aliasing another VM.
-    // TODO: Use a short socket root when the user's temp path exceeds the AF_UNIX UTF-8 path limit.
-    const auto socketRoot = filesystem::GetTempFolderPath(Request.Identity.UserToken.get());
-    {
-        const auto runAsUser = wil::impersonate_token(Request.Identity.UserToken.get());
-        wil::CreateDirectoryDeep(socketRoot.c_str());
-    }
-    m_fileSystemResources.SocketDirectory = socketRoot / (L"ov-" + id.substr(0, 16));
-    m_fileSystemResources.RpcSocketPath = m_fileSystemResources.SocketDirectory / L"r";
+    m_fileSystemResources.SocketDirectory = GetServiceTempPath() / (L"ov-" + id.substr(0, 16));
+    m_fileSystemResources.RpcSocketPath = m_fileSystemResources.SocketDirectory / L"m" / L"r";
     m_fileSystemResources.VsockPath = m_fileSystemResources.SocketDirectory / L"v";
     constexpr size_t c_guidStringLength = 38;
     constexpr size_t c_guestSocketSuffixLength = 1 + c_guidStringLength;
@@ -396,12 +611,13 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         "OpenVMM guest socket path exceeds the AF_UNIX limit: %hs",
         vsockPath.c_str());
 
+    // TODO: Explore alternatives to requiring ACLs to protect crash dumps and socket files (for example, passing
+    // pre-opened handles/socket pairs to OpenVMM).
+    //
+    // OpenVMM creates sockets in the directory, as an administrator when it runs elevated and as the owner
+    // otherwise. The owner connects to the guest's sockets, which needs read and write access to the socket files.
     const auto tokenUser = wil::get_token_information<TOKEN_USER>(Request.Identity.UserToken.get());
     const auto sid = wslutil::SidToString(tokenUser->User.Sid);
-    const auto sddl = std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get());
-    wil::unique_hlocal_security_descriptor security;
-    THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &security, nullptr));
-    SECURITY_ATTRIBUTES attributes{sizeof(attributes), security.get(), FALSE};
     for (const auto& disk : Request.BootDisks)
     {
         const auto& attachment = m_description.BootDisks.at(disk.Key);
@@ -410,11 +626,19 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         m_attachedDisks.emplace(attachment.Id.Value, AttachedDisk{attachment, instanceId});
     }
     m_nextDiskId = Request.BootDisks.size() + 1;
-    {
-        const auto runAsUser = wil::impersonate_token(Request.Identity.UserToken.get());
-        THROW_IF_WIN32_BOOL_FALSE(CreateDirectoryW(m_fileSystemResources.SocketDirectory.c_str(), &attributes));
-    }
+    CreateDirectoryWithSddl(
+        m_fileSystemResources.SocketDirectory,
+        processElevated ? std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OIIO;GRGW;;;{})", sid.get())
+                        : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get()));
     m_fileSystemResources.DirectoryCreated = true;
+
+    // The management socket accepts any request for the VM. When OpenVMM runs elevated, only SYSTEM and administrators
+    // can reach it, so that an unelevated process can't bypass the service's checks of the requester's token.
+    CreateDirectoryWithSddl(
+        m_fileSystemResources.RpcSocketPath.parent_path(),
+        processElevated ? std::wstring{L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"}
+                        : std::format(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;{})", sid.get()),
+        m_processImpersonationToken.get());
 
     UniqueConfig config;
     THROW_IF_FAILED(WslOpenVmmCreateConfig(config.put()));
@@ -431,7 +655,16 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     {
         m_crashDumpPath = PrepareCrashDumpPath(Request.CrashCapture.value(), Request.Identity);
         m_maxSavedStateCount = Request.CrashCapture->MaxSavedStateCount;
-        THROW_IF_FAILED(WslOpenVmmConfigSetCrashDumpPath(config.get(), m_crashDumpPath->c_str()));
+        // OpenVMM writes saved state itself, so when it runs elevated for an unelevated owner, it writes to a staging
+        // directory, and the saved state is copied to the owner's folder as the owner when the VM exits.
+        auto writePath = m_crashDumpPath.value();
+        if (elevatedForOwner)
+        {
+            m_crashDumpStagingDirectory = CreateCrashDumpStagingDirectory();
+            writePath = m_crashDumpStagingDirectory.value() / m_crashDumpPath->filename();
+        }
+
+        THROW_IF_FAILED(WslOpenVmmConfigSetCrashDumpPath(config.get(), writePath.c_str()));
     }
     for (const auto& [tag, attachment] : m_description.NetworkAdapters)
     {
@@ -476,25 +709,29 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     }
 
     m_job = helpers::CreateKillOnCloseJob();
+    m_terminationHandle = Request.TerminationHandle;
+    if (m_terminationHandle)
+    {
+        wil::unique_handle terminationJob;
+        THROW_IF_WIN32_BOOL_FALSE(
+            DuplicateHandle(GetCurrentProcess(), m_job.get(), GetCurrentProcess(), &terminationJob, JOB_OBJECT_TERMINATE, FALSE, 0));
+        THROW_HR_IF(E_ABORT, !m_terminationHandle.Attach(std::make_shared<OpenVmmTerminationTarget>(std::move(terminationJob))));
+    }
     const auto commandLine =
         std::format(L"\"{}\" --rpc \"path={},transport=grpc\"", executable.native(), m_fileSystemResources.RpcSocketPath.native());
 
-    wil::unique_handle primaryToken;
-    THROW_IF_WIN32_BOOL_FALSE(DuplicateTokenEx(
-        Request.Identity.UserToken.get(), MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary, &primaryToken));
-
     // Allow the in-process virtio-fs server to create NT symlinks.
     //
-    // N.B. This has no effect for unelevated users, however symlink creation will
+    // N.B. This has no effect for standard users, however symlink creation will
     //      succeed even without this privilege if developer mode is enabled.
-    wsl::windows::common::security::EnableTokenPrivilege(primaryToken.get(), SE_CREATE_SYMBOLIC_LINK_NAME);
+    wsl::windows::common::security::EnableTokenPrivilege(m_processToken.get(), SE_CREATE_SYMBOLIC_LINK_NAME);
 
     helpers::unique_environment_block environment{nullptr};
-    THROW_LAST_ERROR_IF(!CreateEnvironmentBlock(&environment, primaryToken.get(), false));
+    THROW_LAST_ERROR_IF(!CreateEnvironmentBlock(&environment, m_processToken.get(), false));
 
     SubProcess process{executable.c_str(), commandLine.c_str()};
     process.SetFlags(CREATE_NO_WINDOW);
-    process.SetToken(primaryToken.get());
+    process.SetToken(m_processToken.get());
     process.SetEnvironment(environment.get());
     process.SetJobObject(m_job.get());
     SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
@@ -507,6 +744,10 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
     THROW_IF_WIN32_BOOL_FALSE(SetHandleInformation(logPipeWrite.get(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT));
     process.SetStdHandles(input.get(), output.get(), logPipeWrite.get());
     m_process = process.Start();
+    if (m_terminationHandle.IsTerminated())
+    {
+        THROW_HR(E_ABORT);
+    }
     logPipeWrite.reset();
     m_processLogThread = std::thread(&OpenVmmVirtualMachineBackend::ReadProcessLog, this, std::move(logPipeRead));
     m_processExitWait.reset(CreateThreadpoolWait(&OpenVmmVirtualMachineBackend::OnProcessSignaled, this, nullptr));
@@ -518,8 +759,9 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         TraceLoggingValue(GetProcessId(m_process.get()), "processId"),
         TraceLoggingValue(m_fileSystemResources.SocketDirectory.c_str(), "socketDirectory"));
     const auto startTimeMs = GetTickCount64();
-    const auto createResult =
-        WslOpenVmmCreateVm(config.addressof(), m_fileSystemResources.RpcSocketPath.c_str(), c_rpcTimeoutMs, m_vm.put());
+    const auto createResult = RunAsToken(m_processImpersonationToken.get(), [&] {
+        return WslOpenVmmCreateVm(config.addressof(), m_fileSystemResources.RpcSocketPath.c_str(), c_rpcTimeoutMs, m_vm.put());
+    });
     WSL_LOG(
         "OpenVmmCreateVmRpc",
         TraceLoggingValue(m_description.Identity.VmId, "vmId"),
@@ -527,15 +769,27 @@ void OpenVmmVirtualMachineBackend::Initialize(const VmCreateRequest& Request)
         TraceLoggingValue(GetTickCount64() - startTimeMs, "durationMs"));
     const auto result = WaitForSingleObject(m_process.get(), 0);
     THROW_LAST_ERROR_IF(result == WAIT_FAILED);
-    THROW_HR_WITH_USER_ERROR_IF(WSL_E_VM_CRASHED, wsl::shared::Localization::MessageWSL2Crashed(), result == WAIT_OBJECT_0);
+    if (result == WAIT_OBJECT_0)
+    {
+        DWORD exitCode = 0;
+        LOG_IF_WIN32_BOOL_FALSE(GetExitCodeProcess(m_process.get(), &exitCode));
+        WSL_LOG(
+            "OpenVmmProcessExitedDuringCreate",
+            TraceLoggingValue(m_description.Identity.VmId, "vmId"),
+            TraceLoggingHexUInt32(exitCode, "exitCode"));
+        THROW_HR_WITH_USER_ERROR(WSL_E_VM_CRASHED, wsl::shared::Localization::MessageWSL2Crashed());
+    }
+
+    // The platform can still report no hypervisor, for instance when virtualization is turned off in firmware.
+    THROW_HR_WITH_USER_ERROR_IF(
+        createResult, wsl::shared::Localization::MessageOpenVmmHypervisorNotPresent(), createResult == HRESULT_FROM_WIN32(ERROR_HV_NOT_PRESENT));
     THROW_IF_FAILED_MSG(createResult, "Failed to create OpenVMM VM");
     for (const auto& disk : Request.BootDisks)
     {
+        auto lock = m_lock.lock_exclusive();
         const auto& attachment = m_attachedDisks.at(m_description.BootDisks.at(disk.Key).Id.Value);
-        const auto instanceIdString =
-            wsl::shared::string::GuidToString<wchar_t>(attachment.Backend, wsl::shared::string::GuidToStringFlags::None);
-        THROW_IF_FAILED(WslOpenVmmVmAttachVirtioBlk(
-            m_vm.get(), instanceIdString.c_str(), GetVirtioBlkSlot(attachment), attachment.Path.c_str(), attachment.ReadOnly));
+        const auto token = disk.Disk.UserToken ? disk.Disk.UserToken->get() : m_description.Identity.UserToken.get();
+        THROW_IF_FAILED(AttachVirtioBlkLocked(attachment.Backend, GetVirtioBlkSlot(attachment), attachment.Path, attachment.ReadOnly, token));
     }
     {
         auto lock = m_lock.lock_exclusive();
@@ -583,6 +837,14 @@ void OpenVmmVirtualMachineBackend::OnProcessExit(std::optional<DWORD> ExitCode) 
     if (m_crashDumpPath)
     {
         LOG_IF_FAILED(wil::ResultFromException([&] {
+            if (m_crashDumpStagingDirectory)
+            {
+                CopyStagedCrashDump(
+                    m_crashDumpStagingDirectory.value() / m_crashDumpPath->filename(),
+                    *m_crashDumpPath,
+                    m_description.Identity.UserToken.get());
+            }
+
             wsl::windows::common::vm::openvmm::ApplyCrashDumpRetention(
                 *m_crashDumpPath, m_maxSavedStateCount, m_description.Identity.UserToken.get());
         }));
@@ -611,6 +873,9 @@ VmPlatformCapabilities OpenVmmVirtualMachineBackend::QueryCapabilities()
     capabilities.DiskTransport = VmDiskTransport::VirtioBlk;
     for (const auto feature :
          {VmFeature::SerialConsole,
+          VmFeature::VirtioConsole,
+          VmFeature::SavedStateOnCrash,
+          VmFeature::SavedStateWrittenOnCrash,
           VmFeature::VirtioFsFileBacked,
           VmFeature::UserModeNatNetwork,
           VmFeature::TcpPortBinding,
@@ -712,6 +977,13 @@ void OpenVmmVirtualMachineBackend::Terminate() noexcept
             }
         }
 
+        // Explicitly terminate the job before closing it in case a termination target holds a duplicate handle.
+        if (m_job && waitResult != WAIT_OBJECT_0)
+        {
+            LOG_IF_WIN32_BOOL_FALSE(TerminateJobObject(m_job.get(), 1));
+        }
+
+        m_terminationHandle.Detach();
         // The kill-on-close job handles partial initialization and failed or timed-out graceful shutdown.
         m_job.reset();
         if (m_processExitWait)
@@ -744,33 +1016,36 @@ VmGuestListener OpenVmmVirtualMachineBackend::CreateGuestListener(GuestServicePo
         TraceLoggingValue(m_description.Identity.VmId, "vmId"),
         TraceLoggingValue(Port.Value, "port"));
 
-    VmGuestListener listener;
     const auto path = GetVsockListenerPath(m_fileSystemResources.VsockPath, Port);
-    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES);
+    auto listener = RunAsToken(m_processImpersonationToken.get(), [&] {
+        VmGuestListener result;
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES);
 
-    listener.Socket.reset(::socket(AF_UNIX, SOCK_STREAM, 0));
-    THROW_WIN32_IF(static_cast<DWORD>(WSAGetLastError()), !listener.Socket);
+        result.Socket.reset(::socket(AF_UNIX, SOCK_STREAM, 0));
+        THROW_WIN32_IF(static_cast<DWORD>(WSAGetLastError()), !result.Socket);
 
-    const auto address = wsl::windows::common::vsock::GetUnixSocketAddress(path);
+        const auto address = wsl::windows::common::vsock::GetUnixSocketAddress(path);
 
-    THROW_WIN32_IF(
-        static_cast<DWORD>(WSAGetLastError()),
-        bind(listener.Socket.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR);
-    auto bindCleanup = wil::scope_exit([&] {
-        listener.Socket.reset();
-        DeleteOwnedFile(path);
+        THROW_WIN32_IF(
+            static_cast<DWORD>(WSAGetLastError()),
+            bind(result.Socket.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == SOCKET_ERROR);
+        auto bindCleanup = wil::scope_exit([&] {
+            result.Socket.reset();
+            DeleteOwnedFile(path, m_processImpersonationToken.get());
+        });
+        result.SocketFile.reset(CreateFileW(
+            path.c_str(),
+            DELETE | GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT,
+            nullptr));
+        THROW_LAST_ERROR_IF(!result.SocketFile);
+        bindCleanup.release();
+        THROW_WIN32_IF(static_cast<DWORD>(WSAGetLastError()), listen(result.Socket.get(), SOMAXCONN) == SOCKET_ERROR);
+        return result;
     });
-    listener.SocketFile.reset(CreateFileW(
-        path.c_str(),
-        DELETE | GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        nullptr,
-        OPEN_EXISTING,
-        FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT,
-        nullptr));
-    THROW_LAST_ERROR_IF(!listener.SocketFile);
-    bindCleanup.release();
-    THROW_WIN32_IF(static_cast<DWORD>(WSAGetLastError()), listen(listener.Socket.get(), SOMAXCONN) == SOCKET_ERROR);
 
     WSL_LOG(
         "OpenVmmCreateGuestListenerEnd",
@@ -793,7 +1068,8 @@ wil::unique_socket OpenVmmVirtualMachineBackend::ConnectGuest(GuestServicePort P
     }
 
     const auto cancellationEvent = ExitHandle ? ExitHandle : m_exitEvent.get();
-    auto socket = GetGuestConnector().Connect(Port.Value, cancellationEvent);
+    auto socket =
+        RunAsToken(m_processImpersonationToken.get(), [&] { return GetGuestConnector().Connect(Port.Value, cancellationEvent); });
 
     WSL_LOG(
         "OpenVmmConnectGuestEnd",
@@ -822,8 +1098,8 @@ std::optional<VmHostSocket> OpenVmmVirtualMachineBackend::CreateHostSocket(Guest
         {m_description.Identity, m_nextHostSocketId}, Port, m_fileSystemResources.SocketDirectory / std::format(L"h{:08x}", Port.Value)};
 
     // OpenVMM creates the socket file when it binds the listener, and fails if the file already exists.
-    DeleteOwnedFile(socket.Path);
-    auto deleteFile = wil::scope_exit([&] { DeleteOwnedFile(socket.Path); });
+    DeleteOwnedFile(socket.Path, m_processImpersonationToken.get());
+    auto deleteFile = wil::scope_exit([&] { DeleteOwnedFile(socket.Path, m_processImpersonationToken.get()); });
     const auto result = WslOpenVmmVmAddHvSocketListener(m_vm.get(), socket.Path.c_str(), Port.Value);
     WSL_LOG(
         "OpenVmmCreateHostSocketEnd",
@@ -860,28 +1136,32 @@ void OpenVmmVirtualMachineBackend::CloseHostSocket(VmHostSocketId Socket)
         TraceLoggingValue(socket->second.Port.Value, "port"),
         TraceLoggingHResult(result, "result"));
     THROW_IF_FAILED(result);
-    DeleteOwnedFile(socket->second.Path);
+    DeleteOwnedFile(socket->second.Path, m_processImpersonationToken.get());
     m_hostSockets.erase(socket);
 }
 
 VmDiskAttachment OpenVmmVirtualMachineBackend::AttachDisk(const VmDiskRequest& Request)
 {
     ExecutionContext context(Context::OpenVmm);
-    ValidateOwnerToken(Request.UserToken, m_description.Identity.UserToken.get());
     const auto& path = validation::ValidateDiskSource(Request);
     THROW_HR_IF_MSG(
         c_notSupported,
         std::holds_alternative<VmPhysicalDiskSource>(Request.Source),
         "OpenVMM physical-disk support is not available");
 
+    // As with HCS, which grants the VM access as the requester, the disk is opened with the requester's rights.
+    const auto token = Request.UserToken ? Request.UserToken->get() : m_description.Identity.UserToken.get();
+    THROW_HR_IF_MSG(E_UNEXPECTED, !token, "UserToken not set for the disk request");
+
     auto lock = m_lock.lock_exclusive();
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_STATE), !m_vm);
 
     // WSL attaches a distribution's VHD every time an instance is created and only detaches it when the
     // disk is ejected, so the same path can be attached while a previous attachment is still present. HCS
-    // tolerates this because it shares the underlying virtual disk object between attachments, but OpenVMM
-    // opens the backing file exclusively and a second open fails with a sharing violation. Reuse the
-    // existing attachment so the guest keeps a single block device for the disk.
+    // tolerates this because it shares the underlying virtual disk object between attachments, but each
+    // OpenVMM attachment opens the image for raw access and a second open fails with a sharing violation.
+    // Reuse the existing attachment so the guest keeps a single block device for the disk, once the
+    // requester is shown to have access to it.
     auto existing = m_attachedDisks.end();
     for (auto disk = m_attachedDisks.begin(); disk != m_attachedDisks.end(); ++disk)
     {
@@ -902,6 +1182,7 @@ VmDiskAttachment OpenVmmVirtualMachineBackend::AttachDisk(const VmDiskRequest& R
     }
     if (!Request.Placement && existing != m_attachedDisks.end())
     {
+        CheckAttachedDiskAccess(path, Request.ReadOnly, token);
         WSL_LOG(
             "OpenVmmAttachDiskReused",
             TraceLoggingValue(m_description.Identity.VmId, "vmId"),
@@ -942,11 +1223,10 @@ VmDiskAttachment OpenVmmVirtualMachineBackend::AttachDisk(const VmDiskRequest& R
 
     GUID instanceId{};
     THROW_IF_FAILED(CoCreateGuid(&instanceId));
-    const auto instanceIdString = wsl::shared::string::GuidToString<wchar_t>(instanceId, wsl::shared::string::GuidToStringFlags::None);
     const auto [disk, inserted] = m_attachedDisks.emplace(attachment.Id.Value, AttachedDisk{attachment, instanceId});
     WI_ASSERT(inserted);
     auto rollback = wil::scope_exit([&] { m_attachedDisks.erase(disk); });
-    const auto result = WslOpenVmmVmAttachVirtioBlk(m_vm.get(), instanceIdString.c_str(), slot, path.c_str(), Request.ReadOnly);
+    const auto result = AttachVirtioBlkLocked(instanceId, slot, path, Request.ReadOnly, token);
     WSL_LOG(
         "OpenVmmAttachDiskEnd",
         TraceLoggingValue(m_description.Identity.VmId, "vmId"),
@@ -995,7 +1275,18 @@ void OpenVmmVirtualMachineBackend::DetachDisk(VmDiskId Disk)
 VmPersistentMemoryDevice OpenVmmVirtualMachineBackend::AddPersistentMemory(const VmPersistentMemoryRequest& Request)
 {
     ExecutionContext context(Context::OpenVmm);
-    ValidateOwnerToken(Request.UserToken, m_description.Identity.UserToken.get());
+    // OpenVMM opens persistent memory by path, so check that the VM owner can open the file, as HCS does by opening it
+    // in a device host running as the VM owner.
+    const auto token = m_description.Identity.UserToken.get();
+    THROW_HR_IF_MSG(E_UNEXPECTED, !token, "UserToken not set for the VM");
+    // OpenVMM reopens the file after this check. When it runs elevated for an unelevated owner, the owner could replace
+    // the file in between so that OpenVMM maps a file that only an administrator can access.
+    // TODO: Pass the checked file handle to OpenVMM once it accepts one for persistent memory.
+    THROW_HR_IF_MSG(
+        c_notSupported,
+        wsl::windows::common::security::IsTokenElevated(m_processToken.get()) && !wsl::windows::common::security::IsTokenElevated(token),
+        "OpenVMM can't add persistent memory while it runs elevated for an unelevated VM owner");
+    CheckFileOpenAccess(Request.Path, Request.ReadOnly, token);
 
     auto lock = m_lock.lock_exclusive();
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_STATE), !m_vm || m_state == VmState::Stopped);
@@ -1054,7 +1345,7 @@ VmFileSystemDevice OpenVmmVirtualMachineBackend::CreateFileSystemDevice(const Vm
         "A single-share virtio-fs device takes its options from the share that it serves");
     const auto userToken = Request.UserToken.value_or(m_description.Identity.UserToken);
     THROW_HR_IF_MSG(E_UNEXPECTED, !userToken, "UserToken not set for the file system device request");
-    ValidateFileSystemToken(userToken.get(), m_description.Identity.UserToken.get());
+    ValidateFileSystemToken(userToken.get(), m_processToken.get());
 
     auto lock = m_lock.lock_exclusive();
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_STATE), !m_vm);
@@ -1130,7 +1421,7 @@ VmFileSystemShare OpenVmmVirtualMachineBackend::AddFileSystemShare(VmDeviceId De
     }
 
     THROW_HR_IF_MSG(E_UNEXPECTED, !userToken, "UserToken not set for the file system share");
-    ValidateFileSystemToken(userToken.get(), m_description.Identity.UserToken.get());
+    ValidateFileSystemToken(userToken.get(), m_processToken.get());
     std::filesystem::path hostPath;
     {
         const auto runAsUser = wil::impersonate_token(userToken.get());
@@ -1170,6 +1461,35 @@ VmFileSystemShare OpenVmmVirtualMachineBackend::AddFileSystemShare(VmDeviceId De
 }
 
 _Requires_lock_held_(m_lock)
+HRESULT OpenVmmVirtualMachineBackend::AttachVirtioBlkLocked(
+    const GUID& InstanceId, std::uint32_t Slot, const std::filesystem::path& Path, bool ReadOnly, HANDLE Token)
+try
+{
+    const auto disk = OpenVirtualDiskForRawAccess(Path, ReadOnly, Token);
+    HANDLE remoteDisk = nullptr;
+    THROW_IF_WIN32_BOOL_FALSE(DuplicateHandle(GetCurrentProcess(), disk.get(), m_process.get(), &remoteDisk, 0, FALSE, DUPLICATE_SAME_ACCESS));
+
+    // OpenVMM duplicates the handle while attaching the disk, and its duplicate keeps the image attached, so this handle
+    // is closed once the call completes.
+    auto closeRemoteDisk = CloseRemoteHandleOnExit(m_process.get(), remoteDisk);
+    const auto instanceId = wsl::shared::string::GuidToString<wchar_t>(InstanceId, wsl::shared::string::GuidToStringFlags::None);
+    const auto result = RunAsToken(m_processImpersonationToken.get(), [&] {
+        return WslOpenVmmVmAttachVirtioBlkHandle(
+            m_vm.get(), instanceId.c_str(), Slot, static_cast<UINT64>(reinterpret_cast<ULONG_PTR>(remoteDisk)), ReadOnly);
+    });
+
+    // A timed-out call may still be registering the handle in OpenVMM, so leave it open until OpenVMM exits.
+    if (result == HRESULT_FROM_WIN32(WAIT_TIMEOUT))
+    {
+        closeRemoteDisk.release();
+    }
+
+    RETURN_IF_FAILED(result);
+    return S_OK;
+}
+CATCH_RETURN()
+
+_Requires_lock_held_(m_lock)
 void OpenVmmVirtualMachineBackend::AddFileSystemShareLocked(const VmFileSystemShare& Share, const wil::shared_handle& Token)
 {
     const auto device = m_fileSystemDevices.find(Share.Device.Value);
@@ -1189,14 +1509,19 @@ void OpenVmmVirtualMachineBackend::AddFileSystemShareLocked(const VmFileSystemSh
     HANDLE remoteToken = nullptr;
     THROW_IF_WIN32_BOOL_FALSE(
         DuplicateHandle(GetCurrentProcess(), Token.get(), m_process.get(), &remoteToken, TOKEN_DUPLICATE | TOKEN_QUERY, FALSE, 0));
-    const auto result = WslOpenVmmVmAddShare(
-        m_vm.get(),
-        guestAddress.Tag.c_str(),
-        Share.EffectiveHostPath.c_str(),
-        Share.ReadOnly,
-        mountOptions.c_str(),
-        FALSE,
-        static_cast<UINT64>(reinterpret_cast<ULONG_PTR>(remoteToken)));
+
+    // OpenVMM duplicates the token while adding the share, so this handle is closed once the call completes.
+    auto closeRemoteToken = CloseRemoteHandleOnExit(m_process.get(), remoteToken);
+    const auto result = RunAsToken(m_processImpersonationToken.get(), [&] {
+        return WslOpenVmmVmAddShare(
+            m_vm.get(),
+            guestAddress.Tag.c_str(),
+            Share.EffectiveHostPath.c_str(),
+            Share.ReadOnly,
+            mountOptions.c_str(),
+            FALSE,
+            static_cast<UINT64>(reinterpret_cast<ULONG_PTR>(remoteToken)));
+    });
     WSL_LOG(
         "OpenVmmAddFileSystemShareEnd",
         TraceLoggingValue(m_description.Identity.VmId, "vmId"),
@@ -1205,12 +1530,13 @@ void OpenVmmVirtualMachineBackend::AddFileSystemShareLocked(const VmFileSystemSh
         TraceLoggingValue(guestAddress.Tag.c_str(), "tag"),
         TraceLoggingHResult(result, "result"));
 
-    // OpenVMM duplicates the token while adding the share, so its handle can be closed once the call
-    // succeeds. A failed call, for example one that timed out, may still be in progress in OpenVMM; the
-    // handle is left open so that its value cannot be reused for another handle. It is closed when
-    // OpenVMM exits.
+    // A timed-out call may still be registering the handle in OpenVMM, so leave it open until OpenVMM exits.
+    if (result == HRESULT_FROM_WIN32(WAIT_TIMEOUT))
+    {
+        closeRemoteToken.release();
+    }
+
     THROW_IF_FAILED(result);
-    LOG_IF_WIN32_BOOL_FALSE(DuplicateHandle(m_process.get(), remoteToken, nullptr, nullptr, 0, FALSE, DUPLICATE_CLOSE_SOURCE));
     rollback.release();
 }
 
