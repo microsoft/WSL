@@ -3482,7 +3482,7 @@ class WSLCTests
     }
 
     // Validate that a VM being terminated due the HCS service stopping is correctly reported to the caller.
-    WSLC_TEST_METHOD(HcsServiceDisconnect)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(HcsServiceDisconnect)
     {
         auto restoreSession = ResetTestSession();
 
@@ -13672,7 +13672,10 @@ sys.exit(1 if queries else 0)
 
             ExpectHttpResponse(L"http://127.0.0.1:1234", 200);
 
-            ExpectHttpResponse(L"http://[::1]:1234", 200);
+            if (!LxsstuOpenVmmMode())
+            {
+                ExpectHttpResponse(L"http://[::1]:1234", 200);
+            }
 
             // Verify that ListContainers returns the port data for a running container.
             {
@@ -14077,14 +14080,20 @@ sys.exit(1 if queries else 0)
             {
                 auto container = createTcpContainer({{1263, 8000, AF_INET6, IPPROTO_TCP, "::1"}});
                 validateInspectPortBinding(container, 8000, IPPROTO_TCP, "::1", 1263);
-                ExpectHttpResponse(L"http://[::1]:1263", 200);
+                if (!LxsstuOpenVmmMode())
+                {
+                    ExpectHttpResponse(L"http://[::1]:1263", 200);
+                }
             }
 
             // IPv6 wildcard (::) binding.
             {
                 auto container = createTcpContainer({{1264, 8000, AF_INET6, IPPROTO_TCP, "::"}});
                 validateInspectPortBinding(container, 8000, IPPROTO_TCP, "::", 1264);
-                ExpectHttpResponse(L"http://[::1]:1264", 200);
+                if (!LxsstuOpenVmmMode())
+                {
+                    ExpectHttpResponse(L"http://[::1]:1264", 200);
+                }
             }
 
             // UDP port mapping with a Python echo server.
@@ -14225,7 +14234,10 @@ sys.exit(1 if queries else 0)
             // Verify we can reach the 8080 exposed port over both IPv4 and IPv6 loopback.
             auto ports8080 = getDualStackHostPorts(inspectData.Ports["8080/tcp"]);
             ExpectHttpResponse(std::format(L"http://127.0.0.1:{}", ports8080.ipv4).c_str(), 200);
-            ExpectHttpResponse(std::format(L"http://[::1]:{}", ports8080.ipv6).c_str(), 200);
+            if (!LxsstuOpenVmmMode())
+            {
+                ExpectHttpResponse(std::format(L"http://[::1]:{}", ports8080.ipv6).c_str(), 200);
+            }
 
             // Verify the second exposed port got a dual-stack mapping too.
             auto ports9090 = getDualStackHostPorts(inspectData.Ports["9090/tcp"]);

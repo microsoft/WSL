@@ -202,7 +202,7 @@ WSLCVirtualMachineHost::WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* S
 
         request.NetworkAdapters.emplace_back(
             wsl::core::CreateOpenVmmConsommeNetworkAdapterRequest(FeatureEnabled(WslcFeatureFlagsDnsTunneling), macAddress));
-        if (!FeatureEnabled(WslcFeatureFlagsPortRelayWslRelay))
+        if (!FeatureEnabled(WslcFeatureFlagsPortRelayWslRelay) || !m_hostLoopback.empty())
         {
             request.NetworkAdapters.emplace_back(wsl::core::CreateOpenVmmLoopbackNetworkAdapterRequest());
         }

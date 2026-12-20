@@ -172,7 +172,7 @@ OpenVmmConsommeNetworking::~OpenVmmConsommeNetworking()
 void OpenVmmConsommeNetworking::Initialize()
 {
     auto lock = m_dnsLock.lock_exclusive();
-    if (m_enableLocalhostRelay)
+    if (m_enableLocalhostRelay || !m_hostLoopback.empty())
     {
         hns::HNSEndpoint loopbackEndpointProperties{};
         loopbackEndpointProperties.ID = m_loopbackAdapterId.value();
@@ -493,9 +493,15 @@ uint16_t OpenVmmConsommeNetworking::ModifyMappedPort(SOCKADDR_INET hostAddress, 
     {
         const auto entry = m_mappedPorts.find(MappedPortKey{protocol, address, hostPort});
         THROW_HR_IF_MSG(
-            HRESULT_FROM_WIN32(ERROR_NOT_FOUND), entry == m_mappedPorts.end(), "Port not mapped: %hs:%hu, protocol: %d", address.c_str(), hostPort, protocol);
+            HRESULT_FROM_WIN32(ERROR_NOT_FOUND),
+            entry == m_mappedPorts.end() || entry->second.GuestPort != guestPort,
+            "Port not mapped: %hs:%hu -> %hu, protocol: %d",
+            address.c_str(),
+            hostPort,
+            guestPort,
+            protocol);
 
-        for (const auto binding : entry->second)
+        for (const auto binding : entry->second.Bindings)
         {
             m_backend.UnbindPort(binding);
         }
@@ -516,20 +522,33 @@ uint16_t OpenVmmConsommeNetworking::ModifyMappedPort(SOCKADDR_INET hostAddress, 
             }
         });
 
+        const auto bindDevicePort = [&](VmDeviceId device, const VmPortBindingRequest& request) {
+            try
+            {
+                return m_backend.BindPort(device, request).Id;
+            }
+            catch (...)
+            {
+                const auto hr = wil::ResultFromCaughtException();
+                THROW_HR_IF(HRESULT_FROM_WIN32(WSAEADDRINUSE), hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS));
+                throw;
+            }
+        };
+
         if (mapLoopback)
         {
             auto loopbackAddress = hostAddress;
             loopbackAddress.Ipv4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            bindings.push_back(
-                m_backend.BindPort(m_loopbackDevice.value(), CreatePortBindingRequest(loopbackAddress, protocol, port, guestPort)).Id);
+            bindings.push_back(bindDevicePort(m_loopbackDevice.value(), CreatePortBindingRequest(loopbackAddress, protocol, port, guestPort)));
         }
 
         if (mapEth0)
         {
-            bindings.push_back(m_backend.BindPort(m_device, CreatePortBindingRequest(hostAddress, protocol, port, guestPort)).Id);
+            bindings.push_back(bindDevicePort(m_device, CreatePortBindingRequest(hostAddress, protocol, port, guestPort)));
         }
 
-        const auto [entry, inserted] = m_mappedPorts.try_emplace(MappedPortKey{protocol, address, port}, std::move(bindings));
+        const auto [entry, inserted] =
+            m_mappedPorts.try_emplace(MappedPortKey{protocol, address, port}, MappedPortEntry{guestPort, std::move(bindings)});
         THROW_HR_IF(HRESULT_FROM_WIN32(WSAEADDRINUSE), !inserted);
         unbindOnFailure.release();
     };

@@ -69,9 +69,15 @@ private:
     std::optional<networking::DnsSuffixRegistryWatcher> m_dnsSuffixRegistryWatcher;
     networking::unique_notify_handle m_networkNotifyHandle;
     wil::srwlock m_lock;
+    struct MappedPortEntry
+    {
+        uint16_t GuestPort;
+        std::vector<VmPortBindingId> Bindings;
+    };
+
     _Guarded_by_(m_lock) std::map<PortKey, VmPortBindingId> m_portBindings;
     _Guarded_by_(m_lock) std::map<RelayKey, RelayOwners> m_relayOwners;
-    _Guarded_by_(m_lock) std::map<MappedPortKey, std::vector<VmPortBindingId>> m_mappedPorts;
+    _Guarded_by_(m_lock) std::map<MappedPortKey, MappedPortEntry> m_mappedPorts;
     std::optional<GnsPortTrackerChannel> m_gnsPortTrackerChannel;
 };
 
