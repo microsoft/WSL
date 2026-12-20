@@ -3451,6 +3451,9 @@ Ved første kjøring opprettes filen med alle innstillinger kommentert ut som st
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Fil eller - for å lese fra stdin</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Kjør en init-prosess i beholderen som videresender signaler og tar hånd om avsluttede prosesser</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Oppgir banen til tar-arkivfilen som inneholder avbildningen</value>
   </data>

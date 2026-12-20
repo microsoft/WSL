@@ -3451,6 +3451,9 @@ Ensimmäisellä käynnistyskerralla luo tiedoston, jossa kaikki asetukset on kom
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Tiedosto tai - syötteen lukemiseksi standardisyötöstä</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Suorita säilössä init-prosessi, joka välittää signaalit eteenpäin ja huolehtii päättyneistä prosesseista</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Antaa polun tar-arkistotiedostoon, joka sisältää kuvan</value>
   </data>
