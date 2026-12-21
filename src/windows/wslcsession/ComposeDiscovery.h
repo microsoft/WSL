@@ -86,6 +86,9 @@ struct ComposeObservedContainer
     std::optional<WSLCContainerMetadataV1> HostConfiguration;
     // Recorded configuration does not establish live mount, reservation, or relay health.
     ComposeHostEvidence HostEvidence{ComposeHostEvidence::Unavailable};
+    int64_t Created{};
+
+    bool IsReplacementOf(const ComposeObservedContainer& other) const;
 };
 
 struct ComposeObservedNetwork

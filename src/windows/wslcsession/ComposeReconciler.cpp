@@ -91,37 +91,43 @@ ComposeExecutionResult ComposeReconciler::Execute(
         }
     }
     auto observed = m_session.ObserveComposeProject(observation, cancellation);
-    std::optional<ComposePlan> startPlan;
+    std::optional<ComposePlan> existingPlan;
     if (action == WSLCComposeActionStart)
     {
-        startPlan = ComposePlanner::Start(observed);
+        existingPlan = ComposePlanner::Start(observed);
     }
-    else if (action == WSLCComposeActionUp && !observed.Containers.empty())
+    else if ((action == WSLCComposeActionUp || action == WSLCComposeActionCreate) && !observed.Containers.empty())
     {
         THROW_HR_IF(E_INVALIDARG, !desiredProject);
         if (const auto images = m_session.FindComposeImageIds(*desiredProject, cancellation))
         {
-            auto plan = ComposePlanner::Build(ComposePlanScope::CreateStart, *desiredProject, *images, observed);
+            auto plan = ComposePlanner::Build(
+                action == WSLCComposeActionUp ? ComposePlanScope::CreateStart : ComposePlanScope::Create, *desiredProject, *images, observed);
             if (std::ranges::all_of(plan.Nodes, [](const auto& node) {
-                    return node.Operation == ComposePlanOperation::StartContainer &&
-                           std::holds_alternative<std::string>(node.Target) && node.DependsOn.empty();
+                    return std::holds_alternative<std::string>(node.Target) &&
+                           (node.Operation == ComposePlanOperation::StartContainer || node.Operation == ComposePlanOperation::StopContainer ||
+                            node.Operation == ComposePlanOperation::RemoveContainer);
                 }))
             {
                 std::erase_if(observed.Containers, [&](const auto& container) {
                     return std::ranges::binary_search(plan.Orphans, container.Key);
                 });
-                startPlan = std::move(plan);
+                existingPlan = std::move(plan);
             }
         }
+        THROW_HR_IF(
+            HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED),
+            !existingPlan &&
+                std::ranges::adjacent_find(observed.Containers, {}, &ComposeObservedContainer::Key) != observed.Containers.end());
     }
 
     auto containers = m_session.ResolveComposeContainers(observed, cancellation);
     cancellation.Check();
 
-    if (startPlan)
+    if (existingPlan)
     {
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_RETRY), containers.size() != observed.Containers.size());
-        ExecuteStartPlan(*startPlan, containers, cancellation, progressReporter);
+        ExecuteExistingPlan(*existingPlan, containers, cancellation, progressReporter);
         return {.AffectedContainers = ObserveContainers(containers), .Containers = std::move(containers)};
     }
 
@@ -256,9 +262,9 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ComposeReconciler::Up(
     return result;
 }
 
-void ComposeReconciler::ExecuteStartPlan(
+void ComposeReconciler::ExecuteExistingPlan(
     const ComposePlan& plan,
-    const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
+    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
     const ComposeCancellation& cancellation,
     const ComposeProgressReporter& progressReporter)
 {
@@ -275,15 +281,33 @@ void ComposeReconciler::ExecuteStartPlan(
         byId.emplace(id, container);
     }
 
-    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> targets;
+    size_t started{};
+    const auto starts = std::ranges::count(plan.Nodes, ComposePlanOperation::StartContainer, &ComposePlanNode::Operation);
     for (const auto& node : plan.Nodes)
     {
         const auto target = byId.find(std::get<std::string>(node.Target));
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_RETRY), target == byId.end());
-        targets.push_back(target->second);
+        cancellation.Check();
+        const auto& container = target->second;
+        switch (node.Operation)
+        {
+        case ComposePlanOperation::StartContainer:
+            ReportContainerProgress(progressReporter, cancellation, "start", *container.Get(), started++, starts);
+            THROW_IF_FAILED_EXCEPT(container->StartImpl(WSLCContainerStartFlagsNone, nullptr), WSLC_E_CONTAINER_IS_RUNNING);
+            break;
+        case ComposePlanOperation::StopContainer:
+            ReportContainerProgress(progressReporter, cancellation, "stop", *container.Get(), 0, 1);
+            THROW_IF_FAILED_EXCEPT(container->StopImpl(WSLCSignalNone, WSLC_STOP_TIMEOUT_DEFAULT), WSLC_E_CONTAINER_NOT_RUNNING);
+            break;
+        case ComposePlanOperation::RemoveContainer:
+            ReportContainerProgress(progressReporter, cancellation, "remove", *container.Get(), 0, 1);
+            THROW_IF_FAILED(container->DeleteImpl(WSLCDeleteFlagsNone));
+            std::erase_if(containers, [&](const auto& entry) { return entry.Get() == container.Get(); });
+            break;
+        default:
+            THROW_HR(E_UNEXPECTED);
+        }
     }
-
-    Start(targets, cancellation, progressReporter);
 }
 
 void ComposeReconciler::Start(const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter)

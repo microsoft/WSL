@@ -13,5 +13,6 @@ inline constexpr char c_metadataVersion[] = "com.microsoft.wslc.compose.metadata
 inline constexpr char c_metadataVersionValue[] = "1";
 inline constexpr char c_configHash[] = "com.microsoft.wslc.compose.config-hash";
 inline constexpr char c_configHashVersion[] = "com.microsoft.wslc.compose.config-hash-version";
+inline constexpr char c_replaces[] = "com.microsoft.wslc.compose.replace";
 
 } // namespace wsl::windows::service::wslc::compose::label

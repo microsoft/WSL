@@ -2,6 +2,7 @@
 
 #include "precomp.h"
 #include "Common.h"
+#include "ComposeLabels.h"
 #include "../../../src/windows/wslcsession/ComposeNormalizer.h"
 #include "../../../src/windows/wslcsession/ComposePlanner.h"
 
@@ -186,7 +187,7 @@ class WSLCComposePlannerUnitTests
         VERIFY_IS_TRUE(plan.Nodes[5].Operation == Op::StartContainer && std::get<size_t>(plan.Nodes[5].Target) == 1);
     }
 
-    TEST_METHOD(InterruptedReplacementRestoresNameBeforeStart)
+    TEST_METHOD(InterruptedReplacementReusesMatchingReplicaById)
     {
         const auto web = Service("web");
         const ComposeSpec project{.Containers = {web}, .ProjectName = "demo"};
@@ -195,20 +196,40 @@ class WSLCComposePlannerUnitTests
         auto& state = observed.Containers.front().State;
         state.Name = "/0123456789ab_" + web.Name;
         const auto plan = ComposePlanner::Build(ComposePlanScope::CreateStart, project, c_images, observed);
-        VERIFY_ARE_EQUAL(size_t{2}, plan.Nodes.size());
-        VERIFY_ARE_EQUAL(size_t{1}, plan.StartPhaseIndex);
-        const auto& rename = plan.Nodes[0];
-        VERIFY_IS_TRUE(
-            rename.Operation == Op::RenameContainer && rename.Name == web.Name && std::get<std::string>(rename.Target) == state.Id);
-        const auto& start = plan.Nodes[1];
-        VERIFY_IS_TRUE(
-            start.Operation == Op::StartContainer && std::get<std::string>(start.Target) == state.Id &&
-            start.DependsOn == std::vector<size_t>{0});
+        VERIFY_ARE_EQUAL(size_t{1}, plan.Nodes.size());
+        VERIFY_IS_TRUE(plan.Nodes[0].Operation == Op::StartContainer && std::get<std::string>(plan.Nodes[0].Target) == state.Id);
+    }
 
-        state.Name = web.Name;
-        const auto resumed = ComposePlanner::Build(ComposePlanScope::CreateStart, project, c_images, observed);
-        VERIFY_ARE_EQUAL(size_t{1}, resumed.Nodes.size());
-        VERIFY_IS_TRUE(resumed.Nodes[0].Operation == Op::StartContainer && resumed.Nodes[0].DependsOn.empty());
+    TEST_METHOD(InterruptedPairSelectsMatchingThenNewestReplica)
+    {
+        const auto web = Service("web");
+        const ComposeSpec project{.Containers = {web}, .ProjectName = "demo"};
+        auto observed = Snapshot();
+        auto original = Container(web, "running");
+        auto replacement = Container(web, "created");
+        replacement.State.Id = "new";
+        replacement.State.Name = "/" + original.State.Id + "_" + web.Name;
+        replacement.State.Config.Labels.emplace()[compose::label::c_replaces] = original.State.Id;
+        replacement.Created = original.Created + 1;
+        const auto build = [&] {
+            observed.Containers = {replacement, original};
+            return ComposePlanner::Build(ComposePlanScope::CreateStart, project, c_images, observed);
+        };
+        replacement.DeclaredConfigurationHash.reset();
+        auto plan = build();
+        VERIFY_ARE_EQUAL(size_t{2}, plan.Nodes.size());
+        VERIFY_IS_TRUE(plan.Nodes[1].Operation == Op::RemoveContainer && std::get<std::string>(plan.Nodes[1].Target) == "new");
+
+        original.DeclaredConfigurationHash.reset();
+        plan = build();
+        VERIFY_ARE_EQUAL(size_t{7}, plan.Nodes.size());
+        VERIFY_ARE_EQUAL(original.State.Id, std::get<std::string>(plan.Nodes[1].Target));
+        VERIFY_IS_TRUE(plan.Nodes[2].Operation == Op::CreateContainer && plan.Nodes[2].Name == "new_" + web.Name);
+
+        replacement.DeclaredConfigurationHash = ComposePlanner::ServiceHash(web);
+        plan = build();
+        VERIFY_ARE_EQUAL(size_t{3}, plan.Nodes.size());
+        VERIFY_IS_TRUE(plan.Nodes[2].Operation == Op::StartContainer && std::get<std::string>(plan.Nodes[2].Target) == "new");
     }
 
     TEST_METHOD(ReplacementPreservesMaximumLengthFinalName)

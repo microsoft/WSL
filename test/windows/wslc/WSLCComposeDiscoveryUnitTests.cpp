@@ -371,6 +371,21 @@ class WSLCComposeDiscoveryUnitTests
         VERIFY_IS_TRUE(snapshot.Containers.empty());
     }
 
+    TEST_METHOD(RediscoverImmediatelyAfterTemporaryReplacementCreation)
+    {
+        Reader reader;
+        auto original = Container("0123456789abcdef", 1, "running");
+        auto replacement = Container("replacement");
+        replacement.Name = "/0123456789ab_discovery-service-1";
+        (*replacement.Config.Labels)[label::c_replaces] = original.Id;
+        reader.Containers = {replacement, original};
+        const auto snapshot = Observe(reader);
+        VERIFY_ARE_EQUAL(size_t{2}, snapshot.Containers.size());
+
+        reader.Containers.front().Config.Labels->at(label::c_replaces) = "0123456789abffff";
+        VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), wil::ResultFromException([&] { Observe(reader); }));
+    }
+
     TEST_METHOD(DuplicateLogicalKeysRejectDistinctEngineResources)
     {
         for (const auto kind : {ComposeResourceKind::Container, ComposeResourceKind::Network, ComposeResourceKind::Volume})

@@ -57,9 +57,9 @@ private:
 
     std::shared_ptr<ProjectLock> ResolveProjectLock(std::string_view projectKey);
     static std::vector<WSLCContainerEntry> ObserveContainers(const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers);
-    static void ExecuteStartPlan(
+    static void ExecuteExistingPlan(
         const ComposePlan& plan,
-        const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
+        std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
         const ComposeCancellation& cancellation,
         const ComposeProgressReporter& progressReporter);
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> Create(

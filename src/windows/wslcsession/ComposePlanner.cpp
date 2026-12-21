@@ -196,9 +196,18 @@ ComposePlan ComposePlanner::Build(
     }
 
     std::map<ComposeResourceKey, std::reference_wrapper<const ComposeObservedContainer>> existing;
+    std::map<ComposeResourceKey, std::reference_wrapper<const ComposeObservedContainer>> duplicates;
     for (const auto& container : observed.Containers)
     {
-        existing.emplace(container.Key, std::cref(container));
+        const auto [it, inserted] = existing.emplace(container.Key, std::cref(container));
+        if (!inserted)
+        {
+            const auto& first = it->second.get();
+            THROW_HR_IF(
+                HRESULT_FROM_WIN32(ERROR_INVALID_DATA),
+                (!container.IsReplacementOf(first) && !first.IsReplacementOf(container)) ||
+                    !duplicates.emplace(container.Key, std::cref(container)).second);
+        }
     }
 
     std::vector<ComposePlanNode> starts;
@@ -209,6 +218,24 @@ ComposePlan ComposePlanner::Build(
         const auto found = existing.find(key);
         const auto image = imageIdsByReference.find(service.Image);
         THROW_HR_IF(E_INVALIDARG, image == imageIdsByReference.end() || image->second.empty());
+        if (const auto second = duplicates.find(key); second != duplicates.end())
+        {
+            auto excess = second->second;
+            auto& survivor = found->second;
+            const auto rank = [&](const ComposeObservedContainer& candidate) {
+                return std::pair{!MustRecreate(service, candidate, image->second, networkName, networkId), candidate.Created};
+            };
+            const auto firstRank = rank(survivor.get());
+            const auto secondRank = rank(excess.get());
+            // Docker ranks matching replicas first, then newest creation time for the same replica number.
+            if (secondRank > firstRank || (secondRank == firstRank && excess.get().IsReplacementOf(survivor.get())))
+            {
+                std::swap(excess, survivor);
+            }
+            const auto stop = result.Nodes.size();
+            result.Nodes.push_back({ComposePlanOperation::StopContainer, key, excess.get().State.Id, {}, {}});
+            result.Nodes.push_back({ComposePlanOperation::RemoveContainer, key, excess.get().State.Id, {}, {stop}});
+        }
         const auto created = result.Nodes.size();
         size_t ready = created;
         if (found == existing.end())
@@ -222,17 +249,10 @@ ComposePlan ComposePlanner::Build(
             const auto& id = container.State.Id;
             if (!MustRecreate(service, container, image->second, networkName, networkId))
             {
-                std::vector<size_t> startDependencies;
-                if (container.State.Name != service.Name && container.State.Name != "/" + service.Name)
-                {
-                    startDependencies.push_back(result.Nodes.size());
-                    result.Nodes.push_back({ComposePlanOperation::RenameContainer, key, id, service.Name, {}});
-                }
-
                 const auto& status = container.State.State.Status;
                 if (status != "running")
                 {
-                    ComposePlanNode start{ComposePlanOperation::StartContainer, key, id, {}, std::move(startDependencies)};
+                    ComposePlanNode start{ComposePlanOperation::StartContainer, key, id, {}, {}};
                     if (status != "created" && status != "exited" && status != "restarting")
                     {
                         result.Nodes.push_back(std::move(start));

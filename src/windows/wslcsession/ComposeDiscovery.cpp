@@ -210,6 +210,18 @@ bool ComposeResourceIdentity::IsValidServiceName(std::string_view name) noexcept
     });
 }
 
+bool ComposeObservedContainer::IsReplacementOf(const ComposeObservedContainer& other) const
+{
+    auto name = std::string_view{State.Name};
+    if (name.starts_with('/'))
+    {
+        name.remove_prefix(1);
+    }
+    return Key == other.Key && State.Id != other.State.Id && !other.State.Id.empty() && State.Config.Labels &&
+           HasValue(*State.Config.Labels, compose::label::c_replaces, other.State.Id) &&
+           name.starts_with(other.State.Id.substr(0, 12) + "_");
+}
+
 std::optional<std::string> ComposeResourceIdentity::ProjectName(const ResourceLabels& labels)
 {
     const auto project = labels.find(compose::label::c_project);
@@ -353,12 +365,25 @@ ComposeObservedState ComposeDiscovery::Observe(
             }
             ValidateObservation(state->Id == entry.Id, request.ProjectName, entry.Id);
             result.Containers.emplace_back(ObserveContainer(std::move(*state), request.ProjectName));
+            result.Containers.back().Created = entry.Created;
         }
         if (changed)
         {
             continue;
         }
-        SortResources(result.Containers);
+        std::ranges::sort(result.Containers, {}, &ComposeObservedContainer::Key);
+        for (size_t i = 1; i < result.Containers.size(); ++i)
+        {
+            const auto& left = result.Containers[i - 1];
+            const auto& right = result.Containers[i];
+            if (left.Key == right.Key)
+            {
+                ValidateObservation(
+                    (i < 2 || result.Containers[i - 2].Key != right.Key) && (left.IsReplacementOf(right) || right.IsReplacementOf(left)),
+                    request.ProjectName,
+                    right.State.Name);
+            }
+        }
 
         std::set<std::string> networkIds;
         std::set<std::string> volumeNames;
