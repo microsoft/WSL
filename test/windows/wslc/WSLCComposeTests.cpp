@@ -2997,6 +2997,8 @@ services:
             "      EMPTY_DEFAULT: ${EMPTY-fallback}\n"
             "      ALTERNATE: ${FROM_FILE:+alternate}\n"
             "      ESCAPED: $$FROM_FILE\n"
+            "      ANCHORED: &literal $$FROM_FILE\n"
+            "      ALIASED: *literal\n"
             "      UNSET: \"[${MISSING}]\"\n"
             "      PROCESS_ONLY:\n"
             "      NOT_SET:\n"
@@ -3055,6 +3057,8 @@ services:
               "EMPTY_DEFAULT=",
               "ALTERNATE=alternate",
               "ESCAPED=$FROM_FILE",
+              "ANCHORED=$FROM_FILE",
+              "ALIASED=$FROM_FILE",
               "UNSET=[]",
               "PROCESS_ONLY=process-value"})
         {
@@ -3110,6 +3114,11 @@ services:
             "services:\n  web:\n    image: alpine:latest\n",
             "A=1\nB=2\nC='unterminated\n",
             wsl::shared::Localization::MessageWslcComposeEnvFileInvalid(environmentPath.wstring(), 3));
+
+        verifyRejected(
+            "services:\n  web:\n    image: alpine:latest\n    command: &loop [*loop]\n",
+            "",
+            wsl::shared::Localization::MessageWslcComposeStringListExpected(composePath.wstring(), "command", "web"));
 
         // A required variable supplied by the process environment is accepted.
         WriteFileContent(composePath, "services:\n  web:\n    image: ${REQUIRED:?must be set}\n");

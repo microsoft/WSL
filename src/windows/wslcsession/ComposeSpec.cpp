@@ -598,9 +598,30 @@ namespace {
             settings["ports"], definition.Ports, [&](const YAML::Node& node) { return ParseComposePorts(path, serviceName, node); }, PortKey);
     }
 
-    // Replaces variable references in every scalar value; keys and tags are left as written.
-    void InterpolateNode(YAML::Node node, const ComposeVariables& variables, const std::filesystem::path& path)
+    // Nodes visited during interpolation, bucketed by source position and compared by identity.
+    using VisitedNodes = std::map<int, std::vector<YAML::Node>>;
+
+    bool MarkVisited(VisitedNodes& visited, const YAML::Node& node)
     {
+        auto& candidates = visited[node.Mark().pos];
+        if (std::ranges::any_of(candidates, [&](const YAML::Node& candidate) { return candidate.is(node); }))
+        {
+            return false;
+        }
+
+        candidates.push_back(node);
+        return true;
+    }
+
+    // Replaces variable references in every scalar value; keys and tags are left as written.
+    // Aliases share storage with their anchor, so each node is interpolated once, which also stops recursion through cyclic aliases.
+    void InterpolateNode(YAML::Node node, const ComposeVariables& variables, const std::filesystem::path& path, VisitedNodes& visited)
+    {
+        if (!MarkVisited(visited, node))
+        {
+            return;
+        }
+
         switch (node.Type())
         {
         case YAML::NodeType::Scalar:
@@ -612,13 +633,13 @@ namespace {
         case YAML::NodeType::Sequence:
             for (auto child : node)
             {
-                InterpolateNode(child, variables, path);
+                InterpolateNode(child, variables, path, visited);
             }
             break;
         case YAML::NodeType::Map:
             for (auto entry : node)
             {
-                InterpolateNode(entry.second, variables, path);
+                InterpolateNode(entry.second, variables, path, visited);
             }
             break;
         default:
@@ -641,7 +662,8 @@ namespace {
             return;
         }
 
-        InterpolateNode(root, variables, path);
+        VisitedNodes visited;
+        InterpolateNode(root, variables, path, visited);
         if (!root.IsMap())
         {
             ThrowInvalidComposeFile(Localization::MessageWslcComposeMapExpected(path.wstring()));
