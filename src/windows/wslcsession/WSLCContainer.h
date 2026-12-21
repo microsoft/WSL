@@ -135,7 +135,8 @@ public:
     Microsoft::WRL::ComPtr<WSLCContainer> GetComWrapper() const;
 
     const std::string& Image() const noexcept;
-    const std::string& Name() const noexcept;
+    std::string Name() const;
+    void Rename(std::string name);
     WSLCContainerState State() const noexcept;
     std::vector<WSLCPortMapping> GetPorts() const;
 
@@ -164,7 +165,8 @@ public:
         WSLCSessionRuntime& runtime,
         IWSLCPluginNotifier* pluginNotifier,
         std::function<void(const WSLCContainerImpl*)>&& OnDeleted,
-        EventStore& eventStore);
+        EventStore& eventStore,
+        std::string_view observedNetworkId);
 
     // Returns empty if the container disappears before recovery completes.
     static std::shared_ptr<WSLCContainerImpl> Open(
@@ -427,6 +429,8 @@ public:
     HRESULT StopImpl(WSLCSignal Signal, LONG TimeoutSeconds);
     HRESULT KillImpl(WSLCSignal Signal);
     HRESULT DeleteImpl(WSLCDeleteFlags Flags);
+    HRESULT RenameImpl(const std::string& name);
+    void CacheName(std::string name) noexcept;
     // S_FALSE means the container is ineligible for pruning.
     HRESULT TryPruneImpl();
     HRESULT GetStateImpl(WSLCContainerState* State);
@@ -448,7 +452,7 @@ private:
 
     mutable wil::srwlock m_cacheLock;
     const std::string m_cachedId;
-    const std::string m_cachedName;
+    _Guarded_by_(m_cacheLock) std::string m_cachedName;
     const std::string m_cachedImage;
     _Guarded_by_(m_cacheLock) WSLCContainerState m_cachedState;
     _Guarded_by_(m_cacheLock) Microsoft::WRL::ComPtr<IWSLCProcess> m_cachedInitProcess;

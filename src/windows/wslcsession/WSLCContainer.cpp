@@ -984,7 +984,10 @@ WSLCContainerImpl::~WSLCContainerImpl()
 void WSLCContainerImpl::Rundown() noexcept
 {
     std::call_once(m_rundown, [this]() {
-        WSL_LOG("ContainerRundown", TraceLoggingValue(m_name.c_str(), "Name"), TraceLoggingValue(m_id.c_str(), "Id"));
+        {
+            auto lock = m_lock.lock_shared();
+            WSL_LOG("ContainerRundown", TraceLoggingValue(m_name.c_str(), "Name"), TraceLoggingValue(m_id.c_str(), "Id"));
+        }
 
         m_containerEvents.Reset();
 
@@ -1075,9 +1078,24 @@ const std::string& WSLCContainerImpl::Image() const noexcept
     return m_image;
 }
 
-const std::string& WSLCContainerImpl::Name() const noexcept
+std::string WSLCContainerImpl::Name() const
 {
+    auto lock = m_lock.lock_shared();
     return m_name;
+}
+
+void WSLCContainerImpl::Rename(std::string name)
+{
+    auto lock = m_lock.lock_exclusive();
+    THROW_HR_IF(RPC_E_DISCONNECTED, !m_comWrapper || m_state == WslcContainerStateDeleted);
+    auto cachedName = name;
+    try
+    {
+        m_runtime.Docker().RenameContainer(m_id, name);
+    }
+    CATCH_AND_THROW_DOCKER_USER_ERROR("Failed to rename container '%hs'", m_id.c_str());
+    m_name = std::move(name);
+    m_comWrapper->CacheName(std::move(cachedName));
 }
 
 std::vector<wsl::windows::service::wslc::WSLCPortMapping> WSLCContainerImpl::GetPorts() const
@@ -1502,7 +1520,7 @@ __requires_exclusive_lock_held(m_lock) void WSLCContainerImpl::CompleteTransitio
 std::map<std::string, std::string> WSLCContainerImpl::BuildEventAttributes() const
 {
     auto attributes = StripInternalLabels(m_labels);
-    attributes["name"] = m_name;
+    attributes["name"] = Name();
     attributes["image"] = m_image;
     return attributes;
 }
@@ -2778,7 +2796,8 @@ std::shared_ptr<WSLCContainerImpl> WSLCContainerImpl::Create(
     WSLCSessionRuntime& runtime,
     IWSLCPluginNotifier* pluginNotifier,
     std::function<void(const WSLCContainerImpl*)>&& OnDeleted,
-    EventStore& eventStore)
+    EventStore& eventStore,
+    std::string_view observedNetworkId)
 {
     auto& virtualMachine = runtime.Vm();
     auto& DockerClient = runtime.Docker();
@@ -3115,7 +3134,11 @@ std::shared_ptr<WSLCContainerImpl> WSLCContainerImpl::Create(
         }
     }
 
-    auto networkMode = ResolveNetworkMode(containerOptions.ContainerNetwork.NetworkMode, !ports.empty(), wslcSession, DockerClient);
+    // Compose discovery can identify a project network that is absent from the session's managed-network cache.
+    auto networkMode = observedNetworkId.empty()
+                           ? ResolveNetworkMode(containerOptions.ContainerNetwork.NetworkMode, !ports.empty(), wslcSession, DockerClient)
+                           : DockerClient.InspectNetwork(std::string{observedNetworkId}).Name;
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_RETRY), !observedNetworkId.empty() && networkMode != containerOptions.ContainerNetwork.NetworkMode);
 
     auto endpoints = ResolveEndpoints(
         containerOptions.ContainerNetwork.Networks, containerOptions.ContainerNetwork.NetworksCount, networkMode, wslcSession);
@@ -3218,6 +3241,13 @@ std::shared_ptr<WSLCContainerImpl> WSLCContainerImpl::Create(
             !inspectData.NetworkSettings.Networks.contains(networkMode),
             "Container was created but primary network '%hs' was not attached",
             networkMode.c_str());
+        if (!observedNetworkId.empty())
+        {
+            const auto& endpointId = inspectData.NetworkSettings.Networks.at(networkMode).NetworkID;
+            // Docker can omit NetworkID on an endpoint until the container starts.
+            const auto actualId = endpointId.empty() ? DockerClient.InspectNetwork(networkMode).Id : endpointId;
+            THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_RETRY), actualId != observedNetworkId);
+        }
     }
 
     for (const auto& [name, _] : request.NetworkingConfig.EndpointsConfig)
@@ -4053,6 +4083,20 @@ HRESULT WSLCContainer::Delete(WSLCDeleteFlags Flags)
     return DeleteImpl(Flags);
 }
 
+HRESULT WSLCContainer::RenameImpl(const std::string& name)
+try
+{
+    auto vmLease = m_session.Runtime().AcquireVmLease();
+    return CallImpl(&WSLCContainerImpl::Rename, name);
+}
+CATCH_RETURN();
+
+void WSLCContainer::CacheName(std::string name) noexcept
+{
+    auto lock = m_cacheLock.lock_exclusive();
+    m_cachedName = std::move(name);
+}
+
 HRESULT WSLCContainer::DeleteImpl(WSLCDeleteFlags Flags)
 try
 {
@@ -4213,6 +4257,7 @@ try
 
     RETURN_HR_IF(hr, hr != RPC_E_DISCONNECTED);
 
+    auto lock = m_cacheLock.lock_shared();
     *Name = wil::make_unique_ansistring<wil::unique_cotaskmem_ansistring>(m_cachedName.c_str()).release();
     return S_OK;
 }

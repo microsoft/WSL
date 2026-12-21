@@ -366,7 +366,7 @@ private:
     __requires_lock_held(m_userHandlesLock) void CancelUserHandleIO();
     __requires_lock_held(m_userCOMCallbacksLock) void CancelUserCOMCallbacks();
 
-    Microsoft::WRL::ComPtr<WSLCContainer> CreateContainerImpl(const WSLCContainerOptions* Options);
+    Microsoft::WRL::ComPtr<WSLCContainer> CreateContainerImpl(const WSLCContainerOptions* Options, std::string_view observedNetworkId = {});
     HRESULT CreateNetworkImpl(const WSLCNetworkOptions* Options);
     HRESULT DeleteNetworkImpl(LPCSTR NetworkNameOrId, std::optional<std::string_view> ExpectedComposeProject = std::nullopt);
 
@@ -438,10 +438,16 @@ private:
     std::vector<common::docker_schema::ContainerInfo> ListDockerContainers(
         bool all, int limit, const std::map<std::string, std::vector<std::string>>& filters, bool size = false);
     ComposeObservedState ObserveComposeProject(const ComposeObservationRequest& request, const ComposeCancellation& cancellation);
-    std::optional<std::map<std::string, std::string>> FindComposeImageIds(const ComposeSpec& project, const ComposeCancellation& cancellation);
+    std::map<std::string, std::string> ResolveComposeImageIds(
+        const ComposeSpec& project, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ResolveComposeContainers(const ComposeObservedState& observed, const ComposeCancellation& cancellation);
-    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> CreateComposeContainers(
-        const ComposeSpec& spec, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
+    void CreateComposeNetwork(const ComposeResourceKey& key, const std::string& name);
+    Microsoft::WRL::ComPtr<WSLCContainer> CreateComposeContainer(
+        const ComposeContainerDefinition& definition,
+        const ComposeResourceKey& key,
+        const std::string& name,
+        const std::optional<std::string>& replaces,
+        std::string_view observedNetworkId);
 
     // Creates a managed network. When Network is set it receives the created network as a serialized
     // NetworkListEntry, written only once the network is committed.

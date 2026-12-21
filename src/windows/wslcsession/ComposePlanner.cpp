@@ -271,7 +271,7 @@ ComposePlan ComposePlanner::Build(
             result.Nodes.push_back(
                 {ComposePlanOperation::CreateContainer,
                  key,
-                 {},
+                 id,
                  prefix + service.Name.substr(0, WSLC_MAX_CONTAINER_NAME_LENGTH - prefix.size()),
                  infrastructure});
             result.Nodes.push_back({ComposePlanOperation::StopContainer, key, id, {}, {created}});

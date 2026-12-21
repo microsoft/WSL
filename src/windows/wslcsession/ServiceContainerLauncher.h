@@ -28,7 +28,7 @@ public:
     NON_MOVABLE(ServiceContainerLauncher);
     using WSLCContainerLauncher::WSLCContainerLauncher;
 
-    Microsoft::WRL::ComPtr<WSLCContainer> Create(WSLCSession& Session);
+    Microsoft::WRL::ComPtr<WSLCContainer> Create(WSLCSession& Session, std::string_view observedNetworkId = {});
 };
 
 } // namespace wsl::windows::service::wslc

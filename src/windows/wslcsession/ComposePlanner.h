@@ -24,7 +24,7 @@ enum class ComposePlanOperation
     StartContainer,
 };
 
-// A target is absent for creation, an Engine ID for an existing container,
+// A target is absent for fresh creation, an Engine ID for an existing or replaced container,
 // or the index of the create node producing a new container.
 using ComposePlanTarget = std::variant<std::monostate, std::string, size_t>;
 

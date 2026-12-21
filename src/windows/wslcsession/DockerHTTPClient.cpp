@@ -338,6 +338,13 @@ void DockerHTTPClient::StopContainer(const std::string& Id, std::optional<WSLCSi
     Transaction(verb::post, url);
 }
 
+void DockerHTTPClient::RenameContainer(const std::string& id, const std::string& name)
+{
+    auto url = URL::Create("/containers/{}/rename", id);
+    url.SetParameter("name", name);
+    Transaction(verb::post, url);
+}
+
 void DockerHTTPClient::SignalContainer(const std::string& Id, std::optional<WSLCSignal> Signal)
 {
     auto url = URL::Create("/containers/{}/kill", Id);

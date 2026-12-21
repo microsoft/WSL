@@ -18,10 +18,10 @@ Abstract:
 
 namespace wsl::windows::service::wslc {
 
-Microsoft::WRL::ComPtr<WSLCContainer> ServiceContainerLauncher::Create(WSLCSession& Session)
+Microsoft::WRL::ComPtr<WSLCContainer> ServiceContainerLauncher::Create(WSLCSession& Session, std::string_view observedNetworkId)
 {
     auto storage = CreateOptions();
-    return Session.CreateContainerImpl(&storage.Options);
+    return Session.CreateContainerImpl(&storage.Options, observedNetworkId);
 }
 
 } // namespace wsl::windows::service::wslc

@@ -92,8 +92,8 @@ as `image` are checked after merging.
 | Action | Accepted project input | Behavior |
 |---|---|---|
 | `Validate` | Documents | Interpret and validate inputs, then return the project key without resource discovery or mutation. |
-| `Create` | Documents | Return a nonempty discovered container set; otherwise create the default network and containers. Existing definitions are not compared. |
-| `Up` | Documents | Preserve matching containers and start only those that need starting when the complete plan requires no other operations. Other plans use project recreation. |
+| `Create` | Documents | Reuse the default network and matching containers, create missing resources, and replace containers whose configuration, image, or required attachments differ. |
+| `Up` | Documents | Execute the same create phase, then start the desired containers that need starting. Unselected or orphaned containers are not removed. |
 | `Start` | Documents or project key | Start only discovered containers that need starting; include already-running containers in the result. |
 | `Attach` | Documents or project key | Return discovered container identities and hand off running containers' output streams when a callback is supplied. |
 | `Stop` | Documents or project key | Stop discovered containers with their configured default signal and the supplied per-container timeout, or each container's configured stop timeout for `WSLC_STOP_TIMEOUT_DEFAULT`, accepting containers that are already stopped. |
@@ -146,7 +146,13 @@ Discovery queries running and stopped containers with the project's
 `com.microsoft.wslc.compose.metadata-version`, a nonempty
 `com.microsoft.wslc.compose.service` label, and a positive integer
 `com.microsoft.wslc.compose.container-number`. Unsupported metadata, malformed
-identities, and duplicate logical keys fail discovery. Networks and project-owned volumes
+identities, and unrelated duplicate logical keys fail discovery. A replacement
+pair shares a logical key: the temporary container's name prefix and
+`com.microsoft.wslc.compose.replace` label identify its predecessor.
+Replacement creates the temporary container, stops and removes its predecessor,
+then renames the new container. A retry compares both replicas to the current
+file, preferring a matching replica and then the newest. A matching survivor
+under a temporary name keeps that name. Networks and project-owned volumes
 use `com.microsoft.wslc.compose.network` and `com.microsoft.wslc.compose.volume`
 as their logical-name labels. The shared label codec validates identity for
 discovery and emits labels for created containers and default networks.
@@ -185,10 +191,8 @@ Results contain the container's image reference, matching public container
 listing. Read-only wrapper properties remain accessible after deletion, so a
 successful Stop of an auto-remove container reports its `Deleted` state.
 
-The reconciler does not compare configuration hashes, reconcile orphans, or
-provide transactional rollback.
-`Up` is destructive, and a failure can leave the project partially or fully
-absent.
+`Create` and `Up` leave orphaned services untouched. They do not provide
+transactional rollback; an interrupted invocation can leave a partial project.
 
 ## Progress and callback threading
 
@@ -308,9 +312,8 @@ until its work and cleanup finish.
 Observed cancellation produces `WSLCComposeOperationStatusCancelled` and
 `HRESULT_FROM_WIN32(ERROR_CANCELLED)`. A successful late-cancellation outcome
 produces `WSLCComposeOperationStatusSucceeded`. Completed mutations remain visible.
-During creation, observed cancellation preserves completed, labeled resources
-for rediscovery. Other creation failures attempt cleanup of resources created
-by that invocation.
+After a failure or cancellation, the next invocation rediscovers the labeled
+resources and builds a new plan. It does not roll back completed replacements.
 
 `AffectedContainers` is populated from final observation after successful
 execution. It is not a mutation journal or an inventory of partial changes after

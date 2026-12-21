@@ -2644,7 +2644,8 @@ ComposeObservedState WSLCSession::ObserveComposeProject(const ComposeObservation
     return ComposeDiscovery::Observe(reader, request, [&]() { cancellation.Check(); });
 }
 
-std::optional<std::map<std::string, std::string>> WSLCSession::FindComposeImageIds(const ComposeSpec& project, const ComposeCancellation& cancellation)
+std::map<std::string, std::string> WSLCSession::ResolveComposeImageIds(
+    const ComposeSpec& project, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter)
 {
     auto lease = AcquireLease();
     std::map<std::string, std::string> images;
@@ -2662,13 +2663,18 @@ std::optional<std::map<std::string, std::string>> WSLCSession::FindComposeImageI
         }
         catch (const DockerHTTPException& e)
         {
-            if (e.StatusCode() == 404)
+            if (e.StatusCode() != 404)
             {
-                // Container creation handles pulling missing images.
-                return std::nullopt;
+                throw;
             }
-
-            throw;
+            if (progressReporter)
+            {
+                progressReporter("pull", service.Image, 1, 1, "image");
+            }
+            cancellation.Check();
+            PullImageLockHeld(service.Image.c_str(), nullptr, FALSE, nullptr);
+            cancellation.Check();
+            images.emplace(service.Image, m_runtime.Docker().InspectImage(service.Image).Id);
         }
     }
 
@@ -2723,51 +2729,11 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::ResolveComposeCo
     return result;
 }
 
-std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeContainers(
-    const ComposeSpec& spec, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter)
+void WSLCSession::CreateComposeNetwork(const ComposeResourceKey& key, const std::string& name)
 {
-    // Record cancellation at checkpoints so cleanup follows the operation's failure cause.
-    bool cancellationObserved = false;
-    const auto checkCancelled = [&]() {
-        const auto result = wil::ResultFromException([&]() { cancellation.Check(); });
-        cancellationObserved = result == HRESULT_FROM_WIN32(ERROR_CANCELLED);
-        THROW_IF_FAILED(result);
-    };
-
-    checkCancelled();
-    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> containers;
-    const std::string networkName = ComposeNormalizer::DefaultNetworkName(spec.ProjectName);
-
-    // Create a network for the compose session.
-    // TODO: open an existing network instead of deleting.
-
-    if (progressReporter)
-    {
-        bool networkExists;
-        {
-            auto lease = AcquireLease();
-            DockerComposeResourceReader reader{m_runtime.Docker()};
-            networkExists = reader.InspectNetwork(networkName).has_value();
-        }
-
-        if (networkExists)
-        {
-            progressReporter("remove", networkName, 1, 1, "network");
-            checkCancelled();
-        }
-    }
-
-    auto networkCleanup = DeleteNetworkImpl(networkName.c_str(), spec.ProjectName);
-    THROW_HR_IF_MSG(
-        networkCleanup,
-        FAILED(networkCleanup) && networkCleanup != WSLC_E_NETWORK_NOT_FOUND,
-        "Failed to delete network %hs",
-        networkName.c_str());
-
     WSLCNetworkOptions networkOptions{};
-    networkOptions.Name = networkName.c_str();
-    const auto networkLabels =
-        ComposeResourceIdentity::Labels({.ProjectName = spec.ProjectName, .Kind = ComposeResourceKind::Network, .LogicalName = "default"});
+    networkOptions.Name = name.c_str();
+    const auto networkLabels = ComposeResourceIdentity::Labels(key);
     std::vector<WSLCLabel> networkLabelEntries;
     for (const auto& [key, value] : networkLabels)
     {
@@ -2775,106 +2741,63 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeCon
     }
     networkOptions.Labels = networkLabelEntries.data();
     networkOptions.LabelsCount = gsl::narrow<ULONG>(networkLabelEntries.size());
-    if (progressReporter)
-    {
-        progressReporter("create", networkName, 1, 1, "network");
-    }
-    checkCancelled();
     THROW_IF_FAILED(CreateNetworkImpl(&networkOptions));
+}
 
-    // Docker Compose can leave partial resources after interruption; labels support rediscovery on the next invocation.
-    auto cleanup = wil::scope_exit([&] {
-        if (cancellationObserved)
-        {
-            return;
-        }
-
-        for (const auto& container : containers)
-        {
-            LOG_IF_FAILED(container->DeleteImpl(WSLCDeleteFlagsForce));
-        }
-
-        LOG_IF_FAILED(DeleteNetworkImpl(networkName.c_str(), spec.ProjectName));
-    });
-
-    checkCancelled();
+Microsoft::WRL::ComPtr<WSLCContainer> WSLCSession::CreateComposeContainer(
+    const ComposeContainerDefinition& definition,
+    const ComposeResourceKey& key,
+    const std::string& name,
+    const std::optional<std::string>& replaces,
+    std::string_view observedNetworkId)
+{
     auto lease = AcquireLease();
-    for (size_t index = 0; index < spec.Containers.size(); ++index)
+    ServiceContainerLauncher launcher(
+        definition.Image, name, definition.Command, definition.Environment, ComposeNormalizer::DefaultNetworkName(key.ProjectName), WSLCProcessFlagsStdin);
+    for (const auto& [label, value] : ComposeResourceIdentity::Labels(key))
     {
-        checkCancelled();
-        const auto& definition = spec.Containers[index];
-        if (progressReporter)
-        {
-            progressReporter("create", definition.Name, index + 1, spec.Containers.size(), "container");
-            checkCancelled();
-        }
+        launcher.AddLabel(label, value);
+    }
+    if (replaces)
+    {
+        launcher.AddLabel(compose::label::c_replaces, *replaces);
+    }
+    const auto hash = ComposePlanner::ServiceHash(definition);
+    launcher.AddLabel(compose::label::c_configHashVersion, hash.Version);
+    launcher.AddLabel(compose::label::c_configHash, hash.Value);
 
-        ServiceContainerLauncher launcher(
-            definition.Image, definition.Name, definition.Command, definition.Environment, networkName, WSLCProcessFlagsStdin);
-        for (const auto& [key, value] : ComposeResourceIdentity::Labels(
-                 {.ProjectName = spec.ProjectName, .Kind = ComposeResourceKind::Container, .LogicalName = definition.ServiceName, .ContainerNumber = 1}))
-        {
-            launcher.AddLabel(key, value);
-        }
-        const auto hash = ComposePlanner::ServiceHash(definition);
-        launcher.AddLabel(compose::label::c_configHashVersion, hash.Version);
-        launcher.AddLabel(compose::label::c_configHash, hash.Value);
+    if (!definition.WorkingDirectory.empty())
+    {
+        launcher.SetWorkingDirectory(std::string{definition.WorkingDirectory});
+    }
 
-        if (!definition.WorkingDirectory.empty())
-        {
-            launcher.SetWorkingDirectory(std::string{definition.WorkingDirectory});
-        }
+    for (const auto& port : definition.Ports)
+    {
+        launcher.AddPort(port.HostPort, port.ContainerPort, AF_INET);
+    }
 
-        for (const auto& port : definition.Ports)
-        {
-            launcher.AddPort(port.HostPort, port.ContainerPort, AF_INET);
-        }
+    launcher.AddPrimaryNetworkAlias(definition.Name);
+    if (definition.ServiceName != definition.Name)
+    {
+        launcher.AddPrimaryNetworkAlias(definition.ServiceName);
+    }
 
-        launcher.AddPrimaryNetworkAlias(definition.Name);
-        if (definition.ServiceName != definition.Name)
+    for (const auto& volume : definition.Volumes)
+    {
+        if (volume.HostPath.has_value())
         {
-            launcher.AddPrimaryNetworkAlias(definition.ServiceName);
-        }
-
-        for (const auto& volume : definition.Volumes)
-        {
-            if (volume.HostPath.has_value())
-            {
-                launcher.AddVolume(*volume.HostPath, volume.ContainerPath, volume.ReadOnly);
-            }
-            else
-            {
-                launcher.AddNamedVolume(volume.Name, volume.ContainerPath, volume.ReadOnly);
-            }
-        }
-
-        Microsoft::WRL::ComPtr<WSLCContainer> container;
-        HRESULT result = wil::ResultFromException([&]() { container = launcher.Create(*this); });
-        if (result == WSLC_E_IMAGE_NOT_FOUND)
-        {
-            if (progressReporter)
-            {
-                progressReporter("pull", definition.Image, 1, 1, "image");
-            }
-            checkCancelled();
-            PullImageLockHeld(definition.Image.c_str(), nullptr, FALSE, nullptr);
-            checkCancelled();
-            container = launcher.Create(*this);
+            launcher.AddVolume(*volume.HostPath, volume.ContainerPath, volume.ReadOnly);
         }
         else
         {
-            THROW_IF_FAILED(result);
+            launcher.AddNamedVolume(volume.Name, volume.ContainerPath, volume.ReadOnly);
         }
-
-        containers.emplace_back(std::move(container));
     }
 
-    cleanup.release();
-
-    return containers;
+    return launcher.Create(*this, observedNetworkId);
 }
 
-Microsoft::WRL::ComPtr<WSLCContainer> WSLCSession::CreateContainerImpl(const WSLCContainerOptions* containerOptions)
+Microsoft::WRL::ComPtr<WSLCContainer> WSLCSession::CreateContainerImpl(const WSLCContainerOptions* containerOptions, std::string_view observedNetworkId)
 {
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_STATE), !m_runtime.HasVm());
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_STATE), !m_runtime.HasEvents());
@@ -2931,7 +2854,8 @@ Microsoft::WRL::ComPtr<WSLCContainer> WSLCSession::CreateContainerImpl(const WSL
             m_runtime,
             m_pluginNotifier.get(),
             std::bind(&WSLCSession::OnContainerDeleted, this, std::placeholders::_1),
-            m_eventStore);
+            m_eventStore,
+            observedNetworkId);
 
         auto pendingCreate = StartPendingCreate(container);
 

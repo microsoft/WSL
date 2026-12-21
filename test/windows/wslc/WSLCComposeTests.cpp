@@ -645,7 +645,7 @@ class WSLCComposeTests
         const auto overridePath = projectPath / "override.yaml";
         WriteFileContent(overridePath, "services: {basic: {environment: {COMPOSE_TEST: changed}}}");
         ComposeRequestStorage upRequest{std::vector{composePath, overridePath}, WSLCComposeActionUp};
-        auto upProgress = Microsoft::WRL::Make<TestComposeProgressCallback>(false, "container:remove:wslc-compose-basic:1/2");
+        auto upProgress = Microsoft::WRL::Make<TestComposeProgressCallback>(false, "container:remove:wslc-compose-basic:1/1");
         VERIFY_IS_NOT_NULL(upProgress.Get());
 
         ComposeCall upCall(*m_defaultSession, upRequest, upProgress.Get());
@@ -659,18 +659,15 @@ class WSLCComposeTests
         VERIFY_ARE_EQUAL(WslcContainerStateRunning, upResult.value.AffectedContainers[0].State);
         VERIFY_ARE_EQUAL(WslcContainerStateRunning, upResult.value.AffectedContainers[1].State);
         VERIFY_ARE_NOT_EQUAL(basicContainerId, std::string(upResult.value.AffectedContainers[0].Id));
-        VERIFY_ARE_NOT_EQUAL(secondaryContainerId, std::string(upResult.value.AffectedContainers[1].Id));
+        VERIFY_ARE_EQUAL(secondaryContainerId, std::string(upResult.value.AffectedContainers[1].Id));
 
         VERIFY_ARE_EQUAL(
             std::vector<std::string>(
-                {"container:remove:wslc-compose-basic:1/2",
-                 "container:remove:wslc-compose-secondary:2/2",
-                 std::format("network:remove:{}_default:1/1", projectPath.filename().string()),
-                 std::format("network:create:{}_default:1/1", projectPath.filename().string()),
-                 "container:create:wslc-compose-basic:1/2",
-                 "container:create:wslc-compose-secondary:2/2",
-                 "container:start:wslc-compose-basic:1/2",
-                 "container:start:wslc-compose-secondary:2/2"}),
+                {std::format("container:create:{}_wslc-compose-basic:1/1", basicContainerId.substr(0, 12)),
+                 "container:stop:wslc-compose-basic:1/1",
+                 "container:remove:wslc-compose-basic:1/1",
+                 "container:rename:wslc-compose-basic:1/1",
+                 "container:start:wslc-compose-basic:1/1"}),
             upProgress->ProgressDescriptions());
 
         ComposeRequestStorage attachRequest{composePath, WSLCComposeActionAttach};
@@ -1028,7 +1025,7 @@ class WSLCComposeTests
         VERIFY_ARE_EQUAL(1u, result.value.AffectedContainersCount);
         VERIFY_ARE_EQUAL(WslcContainerStateCreated, result.value.AffectedContainers[0].State);
         const auto after = nlohmann::json::parse(runDocker({"/usr/bin/docker", "network", "inspect", networkName}));
-        VERIFY_ARE_NOT_EQUAL(before.at(0).at("Id").get<std::string>(), after.at(0).at("Id").get<std::string>());
+        VERIFY_ARE_EQUAL(before.at(0).at("Id").get<std::string>(), after.at(0).at("Id").get<std::string>());
         VERIFY_ARE_EQUAL(projectKey, after.at(0).at("Labels").at("com.microsoft.wslc.compose.project").get<std::string>());
     }
 
@@ -1537,6 +1534,60 @@ services:
         VERIFY_ARE_EQUAL(2u, retryResult.value.AffectedContainersCount);
         VERIFY_ARE_EQUAL(WslcContainerStateExited, retryResult.value.AffectedContainers[0].State);
         VERIFY_ARE_EQUAL(WslcContainerStateExited, retryResult.value.AffectedContainers[1].State);
+    }
+
+    TEST_METHOD(ComposeUpRecoversAfterTemporaryReplacementCreation)
+    {
+        const std::string projectKey = "compose-replacement-retry";
+        const auto directory = std::filesystem::current_path() / projectKey;
+        const auto file = directory / "compose.yaml";
+        const auto name = projectKey + "-web-1";
+        std::string temporaryName;
+        auto cleanup = wil::scope_exit([&] {
+            for (const auto& candidate : {name, temporaryName})
+            {
+                wil::com_ptr<IWSLCContainer> container;
+                if (!candidate.empty() && SUCCEEDED(m_defaultSession->OpenContainer(candidate.c_str(), &container)))
+                {
+                    LOG_IF_FAILED(container->Delete(WSLCDeleteFlagsForce));
+                }
+            }
+            LOG_IF_FAILED(m_defaultSession->DeleteNetwork((projectKey + "_default").c_str()));
+            std::error_code error;
+            std::filesystem::remove_all(directory, error);
+        });
+        VERIFY_IS_TRUE(std::filesystem::create_directory(directory));
+        WriteFileContent(file, "services: {web: {image: 'alpine:latest', command: [sleep, '600']}}");
+        ComposeRequestStorage first{file, WSLCComposeActionUp};
+        const auto original = ExecuteCompose(*m_defaultSession, first);
+        VERIFY_ARE_EQUAL(1u, original.value.AffectedContainersCount);
+        const std::string oldId = original.value.AffectedContainers[0].Id;
+        temporaryName = oldId.substr(0, 12) + "_" + name;
+
+        WriteFileContent(file, "services: {web: {image: 'alpine:latest', command: [sleep, '900']}}");
+        ComposeRequestStorage changed{file, WSLCComposeActionUp};
+        auto progress = Microsoft::WRL::Make<TestComposeProgressCallback>(false, "container:stop:" + name + ":1/1");
+        ComposeCall operation(*m_defaultSession, changed, progress.Get());
+        auto unblock = wil::scope_exit([&] {
+            operation.Cancel();
+            progress->Continue();
+        });
+        progress->WaitUntilBlocked();
+        operation.Cancel();
+        progress->Continue();
+        const auto interrupted = operation.TakeResult();
+        VERIFY_ARE_EQUAL(WSLCComposeOperationStatusCancelled, interrupted.value.Status);
+        wil::com_ptr<IWSLCContainer> replacement;
+        VERIFY_SUCCEEDED(m_defaultSession->OpenContainer(temporaryName.c_str(), &replacement));
+        WSLCContainerId newId{};
+        VERIFY_SUCCEEDED(replacement->GetId(newId));
+        ComposeRequestStorage retry{file, WSLCComposeActionUp};
+        const auto result = ExecuteCompose(*m_defaultSession, retry);
+        VERIFY_ARE_EQUAL(1u, result.value.AffectedContainersCount);
+        VERIFY_ARE_EQUAL(std::string{newId}, std::string{result.value.AffectedContainers[0].Id});
+        VERIFY_ARE_EQUAL(WslcContainerStateRunning, result.value.AffectedContainers[0].State);
+        wil::com_ptr<IWSLCContainer> removed;
+        VERIFY_ARE_EQUAL(WSLC_E_CONTAINER_NOT_FOUND, m_defaultSession->OpenContainer(oldId.c_str(), &removed));
     }
 
     TEST_METHOD(ComposeCancellationDuringCreatePreservesCompletedResources)
