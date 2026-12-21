@@ -2729,7 +2729,7 @@ WslcInspectContainer WSLCContainerImpl::BuildInspectContainer(const DockerInspec
         {
             std::filesystem::path fullPath(volume.HostPath);
             fullPath /= volume.SourceFilename;
-            mountInfo.Source = fullPath.string();
+            mountInfo.Source = wsl::shared::string::WideToMultiByte(fullPath.native());
         }
 
         mountInfo.Destination = volume.ContainerPath;
