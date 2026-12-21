@@ -75,7 +75,7 @@ ComposeSpec ComposeNormalizer::Normalize(const ComposeDocuments& documents, cons
         });
     }
 
-    auto spec = ComposeSpec::Parse(specDocuments);
+    auto spec = ComposeSpec::Parse(specDocuments, ComposeVariables{documents.Environment, documents.EnvironmentFiles});
 
     spec.ProjectName = ResolveProjectName(documents, spec);
     ValidateName(DefaultNetworkName(spec.ProjectName).c_str(), WSLC_MAX_NETWORK_NAME_LENGTH);

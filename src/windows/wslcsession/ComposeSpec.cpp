@@ -216,7 +216,25 @@ namespace {
         return result;
     }
 
-    std::vector<std::string> ParseComposeEnvironment(const std::filesystem::path& path, const std::string& serviceName, const YAML::Node& node)
+    // Entries without a value take the variable's value when it is set, and otherwise stay bare so the variable is unset.
+    std::string ResolveEnvironmentEntry(std::string entry, const ComposeVariables& variables)
+    {
+        if (entry.find('=') != std::string::npos)
+        {
+            return entry;
+        }
+
+        auto value = variables.Find(entry);
+        if (!value.has_value())
+        {
+            return entry;
+        }
+
+        return std::format("{}={}", entry, *value);
+    }
+
+    std::vector<std::string> ParseComposeEnvironment(
+        const std::filesystem::path& path, const std::string& serviceName, const YAML::Node& node, const ComposeVariables& variables)
     {
         if (!node)
         {
@@ -225,7 +243,13 @@ namespace {
 
         if (node.IsSequence())
         {
-            return ParseComposeStringList(path, serviceName, node, "environment");
+            auto result = ParseComposeStringList(path, serviceName, node, "environment");
+            for (auto& entry : result)
+            {
+                entry = ResolveEnvironmentEntry(std::move(entry), variables);
+            }
+
+            return result;
         }
 
         if (!node.IsMap())
@@ -253,9 +277,14 @@ namespace {
                 ThrowInvalidComposeFile(Localization::MessageWslcComposeEnvironmentScalarsExpected(path.wstring(), serviceName));
             }
 
-            const auto name = entry.first.as<std::string>();
-            const auto value = entry.second.IsNull() ? std::string{} : entry.second.as<std::string>();
-            result.emplace_back(std::format("{}={}", name, value));
+            auto name = entry.first.as<std::string>();
+            if (entry.second.IsNull())
+            {
+                result.emplace_back(ResolveEnvironmentEntry(std::move(name), variables));
+                continue;
+            }
+
+            result.emplace_back(std::format("{}={}", name, entry.second.as<std::string>()));
         }
 
         return result;
@@ -458,12 +487,17 @@ namespace {
     }
 
     // Merges environment entries by name and removes variables tagged !reset.
-    void ApplyEnvironment(const std::filesystem::path& path, const std::string& serviceName, const YAML::Node& node, std::vector<std::string>& target)
+    void ApplyEnvironment(
+        const std::filesystem::path& path,
+        const std::string& serviceName,
+        const YAML::Node& node,
+        const ComposeVariables& variables,
+        std::vector<std::string>& target)
     {
         ApplyList(
             node,
             target,
-            [&](const YAML::Node& environment) { return ParseComposeEnvironment(path, serviceName, environment); },
+            [&](const YAML::Node& environment) { return ParseComposeEnvironment(path, serviceName, environment, variables); },
             [](const std::string& entry) { return EnvironmentKey(entry); });
 
         if (!node || !node.IsMap() || GetMergeMode(node) == ComposeMergeMode::Reset)
@@ -488,6 +522,7 @@ namespace {
         const std::filesystem::path& baseDirectory,
         const std::string& serviceName,
         const YAML::Node& settings,
+        const ComposeVariables& variables,
         ComposeServiceState& state)
     {
         auto& definition = state.Definition;
@@ -551,7 +586,7 @@ namespace {
             return ParseComposeStringList(path, serviceName, node, "command");
         });
 
-        ApplyEnvironment(path, serviceName, settings["environment"], definition.Environment);
+        ApplyEnvironment(path, serviceName, settings["environment"], variables, definition.Environment);
 
         ApplyList(
             settings["volumes"],
@@ -563,7 +598,61 @@ namespace {
             settings["ports"], definition.Ports, [&](const YAML::Node& node) { return ParseComposePorts(path, serviceName, node); }, PortKey);
     }
 
-    void ParseComposeDocument(const ComposeSpecDocument& document, const YAML::Node& root, std::vector<ComposeServiceState>& services, std::string& declaredProjectName)
+    // Nodes visited during interpolation, bucketed by source position and compared by identity.
+    using VisitedNodes = std::map<int, std::vector<YAML::Node>>;
+
+    bool MarkVisited(VisitedNodes& visited, const YAML::Node& node)
+    {
+        auto& candidates = visited[node.Mark().pos];
+        if (std::ranges::any_of(candidates, [&](const YAML::Node& candidate) { return candidate.is(node); }))
+        {
+            return false;
+        }
+
+        candidates.push_back(node);
+        return true;
+    }
+
+    // Replaces variable references in every scalar value; keys and tags are left as written.
+    // Aliases share storage with their anchor, so each node is interpolated once, which also stops recursion through cyclic aliases.
+    void InterpolateNode(YAML::Node node, const ComposeVariables& variables, const std::filesystem::path& path, VisitedNodes& visited)
+    {
+        if (!MarkVisited(visited, node))
+        {
+            return;
+        }
+
+        switch (node.Type())
+        {
+        case YAML::NodeType::Scalar:
+            if (node.Scalar().find('$') != std::string::npos)
+            {
+                node = variables.Interpolate(node.Scalar(), path);
+            }
+            break;
+        case YAML::NodeType::Sequence:
+            for (auto child : node)
+            {
+                InterpolateNode(child, variables, path, visited);
+            }
+            break;
+        case YAML::NodeType::Map:
+            for (auto entry : node)
+            {
+                InterpolateNode(entry.second, variables, path, visited);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    void ParseComposeDocument(
+        const ComposeSpecDocument& document,
+        const YAML::Node& root,
+        const ComposeVariables& variables,
+        std::vector<ComposeServiceState>& services,
+        std::string& declaredProjectName)
     {
         const auto& path = document.SourcePath;
 
@@ -573,6 +662,8 @@ namespace {
             return;
         }
 
+        VisitedNodes visited;
+        InterpolateNode(root, variables, path, visited);
         if (!root.IsMap())
         {
             ThrowInvalidComposeFile(Localization::MessageWslcComposeMapExpected(path.wstring()));
@@ -682,13 +773,13 @@ namespace {
                     services.end(), ComposeServiceState{.ImageSourcePath = path, .Definition = {.ServiceName = serviceName}});
             }
 
-            ApplyComposeService(path, document.BaseDirectory, serviceName, service.second, *existing);
+            ApplyComposeService(path, document.BaseDirectory, serviceName, service.second, variables, *existing);
         }
     }
 
 } // namespace
 
-ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents)
+ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents, const ComposeVariables& variables)
 {
     THROW_HR_IF(E_INVALIDARG, documents.empty());
 
@@ -708,7 +799,7 @@ ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents
             for (const auto& root : YAML::LoadAll(document.Content))
             {
                 const bool hadServices = !services.empty();
-                ParseComposeDocument(document, root, services, declaredProjectName);
+                ParseComposeDocument(document, root, variables, services, declaredProjectName);
                 if (hadServices && services.empty())
                 {
                     emptyServicesSourcePath = document.SourcePath;
