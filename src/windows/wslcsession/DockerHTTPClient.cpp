@@ -835,10 +835,10 @@ void DockerHTTPClient::DockerHttpResponseHandle::OnRead(const gsl::span<char>& C
             const auto& response = Parser.get();
             OnResponseHeader(response);
 
-            // If the response is chunked, then create a chunked reader.
+            // If the response is chunked, then create a chunked parser.
             if (IsResponseChunked(response))
             {
-                ResponseParser.emplace(HandleWrapper{Context.stream.native_handle()}, std::move(OnResponse));
+                ResponseParser.emplace(std::move(OnResponse));
             }
 
             auto contentLength = response.find(http::field::content_length);
@@ -889,7 +889,7 @@ void DockerHTTPClient::DockerHttpResponseHandle::OnResponseBytes(const gsl::span
 
     if (ResponseParser.has_value())
     {
-        ResponseParser->OnRead(span);
+        ResponseParser->Parse(span);
     }
     else
     {

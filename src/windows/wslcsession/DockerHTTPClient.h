@@ -213,7 +213,7 @@ public:
         boost::beast::http::response_parser<boost::beast::http::buffer_body> Parser;
         common::HttpHeaderEndDetector HeaderEnd;
         std::optional<size_t> RemainingContentLength;
-        std::optional<common::io::HTTPChunkBasedReadHandle> ResponseParser;
+        std::optional<common::io::HTTPChunkParser> ResponseParser;
     };
 
 private:
