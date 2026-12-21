@@ -3042,6 +3042,10 @@ Example: tar -cf - files | wslc container cp - CONTAINER:/path</value>
     <value>Failed to parse credentials file '{}': the file may be corrupted.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="WSLCCLI_BuildSavedLoginsUnavailable" xml:space="preserve">
+    <value>Saved registry logins could not be read and will not be used for this build: {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageWslcFailedToWriteFile" xml:space="preserve">
     <value>Failed to write '{}': {}</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>

@@ -13,9 +13,12 @@ Abstract:
 --*/
 
 #include "RegistryService.h"
+#include "wslc_schema.h"
 #include <wslutil.h>
 
 using namespace wsl::windows::common::wslutil;
+using wsl::windows::common::ExecutionContext;
+namespace wslc_schema = wsl::windows::common::wslc_schema;
 
 namespace {
 
@@ -90,38 +93,48 @@ std::vector<std::wstring> RegistryService::List()
 std::string RegistryService::GetAllAuthConfigs()
 try
 {
-    auto storage = OpenCredentialStorage();
-
-    nlohmann::json authConfigs = nlohmann::json::object();
-    for (const auto& server : storage->List())
+    wslc_schema::RegistryAuthConfigs authConfigs;
+    for (auto& [server, credential] : OpenCredentialStorage()->GetAll())
     {
-        try
+        auto& [username, secret] = credential;
+        if (secret.empty())
         {
-            auto key = wsl::shared::string::WideToMultiByte(server);
-            auto [username, secret] = storage->Get(key);
-            if (secret.empty())
-            {
-                continue;
-            }
-
-            if (username == TokenUsername)
-            {
-                authConfigs[key] = {{"identitytoken", secret}};
-            }
-            else
-            {
-                authConfigs[key] = {{"username", username}, {"password", secret}};
-            }
+            continue;
         }
-        CATCH_LOG()
+
+        if (username == TokenUsername)
+        {
+            authConfigs.auths[server] = {.identitytoken = std::move(secret)};
+        }
+        else
+        {
+            authConfigs.auths[server] = {.username = std::move(username), .password = std::move(secret)};
+        }
     }
 
-    return authConfigs.empty() ? std::string{} : authConfigs.dump();
+    return authConfigs.auths.empty() ? std::string{} : wsl::shared::ToJson(authConfigs);
 }
 catch (...)
 {
     // An unreadable credential store must not block builds that don't need credentials.
+    const auto result = wil::ResultFromCaughtException();
     LOG_CAUGHT_EXCEPTION();
+
+    std::wstring error;
+    if (auto* context = ExecutionContext::Current(); context != nullptr && context->ReportedError().has_value())
+    {
+        error = ErrorToString(context->ReportedError().value()).Message;
+
+        // The failure is handled here, so it must not be reported as the cause of a later error.
+        context->ClearError();
+    }
+
+    if (error.empty())
+    {
+        error = GetErrorString(result);
+    }
+
+    EMIT_USER_WARNING(wsl::shared::Localization::WSLCCLI_BuildSavedLoginsUnavailable(error));
     return {};
 }
 

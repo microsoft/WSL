@@ -24,6 +24,7 @@ public:
     std::pair<std::string, std::string> Get(const std::string& serverAddress) override;
     void Erase(const std::string& serverAddress) override;
     std::vector<std::wstring> List() override;
+    std::map<std::string, std::pair<std::string, std::string>> GetAll() override;
 
 private:
     static std::wstring TargetName(const std::string& serverAddress);

@@ -13,6 +13,7 @@ Abstract:
 --*/
 #pragma once
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -28,6 +29,9 @@ struct ICredentialStorage
     virtual std::pair<std::string, std::string> Get(const std::string& serverAddress) = 0;
     virtual void Erase(const std::string& serverAddress) = 0;
     virtual std::vector<std::wstring> List() = 0;
+
+    // Reads every stored credential at once, keyed by server address, as {username, secret}.
+    virtual std::map<std::string, std::pair<std::string, std::string>> GetAll() = 0;
 };
 
 // Returns the credential storage implementation based on user configuration.

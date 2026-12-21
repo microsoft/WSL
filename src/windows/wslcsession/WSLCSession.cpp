@@ -1416,12 +1416,7 @@ try
 
     if (Options->RegistryAuthConfigs != nullptr && Options->RegistryAuthConfigs[0] != '\0')
     {
-        auto authConfigs = nlohmann::json::parse(Options->RegistryAuthConfigs, nullptr, false);
-        RETURN_HR_IF_MSG(E_INVALIDARG, !authConfigs.is_object(), "RegistryAuthConfigs is not a JSON object");
-        RETURN_HR_IF_MSG(
-            E_INVALIDARG,
-            !std::ranges::all_of(authConfigs, [](const auto& e) { return e.is_object(); }),
-            "RegistryAuthConfigs contains a non-object entry");
+        const auto authConfigs = wsl::shared::FromJson<wslc_schema::RegistryAuthConfigs>(Options->RegistryAuthConfigs);
 
         GUID id{};
         THROW_IF_FAILED(CoCreateGuid(&id));
@@ -1430,7 +1425,7 @@ try
         runtime.Vm().Mount("", configPath.c_str(), "tmpfs", "mode=0700", 0);
         dockerConfigPath = configPath;
 
-        runtime.Vm().WriteGuestFile(configPath + "/config.json", nlohmann::json{{"auths", std::move(authConfigs)}}.dump(), WSLCWriteFileFlagsNoCreateParents);
+        runtime.Vm().WriteGuestFile(configPath + "/config.json", wsl::shared::ToJson(authConfigs), WSLCWriteFileFlagsNoCreateParents);
         buildEnv.emplace_back("DOCKER_CONFIG=" + configPath);
     }
 
