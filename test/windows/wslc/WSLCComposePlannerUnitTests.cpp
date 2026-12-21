@@ -2,6 +2,7 @@
 
 #include "precomp.h"
 #include "Common.h"
+#include "../../../src/windows/wslcsession/ComposeNormalizer.h"
 #include "../../../src/windows/wslcsession/ComposePlanner.h"
 
 namespace WSLCComposePlanner {
@@ -66,6 +67,30 @@ class WSLCComposePlannerUnitTests
         service.Volumes = {{.Name = "data", .ContainerPath = "/data", .ReadOnly = true}};
         VERIFY_ARE_EQUAL(
             std::string{"c3a702b736cb0d580346a3cce2b428fe8e428692b0c9da63d5052dcaed479b48"}, ComposePlanner::ServiceHash(service).Value);
+    }
+
+    TEST_METHOD(NormalizedCommandHashesDistinguishOmittedAndExplicitEmpty)
+    {
+        const auto hash = [](std::string_view yaml) {
+            const auto bytes = std::as_bytes(std::span{yaml});
+            ComposeDocuments documents{.ProjectDirectory = L"demo"};
+            documents.Documents.push_back(
+                {.SourcePath = L"demo\\compose.yaml",
+                 .BaseDirectory = documents.ProjectDirectory,
+                 .Content = {bytes.begin(), bytes.end()}});
+            const auto project = ComposeNormalizer::Normalize(documents, {});
+            return ComposePlanner::ServiceHash(project.Containers.at(0)).Value;
+        };
+
+        const std::string omitted = "services: {web: {image: alpine}}\n";
+        const std::string empty = "services: {web: {image: alpine, command: []}}\n";
+        const std::string omittedHash = "1401a92039735b8870d9d445faadb5d72e9aa67ac7e0da35dfd665f96546bc41";
+        const std::string emptyHash = "1b06e6c93ee7e6f14c4f84bae9c34e49d7a81fbccdd6af1e353b4c7dafd911fc";
+        VERIFY_ARE_EQUAL(omittedHash, hash(omitted));
+        VERIFY_ARE_EQUAL(emptyHash, hash(empty));
+        VERIFY_ARE_EQUAL(emptyHash, hash(empty + "---\nservices: {web: {image: alpine}}"));
+        VERIFY_ARE_EQUAL(omittedHash, hash(empty + "---\nservices: {web: {command: null}}"));
+        VERIFY_ARE_EQUAL(omittedHash, hash(empty + "---\nservices: {web: {command: !reset []}}"));
     }
 
     TEST_METHOD(MixedProjectPlansOnlyRequiredMutations)

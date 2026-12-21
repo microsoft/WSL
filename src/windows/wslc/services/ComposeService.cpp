@@ -52,7 +52,6 @@ namespace {
             HRESULT_FROM_WIN32(ERROR_READ_FAULT),
             wsl::shared::Localization::MessageWslcComposeFileReadFailed(sourcePath.wstring()),
             stream.bad() || !stream.eof());
-        THROW_HR_IF(E_INVALIDARG, content.empty());
 
         return content;
     }
