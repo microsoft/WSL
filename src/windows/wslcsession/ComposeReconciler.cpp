@@ -3,6 +3,7 @@
 #include "precomp.h"
 #include "ComposeReconciler.h"
 #include "ComposeNormalizer.h"
+#include "ComposePlanner.h"
 #include "WSLCSession.h"
 
 namespace wsl::windows::service::wslc {
@@ -89,9 +90,40 @@ ComposeExecutionResult ComposeReconciler::Execute(
             }
         }
     }
-    const auto observed = m_session.ObserveComposeProject(observation, cancellation);
+    auto observed = m_session.ObserveComposeProject(observation, cancellation);
+    std::optional<ComposePlan> startPlan;
+    if (action == WSLCComposeActionStart)
+    {
+        startPlan = ComposePlanner::Start(observed);
+    }
+    else if (action == WSLCComposeActionUp && !observed.Containers.empty())
+    {
+        THROW_HR_IF(E_INVALIDARG, !desiredProject);
+        if (const auto images = m_session.FindComposeImageIds(*desiredProject, cancellation))
+        {
+            auto plan = ComposePlanner::Build(ComposePlanScope::CreateStart, *desiredProject, *images, observed);
+            if (std::ranges::all_of(plan.Nodes, [](const auto& node) {
+                    return node.Operation == ComposePlanOperation::StartContainer &&
+                           std::holds_alternative<std::string>(node.Target) && node.DependsOn.empty();
+                }))
+            {
+                std::erase_if(observed.Containers, [&](const auto& container) {
+                    return std::ranges::binary_search(plan.Orphans, container.Key);
+                });
+                startPlan = std::move(plan);
+            }
+        }
+    }
+
     auto containers = m_session.ResolveComposeContainers(observed, cancellation);
     cancellation.Check();
+
+    if (startPlan)
+    {
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_RETRY), containers.size() != observed.Containers.size());
+        ExecuteStartPlan(*startPlan, containers, cancellation, progressReporter);
+        return {.AffectedContainers = ObserveContainers(containers), .Containers = std::move(containers)};
+    }
 
     switch (action)
     {
@@ -107,11 +139,6 @@ ComposeExecutionResult ComposeReconciler::Execute(
     case WSLCComposeActionUp:
         THROW_HR_IF(E_INVALIDARG, !desiredProject.has_value());
         containers = Up(*desiredProject, std::move(containers), cancellation, progressReporter);
-        break;
-
-    case WSLCComposeActionStart:
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), containers.empty());
-        Start(containers, cancellation, progressReporter);
         break;
 
     case WSLCComposeActionAttach:
@@ -135,6 +162,7 @@ ComposeExecutionResult ComposeReconciler::Execute(
         break;
 
     case WSLCComposeActionValidate:
+    case WSLCComposeActionStart:
     default:
         THROW_HR(E_INVALIDARG);
     }
@@ -226,6 +254,36 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ComposeReconciler::Up(
     auto result = m_session.CreateComposeContainers(project, cancellation, progressReporter);
     Start(result, cancellation, progressReporter);
     return result;
+}
+
+void ComposeReconciler::ExecuteStartPlan(
+    const ComposePlan& plan,
+    const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
+    const ComposeCancellation& cancellation,
+    const ComposeProgressReporter& progressReporter)
+{
+    if (plan.Nodes.empty())
+    {
+        return;
+    }
+
+    std::map<std::string, Microsoft::WRL::ComPtr<WSLCContainer>> byId;
+    for (const auto& container : containers)
+    {
+        WSLCContainerId id{};
+        THROW_IF_FAILED(container->GetIdImpl(id));
+        byId.emplace(id, container);
+    }
+
+    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> targets;
+    for (const auto& node : plan.Nodes)
+    {
+        const auto target = byId.find(std::get<std::string>(node.Target));
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_RETRY), target == byId.end());
+        targets.push_back(target->second);
+    }
+
+    Start(targets, cancellation, progressReporter);
 }
 
 void ComposeReconciler::Start(const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter)

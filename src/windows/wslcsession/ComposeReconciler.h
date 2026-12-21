@@ -16,6 +16,7 @@ namespace wsl::windows::service::wslc {
 
 class WSLCSession;
 class WSLCContainer;
+struct ComposePlan;
 
 struct ComposeExecutionResult
 {
@@ -56,6 +57,11 @@ private:
 
     std::shared_ptr<ProjectLock> ResolveProjectLock(std::string_view projectKey);
     static std::vector<WSLCContainerEntry> ObserveContainers(const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers);
+    static void ExecuteStartPlan(
+        const ComposePlan& plan,
+        const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
+        const ComposeCancellation& cancellation,
+        const ComposeProgressReporter& progressReporter);
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> Create(
         const ComposeSpec& project, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> Up(

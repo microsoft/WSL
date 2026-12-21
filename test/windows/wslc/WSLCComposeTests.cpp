@@ -625,7 +625,26 @@ class WSLCComposeTests
             std::vector<std::string>({"container:start:wslc-compose-basic:1/2", "container:start:wslc-compose-secondary:2/2"}),
             startProgress->ProgressDescriptions());
 
-        ComposeRequestStorage upRequest{composePath, WSLCComposeActionUp};
+        ComposeRequestStorage unchanged{composePath, WSLCComposeActionUp};
+        auto noOpProgress = Microsoft::WRL::Make<TestComposeProgressCallback>();
+        const auto unchangedResult = ExecuteCompose(*m_defaultSession, unchanged, noOpProgress.Get());
+        VERIFY_IS_TRUE(noOpProgress->ProgressEvents().empty());
+        VERIFY_ARE_EQUAL(2u, unchangedResult.value.AffectedContainersCount);
+        VERIFY_ARE_EQUAL(basicContainerId, std::string{unchangedResult.value.AffectedContainers[0].Id});
+        VERIFY_ARE_EQUAL(secondaryContainerId, std::string{unchangedResult.value.AffectedContainers[1].Id});
+
+        VERIFY_SUCCEEDED(basicContainer->Stop(WSLCSignalSIGTERM, 0));
+        auto selectiveProgress = Microsoft::WRL::Make<TestComposeProgressCallback>();
+        const auto selective = ExecuteCompose(*m_defaultSession, unchanged, selectiveProgress.Get());
+        VERIFY_ARE_EQUAL(std::vector<std::string>({"container:start:wslc-compose-basic:1/1"}), selectiveProgress->ProgressDescriptions());
+        VERIFY_ARE_EQUAL(2u, selective.value.AffectedContainersCount);
+        VERIFY_ARE_EQUAL(WslcContainerStateRunning, selective.value.AffectedContainers[0].State);
+        VERIFY_ARE_EQUAL(basicContainerId, std::string{selective.value.AffectedContainers[0].Id});
+        VERIFY_ARE_EQUAL(secondaryContainerId, std::string{selective.value.AffectedContainers[1].Id});
+
+        const auto overridePath = projectPath / "override.yaml";
+        WriteFileContent(overridePath, "services: {basic: {environment: {COMPOSE_TEST: changed}}}");
+        ComposeRequestStorage upRequest{std::vector{composePath, overridePath}, WSLCComposeActionUp};
         auto upProgress = Microsoft::WRL::Make<TestComposeProgressCallback>(false, "container:remove:wslc-compose-basic:1/2");
         VERIFY_IS_NOT_NULL(upProgress.Get());
 
