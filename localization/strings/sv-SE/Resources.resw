@@ -3452,6 +3452,9 @@ Vid den första körningen skapas filen med alla inställningar kommenterade som
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Fil eller – att läsa från stdin</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Kör en init inuti behållaren som vidarebefordrar signaler och skördar processer</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Anger sökväg till tar-arkivfilen som innehåller avbildningen</value>
   </data>

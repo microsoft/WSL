@@ -3458,6 +3458,9 @@ Lors de la première exécution, crée le fichier avec tous les paramètres comm
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Fichier ou - à lire depuis l’entrée standard</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Exécuter un init à l’intérieur du conteneur qui transfère les signaux et récolte les processus</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Fournit le chemin d’accès au fichier archive tar contenant l’image</value>
   </data>

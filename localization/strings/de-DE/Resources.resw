@@ -3457,6 +3457,9 @@ Erstellt bei der ersten Ausführung die Datei mit allen Einstellungen, die stand
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Datei oder – zum Lesen von stdin</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Führen Sie im Container einen Init-Prozess aus, der Signale weiterleitet und Prozesse bereinigt.</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Bietet den Pfad zur Tar-Archivdatei, die das Bild enthält</value>
   </data>
