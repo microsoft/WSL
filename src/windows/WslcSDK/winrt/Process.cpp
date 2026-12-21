@@ -69,6 +69,13 @@ void CALLBACK Process::OnExitSignaled(PTP_CALLBACK_INSTANCE instance, void* cont
         return;
     }
 
+    // The strong reference protects the wrapper. The loader reference protects the callback's return
+    // path if destroying that wrapper makes the DLL eligible for unload.
+    wil::unique_hmodule module;
+    FAIL_FAST_IF_WIN32_BOOL_FALSE(
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<PCWSTR>(&Process::OnExitSignaled), module.put()));
+    FreeLibraryWhenCallbackReturns(instance, module.release());
+
     int32_t exitCode{};
     const HRESULT result = WslcGetProcessExitCode(process->m_process.get(), &exitCode);
 

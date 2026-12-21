@@ -51,6 +51,8 @@ struct Process : ProcessT<Process>
     WslcProcessCallbacks GetEventCallbacks() const noexcept;
 
 private:
+    friend struct ProcessExitWaitTestAccess;
+
     void EnsureStarted() const;
     void EnsureNotStarted() const;
     void EnsureCanStart() const;
