@@ -528,14 +528,16 @@ public:
 
         struct TestCase
         {
-            std::wstring_view Options;
+            std::wstring_view Arguments;
             bool ReadOnly;
         };
 
         constexpr TestCase testCases[] = {
-            {L"ro,umask=222", true},
-            {L"ro,rw", false},
-            {L"rw,ro", true},
+            {L"-o ro,umask=222", true},
+            {L"-o ro,rw", false},
+            {L"-o rw,ro", true},
+            {L"-v -o ro,umask=222", true},
+            {L"-n -v -o ro,umask=222", true},
         };
 
         for (size_t index = 0; index < std::size(testCases); ++index)
@@ -557,7 +559,7 @@ public:
 
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"mkdir -p '{}'", mountPoint)), 0);
             VERIFY_ARE_EQUAL(
-                LxsstuLaunchWsl(std::format(L"mount -t drvfs -o '{}' '{}' '{}'", testCase.Options, sourceDir.string(), mountPoint)), 0);
+                LxsstuLaunchWsl(std::format(L"mount -t drvfs {} '{}' '{}'", testCase.Arguments, sourceDir.string(), mountPoint)), 0);
 
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"findmnt -rn -M '{}' -O {}", mountPoint, testCase.ReadOnly ? L"ro" : L"rw")), 0);
 
