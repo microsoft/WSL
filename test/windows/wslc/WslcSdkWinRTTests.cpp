@@ -2715,6 +2715,49 @@ class WslcSdkWinRtTests
         VERIFY_IS_FALSE(exitFired.load());
     }
 
+    WSLC_TEST_METHOD(ProcessExitWaitClose)
+    {
+        for (const auto mode : {WSLCSDK::ProcessOutputMode::Stream, WSLCSDK::ProcessOutputMode::Discard})
+        {
+            const std::wstring_view commandLine[] = {L"/bin/sh", L"-c", L"read line; exit 17"};
+            auto settings = WSLCSDK::ContainerSettings(L"debian:latest");
+            settings.InitProcess(MakeProcessSettings(commandLine, true));
+
+            auto container = m_defaultSession.CreateContainer(settings);
+            auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+            container.Start();
+
+            auto closed = m_defaultSession.OpenContainer(container.Id(), mode).InitProcess();
+            auto unexpectedExit = std::make_shared<std::atomic<bool>>(false);
+            closed.Exited([unexpectedExit](int32_t) { *unexpectedExit = true; });
+            closed.Close();
+
+            auto process = m_defaultSession.OpenContainer(container.Id(), mode).InitProcess();
+            struct HandlerState
+            {
+                wil::unique_event entered{wil::EventOptions::ManualReset};
+                wil::unique_event resume{wil::EventOptions::ManualReset};
+                std::promise<int32_t> result;
+            };
+
+            auto state = std::make_shared<HandlerState>();
+            auto result = state->result.get_future();
+            process.Exited([state](int32_t code) {
+                state->entered.SetEvent();
+                state->result.set_value(state->resume.wait(30 * 1000) ? code : -1);
+            });
+            auto resumeOnExit = wil::scope_exit([&]() { state->resume.SetEvent(); });
+            WriteToProcessStdin(container.InitProcess(), L"go\n");
+            VERIFY_IS_TRUE(state->entered.wait(30 * 1000));
+            process.Close();
+            VERIFY_THROWS_HR(std::ignore = process.ExitCode(), E_ILLEGAL_METHOD_CALL);
+            state->resume.SetEvent();
+            VERIFY_ARE_EQUAL(result.wait_for(30s), std::future_status::ready);
+            VERIFY_ARE_EQUAL(result.get(), 17);
+            VERIFY_IS_FALSE(unexpectedExit->load());
+        }
+    }
+
     WSLC_TEST_METHOD(ProcessIoEventsCloseFromCallbackFails)
     {
         for (const auto kind : {ProcessCallbackKind::Output, ProcessCallbackKind::Error, ProcessCallbackKind::Exit})

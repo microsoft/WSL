@@ -29,6 +29,7 @@ Notes:
 - `OutputReceived` and `ErrorReceived` require `OutputMode.Event`.
 - `GetOutputStream(...)` requires `OutputMode.Stream`.
 - `Exited` is available for all output modes.
+- In stream/discard mode, disposing the process cancels a pending exit notification. Once the waiter has captured the exit code, `Exited` handlers may run after disposal and may dispose the process themselves.
 
 ## Process.Start()
 
