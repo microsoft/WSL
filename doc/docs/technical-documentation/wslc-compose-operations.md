@@ -93,8 +93,8 @@ as `image` are checked after merging.
 |---|---|---|
 | `Validate` | Documents | Interpret and validate inputs, then return the project key without resource discovery or mutation. |
 | `Create` | Documents | Return a nonempty discovered container set; otherwise create the default network and containers. Existing definitions are not compared. |
-| `Up` | Documents | Remove discovered containers, replace the default network, create containers, and start them. |
-| `Start` | Documents or project key | Start discovered containers, accepting containers that are already running. |
+| `Up` | Documents | Preserve matching containers and start only those that need starting when the complete plan requires no other operations. Other plans use project recreation. |
+| `Start` | Documents or project key | Start only discovered containers that need starting; include already-running containers in the result. |
 | `Attach` | Documents or project key | Return discovered container identities and hand off running containers' output streams when a callback is supplied. |
 | `Stop` | Documents or project key | Stop discovered containers with their configured default signal and the supplied per-container timeout, or each container's configured stop timeout for `WSLC_STOP_TIMEOUT_DEFAULT`, accepting containers that are already stopped. |
 | `Kill` | Documents or project key | Send the supplied signal to discovered containers that are running. Results contain only the signaled containers. |

@@ -438,6 +438,7 @@ private:
     std::vector<common::docker_schema::ContainerInfo> ListDockerContainers(
         bool all, int limit, const std::map<std::string, std::vector<std::string>>& filters, bool size = false);
     ComposeObservedState ObserveComposeProject(const ComposeObservationRequest& request, const ComposeCancellation& cancellation);
+    std::optional<std::map<std::string, std::string>> FindComposeImageIds(const ComposeSpec& project, const ComposeCancellation& cancellation);
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> ResolveComposeContainers(const ComposeObservedState& observed, const ComposeCancellation& cancellation);
     std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> CreateComposeContainers(
         const ComposeSpec& spec, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);

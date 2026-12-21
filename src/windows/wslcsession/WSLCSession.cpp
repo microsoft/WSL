@@ -16,6 +16,7 @@ Abstract:
 #include "WSLCSession.h"
 #include "ComposeLabels.h"
 #include "ComposeNormalizer.h"
+#include "ComposePlanner.h"
 #include "WSLCComposeOperation.h"
 #include "WSLCExecutionContext.h"
 #include "WSLCContainer.h"
@@ -2643,6 +2644,37 @@ ComposeObservedState WSLCSession::ObserveComposeProject(const ComposeObservation
     return ComposeDiscovery::Observe(reader, request, [&]() { cancellation.Check(); });
 }
 
+std::optional<std::map<std::string, std::string>> WSLCSession::FindComposeImageIds(const ComposeSpec& project, const ComposeCancellation& cancellation)
+{
+    auto lease = AcquireLease();
+    std::map<std::string, std::string> images;
+    for (const auto& service : project.Containers)
+    {
+        cancellation.Check();
+        if (images.contains(service.Image))
+        {
+            continue;
+        }
+
+        try
+        {
+            images.emplace(service.Image, m_runtime.Docker().InspectImage(service.Image).Id);
+        }
+        catch (const DockerHTTPException& e)
+        {
+            if (e.StatusCode() == 404)
+            {
+                // Container creation handles pulling missing images.
+                return std::nullopt;
+            }
+
+            throw;
+        }
+    }
+
+    return images;
+}
+
 std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::ResolveComposeContainers(const ComposeObservedState& observed, const ComposeCancellation& cancellation)
 {
     cancellation.Check();
@@ -2784,6 +2816,10 @@ std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> WSLCSession::CreateComposeCon
         {
             launcher.AddLabel(key, value);
         }
+        const auto hash = ComposePlanner::ServiceHash(definition);
+        launcher.AddLabel(compose::label::c_configHashVersion, hash.Version);
+        launcher.AddLabel(compose::label::c_configHash, hash.Value);
+
         if (!definition.WorkingDirectory.empty())
         {
             launcher.SetWorkingDirectory(std::string{definition.WorkingDirectory});
