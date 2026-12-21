@@ -365,12 +365,12 @@ struct PortRelay
         }
     }
 
-    void LaunchRelay(const GUID& VmId)
+    void LaunchRelay(const wsl::windows::common::GuestConnector& Guest)
     {
         WI_VERIFY(PendingSocket);
 
         std::thread thread{
-            [WindowsSocket = std::move(PendingSocket), LinuxPort = LinuxPort, RelayPort = RelayPort, Family = Family, VmId = VmId]() {
+            [WindowsSocket = std::move(PendingSocket), LinuxPort = LinuxPort, RelayPort = RelayPort, Family = Family, Guest = Guest]() {
                 try
                 {
                     WSL_LOG(
@@ -379,7 +379,7 @@ struct PortRelay
                         TraceLoggingValue(WindowsSocket.get(), "Socket"),
                         TraceLoggingValue(Family, "Family"));
 
-                    RunRelay(WindowsSocket.get(), VmId, LinuxPort, RelayPort, Family);
+                    RunRelay(WindowsSocket.get(), Guest, LinuxPort, RelayPort, Family);
                 }
                 CATCH_LOG();
 
@@ -393,13 +393,13 @@ struct PortRelay
         thread.detach();
     }
 
-    static void RunRelay(SOCKET WindowsSocket, const GUID& VmId, uint32_t LinuxPort, uint32_t RelayPort, uint32_t Family)
+    static void RunRelay(SOCKET WindowsSocket, const wsl::windows::common::GuestConnector& Guest, uint32_t LinuxPort, uint32_t RelayPort, uint32_t Family)
     {
         constexpr DWORD c_noDelay = 1;
         THROW_LAST_ERROR_IF(
             setsockopt(WindowsSocket, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&c_noDelay), sizeof(c_noDelay)) == SOCKET_ERROR);
 
-        wsl::shared::SocketChannel channel(wsl::windows::common::hvsocket::Connect(VmId, RelayPort), "SocketRelay");
+        wsl::shared::SocketChannel channel(Guest.Connect(RelayPort), "SocketRelay");
 
         WI_VERIFY(Family == AF_INET || Family == AF_INET6);
         LX_INIT_START_SOCKET_RELAY message{};
@@ -486,7 +486,7 @@ std::shared_ptr<PortRelay> CreatePortListener(uint16_t WindowsPort, uint16_t Lin
     return std::make_shared<PortRelay>(std::move(ListenSocket), LinuxPort, RelayPort, Family);
 }
 
-void AcceptThread(std::vector<std::shared_ptr<PortRelay>>& ports, const GUID& VmId, HANDLE ExitEvent)
+void AcceptThread(std::vector<std::shared_ptr<PortRelay>>& ports, const wsl::windows::common::GuestConnector& Guest, HANDLE ExitEvent)
 {
     while (true)
     {
@@ -498,7 +498,7 @@ void AcceptThread(std::vector<std::shared_ptr<PortRelay>>& ports, const GUID& Vm
             {
                 while (e->ScheduleAccept())
                 {
-                    e->LaunchRelay(VmId); // Start the relay if accept completes immediately.
+                    e->LaunchRelay(Guest); // Start the relay if accept completes immediately.
                 }
             }
 
@@ -518,7 +518,7 @@ void AcceptThread(std::vector<std::shared_ptr<PortRelay>>& ports, const GUID& Vm
         try
         {
             ports[result - 1]->CompleteAccept();
-            ports[result - 1]->LaunchRelay(VmId);
+            ports[result - 1]->LaunchRelay(Guest);
         }
         CATCH_LOG();
     }
@@ -544,7 +544,7 @@ std::optional<WSLC_MAP_PORT> ReceiveServiceMessage()
     return message;
 }
 
-void wsl::windows::wslrelay::localhost::RunWSLCPortRelay(const GUID& VmId, uint32_t RelayPort, HANDLE ExitEvent)
+void wsl::windows::wslrelay::localhost::RunWSLCPortRelay(const wsl::windows::common::GuestConnector& Guest, uint32_t RelayPort, HANDLE ExitEvent)
 {
     std::map<std::tuple<uint16_t, uint32_t>, std::shared_ptr<PortRelay>> ports;
 
@@ -658,7 +658,7 @@ void wsl::windows::wslrelay::localhost::RunWSLCPortRelay(const GUID& VmId, uint3
             acceptThread = std::thread([&, relays = std::move(relays)]() mutable {
                 try
                 {
-                    AcceptThread(relays, VmId, acceptThreadEvent.get());
+                    AcceptThread(relays, Guest, acceptThreadEvent.get());
                 }
                 CATCH_LOG();
             });

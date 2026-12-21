@@ -77,4 +77,10 @@ int Send(
     _In_opt_ HANDLE ExitHandle = nullptr,
     _In_ const std::source_location& Location = std::source_location::current());
 
+int Send(
+    _In_ SOCKET Socket,
+    _In_ gsl::span<const gsl::byte> Buffer,
+    _In_ gsl::span<const HANDLE> ExitHandles,
+    _In_ const std::source_location& Location = std::source_location::current());
+
 } // namespace wsl::windows::common::socket

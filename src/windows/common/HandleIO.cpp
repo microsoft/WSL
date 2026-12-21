@@ -10,6 +10,7 @@ using wsl::windows::common::io::DockerIORelayHandle;
 using wsl::windows::common::io::EventHandle;
 using wsl::windows::common::io::HandleWrapper;
 using wsl::windows::common::io::HTTPChunkBasedReadHandle;
+using wsl::windows::common::io::HTTPChunkParser;
 using wsl::windows::common::io::InitializeFileOffset;
 using wsl::windows::common::io::IOHandleStatus;
 using wsl::windows::common::io::LineBasedReadHandle;
@@ -826,20 +827,19 @@ void LineBasedReadHandle::OnRead(const gsl::span<char>& Buffer)
     PendingBuffer.insert(PendingBuffer.end(), begin, end);
 }
 
-// HTTPChunkBasedReadHandle
+// HTTPChunkParser
 
-HTTPChunkBasedReadHandle::HTTPChunkBasedReadHandle(HandleWrapper&& MovedHandle, std::function<void(const gsl::span<char>& Line)>&& OnChunk) :
-    ReadHandle(std::move(MovedHandle), [this](const gsl::span<char>& Buffer) { OnRead(Buffer); }), OnChunk(std::move(OnChunk))
+HTTPChunkParser::HTTPChunkParser(std::function<void(const gsl::span<char>& Buffer)>&& OnChunk) : OnChunk(std::move(OnChunk))
 {
 }
 
-HTTPChunkBasedReadHandle::~HTTPChunkBasedReadHandle()
+HTTPChunkParser::~HTTPChunkParser()
 {
     // N.B. PendingBuffer can contain remaining data is an exception was thrown during parsing.
     LOG_HR_IF(E_UNEXPECTED, !PendingBuffer.empty() || PendingChunkSize != 0 || ExpectHeader);
 }
 
-void HTTPChunkBasedReadHandle::OnRead(const gsl::span<char>& Input)
+void HTTPChunkParser::Parse(const gsl::span<char>& Input)
 {
     // See: https://httpwg.org/specs/rfc9112.html#field.transfer-encoding
 
@@ -929,6 +929,20 @@ void HTTPChunkBasedReadHandle::OnRead(const gsl::span<char>& Input)
             }
         }
     }
+}
+
+// HTTPChunkBasedReadHandle
+
+HTTPChunkBasedReadHandle::HTTPChunkBasedReadHandle(HandleWrapper&& MovedHandle, std::function<void(const gsl::span<char>& Line)>&& OnChunk) :
+    ReadHandle(std::move(MovedHandle), [this](const gsl::span<char>& Buffer) { OnRead(Buffer); }), Parser(std::move(OnChunk))
+{
+}
+
+HTTPChunkBasedReadHandle::~HTTPChunkBasedReadHandle() = default;
+
+void HTTPChunkBasedReadHandle::OnRead(const gsl::span<char>& Input)
+{
+    Parser.Parse(Input);
 }
 
 // ReadSocketMessageHandle

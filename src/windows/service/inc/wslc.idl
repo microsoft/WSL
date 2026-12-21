@@ -462,6 +462,28 @@ typedef struct _WSLCGuestCapabilities
     UINT64 HvPciSwiotlbSize;
 } WSLCGuestCapabilities;
 
+typedef enum _WSLCDiskTransport
+{
+    WSLCDiskTransportScsi,
+    WSLCDiskTransportVirtioBlk
+} WSLCDiskTransport;
+
+//
+// Describes how the session addresses the VM's devices, which depends on the
+// virtual machine backend that the service selected.
+//
+typedef struct _WSLCVirtualMachineProperties
+{
+    // The transport of every disk. Disk IDs are SCSI LUNs or virtio-blk slots.
+    WSLCDiskTransport DiskTransport;
+    ULONG RootDiskId;
+    ULONG ModulesDiskId;
+
+    // If set, each virtio-fs share is a device whose tag is the share ID.
+    // Otherwise, shares are children of the LX_INIT_DRVFS_VIRTIO_TAG device.
+    BOOL SingleShareVirtioFs;
+} WSLCVirtualMachineProperties;
+
 //
 // IWSLCVirtualMachine - Interface representing a single VM instance.
 // Operations are scoped to this VM. The VM ID is stored internally,
@@ -489,7 +511,7 @@ interface IWSLCVirtualMachine : IUnknown
 
     // Attaches a VHD or VHDX disk to the VM.
     // GrantVmAccess is called by the service before attaching.
-    // Returns the SCSI LUN assigned to the disk.
+    // Returns the disk ID (see WSLCVirtualMachineProperties) assigned to the disk.
     HRESULT AttachDisk([in] LPCWSTR Path, [in] BOOL ReadOnly, [out, retval] ULONG* Lun);
 
     // Detaches a previously attached disk from the VM.
@@ -529,6 +551,14 @@ interface IWSLCVirtualMachine : IUnknown
     // Returns the cached termination reason and details. These are only available after the
     // termination event has been signaled; before that the call fails.
     HRESULT GetTerminationReason([out] WSLCVirtualMachineTerminationReason* Reason, [out] LPWSTR* Details);
+
+    HRESULT GetProperties([out] WSLCVirtualMachineProperties* Properties);
+
+    // Returns a serialized wsl::windows::common::GuestConnector, through which the caller connects to guest ports.
+    HRESULT GetGuestConnector([out] LPWSTR* Connector);
+
+    // Returns a listening socket on which the guest connects to report process crashes.
+    HRESULT GetCrashDumpListener([out, system_handle(sh_socket)] HANDLE* Socket);
 }
 
 //

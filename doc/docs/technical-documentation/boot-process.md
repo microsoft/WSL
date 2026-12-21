@@ -85,6 +85,8 @@ OpenVMM currently does not support:
 - Nested virtualization, performance counters, or advanced memory controls
 - Plan 9 file sharing, aggregate virtio-fs devices, or switching user/elevation context after VM creation
 
+`experimental.openVmm=true` also runs WSLC session VMs on OpenVMM. WSLC adapts its defaults rather than requiring the profile above: it disables GPU support, shares Windows folders with one virtio-fs device per share, and maps published ports through OpenVMM's Consomme. A WSLC session must use the `consomme` (default) or `none` networking mode.
+
 The HCS backend generates a JSON virtual machine configuration and passes it to [HcsCreateComputeSystem()](https://learn.microsoft.com/virtualization/api/hcs/reference/hcscreatecomputesystem). See `src/windows/common/hcs_schema.h` for details on the HCS JSON schema.
 
 Part of the JSON configuration includes:

@@ -580,7 +580,7 @@ class WSLCTests
         VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER), m_defaultSession->GetState(nullptr));
     }
 
-    WSLC_TEST_METHOD(VmOwnerMatchesSessionDisplayName)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(VmOwnerMatchesSessionDisplayName)
     {
         // The default session (c_testSessionName) is already running from class setup.
         // Verify its display name appears as a VM owner in hcsdiag output.
@@ -3482,7 +3482,7 @@ class WSLCTests
     }
 
     // Validate that a VM being terminated due the HCS service stopping is correctly reported to the caller.
-    WSLC_TEST_METHOD(HcsServiceDisconnect)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(HcsServiceDisconnect)
     {
         auto restoreSession = ResetTestSession();
 
@@ -3837,12 +3837,12 @@ sys.exit(1 if queries else 0)
         VerifyDnsQueries(session.get(), mode, enableDnsTunneling);
     }
 
-    TEST_METHOD(NATNetworking)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(NATNetworking)
     {
         ValidateNetworking(WSLCNetworkingModeNAT);
     }
 
-    TEST_METHOD(NATNetworkingWithDnsTunneling)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(NATNetworkingWithDnsTunneling)
     {
         WINDOWS_11_TEST_ONLY();
         ValidateNetworking(WSLCNetworkingModeNAT, true);
@@ -3857,6 +3857,22 @@ sys.exit(1 if queries else 0)
     {
         WINDOWS_11_TEST_ONLY();
         ValidateNetworking(WSLCNetworkingModeConsomme, true);
+    }
+
+    // OpenVMM serves WSLC's network adapters with its built-in Consomme, so a session that requests NAT is rejected.
+    WSLC_TEST_METHOD(OpenVmmRejectsNatNetworking)
+    {
+        if (!LxsstuOpenVmmMode())
+        {
+            LogSkipped("Requires the OpenVMM backend");
+            return;
+        }
+
+        auto sessionManager = OpenSessionManager();
+        auto settings = GetDefaultSessionSettings(L"openvmm-nat", false, WSLCNetworkingModeNAT);
+        wil::com_ptr<IWSLCSession> session;
+        VERIFY_ARE_EQUAL(sessionManager->CreateSession(&settings, WSLCSessionFlagsNone, nullptr, &session), HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
+        ValidateCOMErrorMessage(wsl::shared::Localization::MessageWslcOpenVmmNetworkingConflict());
     }
 
     // DNS test helpers
@@ -3975,17 +3991,25 @@ sys.exit(1 if queries else 0)
         // Add a ipv6 binding
         VERIFY_SUCCEEDED(session->MapVmPort(AF_INET6, 1234, 80));
 
+        // OpenVMM's Consomme only delivers forwarded IPv6 connections when the guest has a routable IPv6 address, which
+        // depends on the host's network, so only the mappings themselves are validated there.
+        const bool validateIpv6Traffic = !LxsstuOpenVmmMode();
+
         // Validate that ipv6 bindings work as well.
-        listen(80, "port80ipv6", true);
-        expectContent(1234, AF_INET6, "port80ipv6");
+        if (validateIpv6Traffic)
+        {
+            listen(80, "port80ipv6", true);
+            expectContent(1234, AF_INET6, "port80ipv6");
+        }
 
         // Unmap the ipv4 port
         VERIFY_SUCCEEDED(session->UnmapVmPort(AF_INET, 1234, 80));
 
         // Verify that a proper error is returned if the mapping doesn't exist
-        // TODO: update once virtionet error code is fixed.
+        // TODO: update once virtionet error code is fixed. OpenVMM's Consomme already returns ERROR_NOT_FOUND.
         VERIFY_ARE_EQUAL(
-            session->UnmapVmPort(AF_INET, 1234, 80), networkingMode == WSLCNetworkingModeNAT ? HRESULT_FROM_WIN32(ERROR_NOT_FOUND) : E_INVALIDARG);
+            session->UnmapVmPort(AF_INET, 1234, 80),
+            networkingMode == WSLCNetworkingModeNAT || LxsstuOpenVmmMode() ? HRESULT_FROM_WIN32(ERROR_NOT_FOUND) : E_INVALIDARG);
 
         // Unmap the v6 port
         VERIFY_SUCCEEDED(session->UnmapVmPort(AF_INET6, 1234, 80));
@@ -3993,8 +4017,12 @@ sys.exit(1 if queries else 0)
         // Map another port as v6 only
         VERIFY_SUCCEEDED(session->MapVmPort(AF_INET6, 1235, 81));
 
-        listen(81, "port81ipv6", true);
-        expectContent(1235, AF_INET6, "port81ipv6");
+        if (validateIpv6Traffic)
+        {
+            listen(81, "port81ipv6", true);
+            expectContent(1235, AF_INET6, "port81ipv6");
+        }
+
         expectNotBound(1235, AF_INET);
 
         VERIFY_SUCCEEDED(session->UnmapVmPort(AF_INET6, 1235, 81));
@@ -4045,7 +4073,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    TEST_METHOD(PortMappingNat)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(PortMappingNat)
     {
         ValidatePortMapping(WSLCNetworkingModeNAT);
     }
@@ -4121,7 +4149,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(PortRelayHangDoesNotBlockTermination)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(PortRelayHangDoesNotBlockTermination)
     {
         const auto existingRelays = ListSessionRelays();
 
@@ -4143,7 +4171,7 @@ sys.exit(1 if queries else 0)
         VERIFY_SUCCEEDED(terminateResult.get());
     }
 
-    WSLC_TEST_METHOD(PortRelayExitFailsPortMapping)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(PortRelayExitFailsPortMapping)
     {
         const auto existingRelays = ListSessionRelays();
 
@@ -4290,7 +4318,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(WindowsMounts)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(WindowsMounts)
     {
         ValidateWindowsMounts(false);
     }
@@ -4346,7 +4374,7 @@ sys.exit(1 if queries else 0)
     }
 
     // Validates that each mount owns an independent child on the shared aggregate device.
-    WSLC_TEST_METHOD(WindowsMountsVirtioFsIndependentShares)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(WindowsMountsVirtioFsIndependentShares)
     {
         auto settings = GetDefaultSessionSettings(L"virtiofs-independent-shares-test");
         WI_SetFlag(settings.FeatureFlags, WslcFeatureFlagsVirtioFs);
@@ -4413,7 +4441,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(WindowsMountsVirtioFsRemoveChild)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(WindowsMountsVirtioFsRemoveChild)
     {
         auto settings = GetDefaultSessionSettings(L"virtiofs-remove-child-test");
         WI_SetFlag(settings.FeatureFlags, WslcFeatureFlagsVirtioFs);
@@ -4509,7 +4537,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(GPU)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(GPU)
     {
         // Validate that trying to mount the shares without GPU support enabled fails.
         {
@@ -4551,7 +4579,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(ContainerGpu)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(ContainerGpu)
     {
 
         // Validate that setting the GPU flag on a non-GPU session fails.
@@ -4655,7 +4683,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(ContainerGpuLinkerCache)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(ContainerGpuLinkerCache)
     {
         auto contextDir = std::filesystem::current_path() / "build-context-gpu-linker-cache";
         std::filesystem::create_directories(contextDir);
@@ -13644,7 +13672,10 @@ sys.exit(1 if queries else 0)
 
             ExpectHttpResponse(L"http://127.0.0.1:1234", 200);
 
-            ExpectHttpResponse(L"http://[::1]:1234", 200);
+            if (!LxsstuOpenVmmMode())
+            {
+                ExpectHttpResponse(L"http://[::1]:1234", 200);
+            }
 
             // Verify that ListContainers returns the port data for a running container.
             {
@@ -13887,7 +13918,7 @@ sys.exit(1 if queries else 0)
         return std::make_pair(std::move(restore), std::move(session));
     }
 
-    WSLC_TEST_METHOD(PortMappingsNat)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(PortMappingsNat)
     {
         auto [restore, session] = SetupPortMappingsTest(WSLCNetworkingModeNAT);
 
@@ -14049,14 +14080,20 @@ sys.exit(1 if queries else 0)
             {
                 auto container = createTcpContainer({{1263, 8000, AF_INET6, IPPROTO_TCP, "::1"}});
                 validateInspectPortBinding(container, 8000, IPPROTO_TCP, "::1", 1263);
-                ExpectHttpResponse(L"http://[::1]:1263", 200);
+                if (!LxsstuOpenVmmMode())
+                {
+                    ExpectHttpResponse(L"http://[::1]:1263", 200);
+                }
             }
 
             // IPv6 wildcard (::) binding.
             {
                 auto container = createTcpContainer({{1264, 8000, AF_INET6, IPPROTO_TCP, "::"}});
                 validateInspectPortBinding(container, 8000, IPPROTO_TCP, "::", 1264);
-                ExpectHttpResponse(L"http://[::1]:1264", 200);
+                if (!LxsstuOpenVmmMode())
+                {
+                    ExpectHttpResponse(L"http://[::1]:1264", 200);
+                }
             }
 
             // UDP port mapping with a Python echo server.
@@ -14197,7 +14234,10 @@ sys.exit(1 if queries else 0)
             // Verify we can reach the 8080 exposed port over both IPv4 and IPv6 loopback.
             auto ports8080 = getDualStackHostPorts(inspectData.Ports["8080/tcp"]);
             ExpectHttpResponse(std::format(L"http://127.0.0.1:{}", ports8080.ipv4).c_str(), 200);
-            ExpectHttpResponse(std::format(L"http://[::1]:{}", ports8080.ipv6).c_str(), 200);
+            if (!LxsstuOpenVmmMode())
+            {
+                ExpectHttpResponse(std::format(L"http://[::1]:{}", ports8080.ipv6).c_str(), 200);
+            }
 
             // Verify the second exposed port got a dual-stack mapping too.
             auto ports9090 = getDualStackHostPorts(inspectData.Ports["9090/tcp"]);
@@ -15299,7 +15339,7 @@ sys.exit(1 if queries else 0)
         }
     }
 
-    WSLC_TEST_METHOD(ContainerVolumeAndPortRecoveryFromStorage)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(ContainerVolumeAndPortRecoveryFromStorage)
     {
         auto restore = ResetTestSession();
 
@@ -18282,7 +18322,7 @@ sys.exit(1 if queries else 0)
         VERIFY_ARE_EQUAL(expected, LxsstuLaunchPowershellAndCaptureOutput(L"netsh winhttp show advproxy").first);
     }
 
-    WSLC_TEST_METHOD(WindowsProxyLoopbackDefaultsNAT)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(WindowsProxyLoopbackDefaultsNAT)
     {
         SKIP_TEST_SERVER();
         WINHTTP_PROXY_TEST_ONLY();
@@ -18296,7 +18336,7 @@ sys.exit(1 if queries else 0)
         VerifyWindowsProxyDefaults(WSLCNetworkingModeConsomme, "127.0.0.1");
     }
 
-    WSLC_TEST_METHOD(WindowsProxyIpv6DefaultsNAT)
+    OPENVMM_UNSUPPORTED_WSLC_TEST_METHOD(WindowsProxyIpv6DefaultsNAT)
     {
         SKIP_TEST_SERVER();
         WINHTTP_PROXY_TEST_ONLY();

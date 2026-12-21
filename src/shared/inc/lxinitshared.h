@@ -1686,9 +1686,10 @@ struct WSLC_GET_DISK
     DECLARE_MESSAGE_CTOR(WSLC_GET_DISK);
 
     MESSAGE_HEADER Header;
-    unsigned int ScsiLun{};
+    LX_MINI_INIT_MOUNT_DEVICE_TYPE DeviceType{};
+    unsigned int DeviceId{};
 
-    PRETTY_PRINT(FIELD(Header), FIELD(ScsiLun));
+    PRETTY_PRINT(FIELD(Header), FIELD(DeviceType), FIELD(DeviceId));
 };
 
 struct WSLC_LISTDIR_RESULT
@@ -1950,9 +1951,10 @@ struct WSLC_DETACH
 
     DECLARE_MESSAGE_CTOR(WSLC_DETACH);
     MESSAGE_HEADER Header;
-    unsigned int Lun{};
+    LX_MINI_INIT_MOUNT_DEVICE_TYPE DeviceType{};
+    unsigned int DeviceId{};
 
-    PRETTY_PRINT(FIELD(Header), FIELD(Lun));
+    PRETTY_PRINT(FIELD(Header), FIELD(DeviceType), FIELD(DeviceId));
 };
 
 struct WSLC_TERMINAL_CHANGED

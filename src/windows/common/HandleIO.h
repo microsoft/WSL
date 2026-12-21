@@ -297,6 +297,24 @@ private:
     bool Crlf{};
 };
 
+class HTTPChunkParser
+{
+public:
+    NON_COPYABLE(HTTPChunkParser);
+    NON_MOVABLE(HTTPChunkParser);
+
+    explicit HTTPChunkParser(std::function<void(const gsl::span<char>& Buffer)>&& OnChunk);
+    ~HTTPChunkParser();
+
+    void Parse(const gsl::span<char>& Input);
+
+private:
+    std::function<void(const gsl::span<char>& Buffer)> OnChunk;
+    std::string PendingBuffer;
+    uint64_t PendingChunkSize = 0;
+    bool ExpectHeader = true;
+};
+
 class HTTPChunkBasedReadHandle : public ReadHandle
 {
 public:
@@ -309,10 +327,7 @@ public:
     void OnRead(const gsl::span<char>& Line);
 
 private:
-    std::function<void(const gsl::span<char>& Buffer)> OnChunk;
-    std::string PendingBuffer;
-    uint64_t PendingChunkSize = 0;
-    bool ExpectHeader = true;
+    HTTPChunkParser Parser;
 };
 
 class ReadSocketMessageHandle : public OverlappedIOHandle

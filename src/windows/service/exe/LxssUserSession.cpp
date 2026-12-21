@@ -2948,6 +2948,18 @@ std::shared_ptr<LxssRunningInstance> LxssUserSessionImpl::_CreateInstance(_In_op
             {
                 result = wil::ResultFromCaughtException();
 
+                // Stop and release the failed instance before m_instanceLock is released so its
+                // destructor cannot access the VM backend after a concurrent VM shutdown.
+                if (instance)
+                {
+                    try
+                    {
+                        instance->Stop();
+                    }
+                    CATCH_LOG()
+                    instance.reset();
+                }
+
                 if (version == LXSS_WSL_VERSION_2)
                 {
                     try

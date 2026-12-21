@@ -131,10 +131,12 @@ enum class VmFeature
     NetworkAdapterHotAdd,
     // The backend can serve Plan 9 file system devices.
     Plan9FileSystem,
+    // A virtio-fs device can serve several shares, each under a child name (VmVirtioFsLayout::Aggregate).
+    VirtioFsAggregateDevice,
     Count
 };
 
-static_assert(static_cast<size_t>(VmFeature::Count) == 22);
+static_assert(static_cast<size_t>(VmFeature::Count) == 23);
 
 enum class VmDiskTransport
 {

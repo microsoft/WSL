@@ -69,3 +69,13 @@ stages:
           test_map_suffix: wsl2-openvmm
           run: ${{ containsValue(parameters.versions, 'wsl2') }}
           pool: "${{ parameters.pool }}"
+
+      - template: test-job.yml@self
+        parameters:
+          branch: rs_prerelease
+          version: wslc
+          backend: openvmm
+          image: rs_prerelease-2026-10-05
+          test_map_suffix: wslc-openvmm
+          run: ${{ containsValue(parameters.versions, 'wslc') }}
+          pool: "${{ parameters.pool }}"
