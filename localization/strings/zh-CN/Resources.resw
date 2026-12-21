@@ -3450,6 +3450,9 @@ Windows 版本: {}</value>
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>文件或 - 从 stdin 读取</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>在容器内运行 init，以转发信号并回收进程</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>提供包含图像的 tar 存档文件的路径</value>
   </data>

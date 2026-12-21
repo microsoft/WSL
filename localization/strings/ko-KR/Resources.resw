@@ -3457,6 +3457,9 @@ Windows 버전: {}</value>
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>stdin에서 읽으려면 파일 또는 -</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>신호를 전달하고 프로세스를 정리하는 init을 컨테이너 내부에서 실행하세요.</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>이미지가 포함된 tar 보관 파일의 경로를 제공합니다.</value>
   </data>
