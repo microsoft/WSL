@@ -3119,7 +3119,6 @@ try
 
     wil::CreateDirectoryDeep(targetFolder.c_str());
 
-    auto tempFilePath = wsl::windows::common::filesystem::GetTempFilename();
     auto targetPath = targetFolder / (distributionProfileId + L".json");
 
     // Unfortunately creating & writing the file isn't atomic.
