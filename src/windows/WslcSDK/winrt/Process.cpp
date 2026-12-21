@@ -78,8 +78,6 @@ void Process::StartWaitingForExit()
         return;
     }
 
-    // Start the wait without holding the lock, since an exited process raises Exited synchronously and its handlers can restart
-    // the container.
     auto wait = StartWaitingForExitAsync(m_process);
 
     // Declared before the lock so that completed waits, which can own the handle of a previous run, are released outside of it.
@@ -116,6 +114,10 @@ winrt::Windows::Foundation::IAsyncAction Process::StartWaitingForExitAsync(std::
     cancellation.enable_propagation();
 
     auto weak_this = get_weak();
+
+    // resume_on_signal completes inline when the process has already exited. Always raise Exited from a worker so that a handler
+    // restarting the container can't recursively raise Exited before its Start() returns.
+    co_await winrt::resume_background();
     co_await winrt::resume_on_signal(exitEventHandle.get());
 
     try

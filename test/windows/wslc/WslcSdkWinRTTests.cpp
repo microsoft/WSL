@@ -1882,6 +1882,60 @@ class WslcSdkWinRtTests
         VERIFY_ARE_EQUAL(exitCount.load(), 2);
     }
 
+    WSLC_TEST_METHOD(ContainerRepeatedRestartFromInitProcessExitedEventDiscardMode)
+    {
+        constexpr int c_restartCount = 10;
+
+        auto procSettings = WSLCSDK::ProcessSettings();
+        procSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/true"}));
+
+        auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+        containerSettings.InitProcess(procSettings);
+
+        auto container = m_defaultSession.CreateContainer(containerSettings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+
+        // Each exit restarts the immediately exiting command. The next Exited must not be raised on the same thread before
+        // Start() returns, since repeated restarts would then overflow the stack.
+        auto initProcess = container.InitProcess();
+        std::atomic<int> exitCount{0};
+        std::atomic<bool> nestedExit{false};
+        std::atomic<HRESULT> restartResult{S_OK};
+        wil::unique_event lastExit{wil::EventOptions::ManualReset};
+        auto exitRevoker = initProcess.Exited(winrt::auto_revoke, [&](int32_t) {
+            static thread_local int t_handlerDepth = 0;
+            if (++t_handlerDepth > 1)
+            {
+                nestedExit = true;
+            }
+
+            auto leave = wil::scope_exit([&]() { --t_handlerDepth; });
+
+            if (++exitCount > c_restartCount)
+            {
+                lastExit.SetEvent();
+                return;
+            }
+
+            try
+            {
+                container.Start();
+            }
+            catch (...)
+            {
+                restartResult = wil::ResultFromCaughtException();
+                lastExit.SetEvent();
+            }
+        });
+
+        container.Start();
+
+        VERIFY_IS_TRUE(lastExit.wait(5 * 60 * 1000));
+        VERIFY_ARE_EQUAL(restartResult.load(), S_OK);
+        VERIFY_ARE_EQUAL(exitCount.load(), c_restartCount + 1);
+        VERIFY_ARE_EQUAL(nestedExit.load(), false);
+    }
+
     WSLC_TEST_METHOD(CloseWaitsForInitProcessCallbacksOfPreviousRun)
     {
         for (const bool closeContainer : {false, true})
