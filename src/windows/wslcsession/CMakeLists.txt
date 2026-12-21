@@ -11,6 +11,7 @@ set(SOURCES
     ComposeCancellation.cpp
     ComposeDiscovery.cpp
     ComposeNormalizer.cpp
+    ComposePlanner.cpp
     ComposeReconciler.cpp
     ComposeSpec.cpp
     ServiceContainerLauncher.cpp
@@ -44,6 +45,7 @@ set(HEADERS
     ComposeCancellation.h
     ComposeDiscovery.h
     ComposeNormalizer.h
+    ComposePlanner.h
     ComposeReconciler.h
     ComposeSpec.h
     DockerEventTracker.h

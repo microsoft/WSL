@@ -121,7 +121,7 @@ before acquiring that lock, and `Validate` completes without acquiring it.
 
 Observation requirements are action-specific. `Create` and `Up` collect project
 containers, networks, labeled volumes, and referenced volumes. `Start`, `Attach`,
-`Stop`, and `Remove` observe only containers; they do not list or
+`Stop`, `Kill`, and `Remove` observe only containers; they do not list or
 inspect networks or volumes, including volumes mounted by those containers.
 `Remove` deletes stopped containers and performs no network or volume cleanup.
 

@@ -15,6 +15,9 @@ add_library(wsltests SHARED ${SOURCES} ${HEADERS})
 target_sources(wsltests PRIVATE
     HcsVirtualMachineBackendTests.cpp
     ${CMAKE_SOURCE_DIR}/src/windows/wslcsession/ComposeDiscovery.cpp
+    ${CMAKE_SOURCE_DIR}/src/windows/wslcsession/ComposeNormalizer.cpp
+    ${CMAKE_SOURCE_DIR}/src/windows/wslcsession/ComposePlanner.cpp
+    ${CMAKE_SOURCE_DIR}/src/windows/wslcsession/ComposeSpec.cpp
     ${CMAKE_SOURCE_DIR}/src/windows/service/exe/LxssHttpProxy.cpp)
 add_dependencies(wsltests initramfs)
 

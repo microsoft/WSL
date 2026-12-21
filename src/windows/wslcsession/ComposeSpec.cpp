@@ -509,6 +509,7 @@ namespace {
 
             return name;
         });
+        definition.HasExplicitName = !definition.Name.empty();
 
         const bool imageAssigned = ApplyValue(settings["image"], definition.Image, [&](const YAML::Node& node) {
             // An empty image is validated after merging, since a later document can still set the image or remove the service.
@@ -536,9 +537,13 @@ namespace {
 
         // A null command replaces the current one, restoring the image's default command.
         const auto command = settings["command"];
-        if (command && command.IsNull())
+        if (command)
         {
-            definition.Command.clear();
+            definition.HasExplicitCommand = !command.IsNull() && GetMergeMode(command) != ComposeMergeMode::Reset;
+            if (command.IsNull())
+            {
+                definition.Command.clear();
+            }
         }
 
         ApplyValue(command, definition.Command, [&](const YAML::Node& node) {
