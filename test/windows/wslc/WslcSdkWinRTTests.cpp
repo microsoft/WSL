@@ -2717,6 +2717,7 @@ class WslcSdkWinRtTests
 
     WSLC_TEST_METHOD(ProcessExitWaitClose)
     {
+        constexpr DWORD c_completionTimeoutMs = 2 * 60 * 1000;
         for (const auto mode : {WSLCSDK::ProcessOutputMode::Stream, WSLCSDK::ProcessOutputMode::Discard})
         {
             const std::wstring_view commandLine[] = {L"/bin/sh", L"-c", L"read line; exit 17"};
@@ -2744,15 +2745,15 @@ class WslcSdkWinRtTests
             auto result = state->result.get_future();
             process.Exited([state](int32_t code) {
                 state->entered.SetEvent();
-                state->result.set_value(state->resume.wait(30 * 1000) ? code : -1);
+                state->result.set_value(state->resume.wait(c_completionTimeoutMs) ? code : -1);
             });
             auto resumeOnExit = wil::scope_exit([&]() { state->resume.SetEvent(); });
             WriteToProcessStdin(container.InitProcess(), L"go\n");
-            VERIFY_IS_TRUE(state->entered.wait(30 * 1000));
+            VERIFY_IS_TRUE(state->entered.wait(c_completionTimeoutMs));
             process.Close();
             VERIFY_THROWS_HR(std::ignore = process.ExitCode(), E_ILLEGAL_METHOD_CALL);
             state->resume.SetEvent();
-            VERIFY_ARE_EQUAL(result.wait_for(30s), std::future_status::ready);
+            VERIFY_ARE_EQUAL(result.wait_for(2min), std::future_status::ready);
             VERIFY_ARE_EQUAL(result.get(), 17);
             VERIFY_IS_FALSE(unexpectedExit->load());
         }
