@@ -61,6 +61,10 @@ struct ComposeSpecDocument
 struct ComposeSpec
 {
     std::vector<ComposeContainerDefinition> Containers;
+
+    // Top-level 'name' property from the last document that declares one; empty when none do.
+    std::string DeclaredProjectName;
+
     std::string ProjectName;
 
     // Variable references in values are replaced using variables before documents merge.

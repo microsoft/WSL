@@ -335,7 +335,7 @@ int ContainerService::Attach(Terminal& terminal, Session& session, const std::st
     COMOutputHandle stdinLogs{};
     COMOutputHandle stdoutLogs{};
     COMOutputHandle stderrLogs{};
-    THROW_IF_FAILED(container->Attach(nullptr, &stdinLogs, &stdoutLogs, &stderrLogs));
+    THROW_IF_FAILED(container->Attach(TRUE, nullptr, &stdinLogs, &stdoutLogs, &stderrLogs));
 
     if (!stdoutLogs.Empty())
     {
@@ -754,7 +754,11 @@ std::vector<ContainerInformation> ContainerService::List(
         entry.Image = current.Image;
         entry.Command = current.Command == nullptr ? "" : current.Command;
         entry.Status = current.Status == nullptr ? "" : current.Status;
-        entry.Labels = current.Labels == nullptr ? "" : current.Labels;
+        for (ULONG i = 0; i < current.LabelsCount; ++i)
+        {
+            entry.Labels.emplace(current.Labels[i].Key, current.Labels[i].Value);
+        }
+
         entry.Networks = current.Networks == nullptr ? "" : current.Networks;
         entry.Mounts = current.Mounts == nullptr ? "" : current.Mounts;
         entry.LocalVolumes = current.LocalVolumes;
@@ -1069,20 +1073,26 @@ void ContainerService::CopyFromContainer(Session& session, const std::string& id
     THROW_IF_FAILED(container->DownloadArchive(srcPath.c_str(), followLink, ToCOMInputHandle(outputHandle)));
 }
 
-void ContainerService::Logs(Session& session, const std::string& id, bool follow, bool timestamps, bool details, LONGLONG since, LONGLONG until, ULONGLONG tail)
+void ContainerService::OpenLogs(Session& session, const std::string& id, const ContainerLogsOptions& options, COMOutputHandle& stdoutHandle, COMOutputHandle& stderrHandle)
 {
-    [[maybe_unused]] auto operation = session.BeginContainerOperation();
     wil::com_ptr<IWSLCContainer> container;
     THROW_IF_FAILED(session.Get()->OpenContainer(id.c_str(), &container));
 
+    WSLCLogsFlags flags = WSLCLogsFlagsNone;
+    WI_SetFlagIf(flags, WSLCLogsFlagsFollow, options.Follow);
+    WI_SetFlagIf(flags, WSLCLogsFlagsTimestamps, options.Timestamps);
+    WI_SetFlagIf(flags, WSLCLogsFlagsDetails, options.Details);
+
+    THROW_IF_FAILED(container->Logs(flags, &stdoutHandle, &stderrHandle, options.Since, options.Until, options.Tail));
+}
+
+void ContainerService::Logs(Session& session, const std::string& id, const ContainerLogsOptions& options)
+{
+    [[maybe_unused]] auto operation = session.BeginContainerOperation();
+
     COMOutputHandle stdoutHandle;
     COMOutputHandle stderrHandle;
-    WSLCLogsFlags flags = WSLCLogsFlagsNone;
-    WI_SetFlagIf(flags, WSLCLogsFlagsFollow, follow);
-    WI_SetFlagIf(flags, WSLCLogsFlagsTimestamps, timestamps);
-    WI_SetFlagIf(flags, WSLCLogsFlagsDetails, details);
-
-    THROW_IF_FAILED(container->Logs(flags, &stdoutHandle, &stderrHandle, since, until, tail));
+    OpenLogs(session, id, options, stdoutHandle, stderrHandle);
 
     // Container output is UTF-8.
     wsl::windows::common::ConsoleState console;

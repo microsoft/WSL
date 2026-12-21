@@ -18,7 +18,9 @@ Abstract:
 
 #include "InputChannel.h"
 #include "OutputChannel.h"
+#include "ComposeProgressCallback.h"
 #include "Terminal.h"
+#include "wslutil.h"
 
 using namespace wsl::windows::wslc;
 using namespace wsl::windows::wslc::cli;
@@ -242,6 +244,234 @@ class WSLCCLITerminalUnitTests
 
         VERIFY_ARE_EQUAL(std::wstring{L"output text\n"}, cap.outPipe.captured());
         VERIFY_ARE_EQUAL(std::wstring{L"info text\nwarn text\nerror text\n"}, cap.errPipe.captured());
+    }
+
+    TEST_METHOD(ComposeProgressCallback_StatusEventsAreNotRendered)
+    {
+        SplitCaptureTerminal cap;
+        auto callback = Microsoft::WRL::Make<services::ComposeProgressCallback>(cap.terminal, WSLCComposeActionStart);
+        VERIFY_IS_NOT_NULL(callback.Get());
+
+        WSLCComposeProgressEvent event{};
+        event.SequenceNumber = 1;
+        event.Status = WSLCComposeStatusExecuting;
+
+        VERIFY_SUCCEEDED(callback->OnProgress(&event));
+        VERIFY_ARE_EQUAL(std::wstring{}, cap.outPipe.captured());
+        VERIFY_ARE_EQUAL(std::wstring{}, cap.errPipe.captured());
+    }
+
+    TEST_METHOD(ComposeProgressCallback_ResourceProgressUsesInfoChannel)
+    {
+        SplitCaptureTerminal cap;
+        auto callback = Microsoft::WRL::Make<services::ComposeProgressCallback>(cap.terminal, WSLCComposeActionStop);
+        VERIFY_IS_NOT_NULL(callback.Get());
+
+        const WSLCComposeResourceProgressEvent progress{
+            .Operation = "stop",
+            .ResourceKey = "project-web-1",
+            .Current = 1,
+            .Total = 2,
+            .Unit = "container",
+        };
+        WSLCComposeProgressEvent event{};
+        event.SequenceNumber = 1;
+        event.Status = WSLCComposeStatusExecuting;
+        event.Progress = &progress;
+
+        VERIFY_SUCCEEDED(callback->OnProgress(&event));
+        VERIFY_ARE_EQUAL(std::wstring{}, cap.outPipe.captured());
+        VERIFY_ARE_EQUAL(std::wstring{L"Stopping Container project-web-1 (1/2)\n"}, cap.errPipe.captured());
+    }
+
+    TEST_METHOD(ComposeProgressCallback_StartProgressUsesInfoChannel)
+    {
+        SplitCaptureTerminal cap;
+        auto callback = Microsoft::WRL::Make<services::ComposeProgressCallback>(cap.terminal, WSLCComposeActionStart);
+        VERIFY_IS_NOT_NULL(callback.Get());
+
+        const WSLCComposeResourceProgressEvent progress{
+            .Operation = "start",
+            .ResourceKey = "project-web-1",
+            .Current = 1,
+            .Total = 2,
+            .Unit = "container",
+        };
+        WSLCComposeProgressEvent event{};
+        event.SequenceNumber = 1;
+        event.Status = WSLCComposeStatusExecuting;
+        event.Progress = &progress;
+
+        VERIFY_SUCCEEDED(callback->OnProgress(&event));
+        VERIFY_ARE_EQUAL(std::wstring{}, cap.outPipe.captured());
+        VERIFY_ARE_EQUAL(std::wstring{L"Starting Container project-web-1 (1/2)\n"}, cap.errPipe.captured());
+    }
+
+    TEST_METHOD(ComposeProgressCallback_NetworkAndImageProgressUseInfoChannel)
+    {
+        SplitCaptureTerminal cap;
+        auto callback = Microsoft::WRL::Make<services::ComposeProgressCallback>(cap.terminal, WSLCComposeActionUp);
+        VERIFY_IS_NOT_NULL(callback.Get());
+
+        WSLCComposeResourceProgressEvent progress{
+            .Operation = "create",
+            .ResourceKey = "project_default",
+            .Current = 1,
+            .Total = 1,
+            .Unit = "network",
+        };
+        WSLCComposeProgressEvent event{};
+        event.SequenceNumber = 1;
+        event.Status = WSLCComposeStatusExecuting;
+        event.Progress = &progress;
+
+        VERIFY_SUCCEEDED(callback->OnProgress(&event));
+
+        event.SequenceNumber = 2;
+        progress.Operation = "pull";
+        progress.ResourceKey = "python:3.12-alpine";
+        progress.Unit = "image";
+        VERIFY_SUCCEEDED(callback->OnProgress(&event));
+
+        VERIFY_ARE_EQUAL(std::wstring{}, cap.outPipe.captured());
+        VERIFY_ARE_EQUAL(
+            std::wstring{L"Creating Network project_default (1/1)\nPulling Image python:3.12-alpine (1/1)\n"}, cap.errPipe.captured());
+    }
+
+    TEST_METHOD(ComposeProgressCallback_RemoveWithoutStoppedContainersUsesInfoChannel)
+    {
+        SplitCaptureTerminal cap;
+        auto callback = Microsoft::WRL::Make<services::ComposeProgressCallback>(cap.terminal, WSLCComposeActionRemove);
+        VERIFY_IS_NOT_NULL(callback.Get());
+
+        WSLCComposeProgressEvent event{};
+        event.SequenceNumber = 1;
+        event.Status = WSLCComposeStatusSucceeded;
+
+        VERIFY_SUCCEEDED(callback->OnProgress(&event));
+        VERIFY_ARE_EQUAL(std::wstring{}, cap.outPipe.captured());
+        VERIFY_ARE_EQUAL(std::wstring{L"No stopped containers\n"}, cap.errPipe.captured());
+    }
+
+    TEST_METHOD(ComposeProgressCallback_RemoveProgressSuppressesNoStoppedContainers)
+    {
+        SplitCaptureTerminal cap;
+        auto callback = Microsoft::WRL::Make<services::ComposeProgressCallback>(cap.terminal, WSLCComposeActionRemove);
+        VERIFY_IS_NOT_NULL(callback.Get());
+
+        const WSLCComposeResourceProgressEvent progress{
+            .Operation = "remove",
+            .ResourceKey = "project-web-1",
+            .Current = 1,
+            .Total = 1,
+            .Unit = "container",
+        };
+        WSLCComposeProgressEvent event{};
+        event.SequenceNumber = 1;
+        event.Status = WSLCComposeStatusExecuting;
+        event.Progress = &progress;
+        VERIFY_SUCCEEDED(callback->OnProgress(&event));
+
+        event.SequenceNumber = 2;
+        event.Status = WSLCComposeStatusSucceeded;
+        event.Progress = nullptr;
+        VERIFY_SUCCEEDED(callback->OnProgress(&event));
+
+        VERIFY_ARE_EQUAL(std::wstring{}, cap.outPipe.captured());
+        VERIFY_ARE_EQUAL(std::wstring{L"Removing Container project-web-1 (1/1)\n"}, cap.errPipe.captured());
+    }
+
+    TEST_METHOD(ComposeProgressCallback_DiagnosticSeveritiesUseErrorChannel)
+    {
+        SplitCaptureTerminal cap;
+        auto callback = Microsoft::WRL::Make<services::ComposeProgressCallback>(cap.terminal, WSLCComposeActionValidate);
+        VERIFY_IS_NOT_NULL(callback.Get());
+
+        WSLCComposeDiagnosticEvent diagnostic{};
+        diagnostic.Code = "diagnostic";
+        WSLCComposeProgressEvent event{};
+        event.Status = WSLCComposeStatusValidating;
+        event.Diagnostic = &diagnostic;
+        for (const auto severity : {WSLCComposeDiagnosticSeverityInfo, WSLCComposeDiagnosticSeverityWarning, WSLCComposeDiagnosticSeverityError})
+        {
+            ++event.SequenceNumber;
+            diagnostic.Severity = severity;
+            VERIFY_SUCCEEDED(callback->OnProgress(&event));
+        }
+
+        VERIFY_ARE_EQUAL(std::wstring{}, cap.outPipe.captured());
+        VERIFY_ARE_EQUAL(std::wstring{L"diagnostic\ndiagnostic\ndiagnostic\n"}, cap.errPipe.captured());
+    }
+
+    TEST_METHOD(ComposeProgressCallback_CombinedNotificationRendersAllDetails)
+    {
+        SplitCaptureTerminal cap;
+        auto callback = Microsoft::WRL::Make<services::ComposeProgressCallback>(cap.terminal, WSLCComposeActionRemove);
+        VERIFY_IS_NOT_NULL(callback.Get());
+
+        const WSLCComposeResourceProgressEvent progress{
+            .Operation = "remove",
+            .ResourceKey = "project-web-1",
+            .Current = 1,
+            .Total = 1,
+            .Unit = "container",
+        };
+        const WSLCComposeDiagnosticEvent diagnostic{
+            .Severity = WSLCComposeDiagnosticSeverityInfo,
+            .Code = "diagnostic",
+        };
+        const WSLCComposeProgressEvent event{
+            .SequenceNumber = 1,
+            .Status = WSLCComposeStatusSucceeded,
+            .Progress = &progress,
+            .Diagnostic = &diagnostic,
+        };
+
+        VERIFY_SUCCEEDED(callback->OnProgress(&event));
+        VERIFY_ARE_EQUAL(std::wstring{}, cap.outPipe.captured());
+        VERIFY_ARE_EQUAL(std::wstring{L"Removing Container project-web-1 (1/1)\ndiagnostic\n"}, cap.errPipe.captured());
+    }
+
+    TEST_METHOD(ComposeProgressCallback_StreamsReadyBorrowsPipeHandle)
+    {
+        SplitCaptureTerminal cap;
+        auto callback = Microsoft::WRL::Make<services::ComposeProgressCallback>(cap.terminal, WSLCComposeActionAttach);
+        VERIFY_IS_NOT_NULL(callback.Get());
+
+        auto [readPipe, writePipe] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+        writePipe.reset();
+
+        WSLCComposeStreams streams{};
+        streams.Stdout.Type = WSLCHandleTypePipe;
+        streams.Stdout.Handle.Pipe = readPipe.get();
+
+        VERIFY_SUCCEEDED(callback->OnStreamsReady(&streams));
+        VERIFY_ARE_EQUAL(static_cast<DWORD>(FILE_TYPE_PIPE), GetFileType(readPipe.get()));
+    }
+
+    TEST_METHOD(ComposeProgressCallback_StreamsReadyBorrowsSocketHandle)
+    {
+        SplitCaptureTerminal cap;
+        auto callback = Microsoft::WRL::Make<services::ComposeProgressCallback>(cap.terminal, WSLCComposeActionAttach);
+        VERIFY_IS_NOT_NULL(callback.Get());
+
+        WSADATA wsaData{};
+        THROW_IF_WIN32_ERROR(WSAStartup(MAKEWORD(2, 2), &wsaData));
+        auto cleanup = wil::scope_exit([]() { WSACleanup(); });
+
+        auto [peer, stream] = MakeSocketPair();
+        VERIFY_ARE_EQUAL(0, shutdown(peer.get(), SD_SEND));
+
+        WSLCComposeStreams streams{};
+        streams.Stdout.Type = WSLCHandleTypeSocket;
+        streams.Stdout.Handle.Socket = reinterpret_cast<HANDLE>(stream.get());
+
+        VERIFY_SUCCEEDED(callback->OnStreamsReady(&streams));
+
+        int socketType{};
+        int socketTypeSize = sizeof(socketType);
+        VERIFY_ARE_EQUAL(0, getsockopt(stream.get(), SOL_SOCKET, SO_TYPE, reinterpret_cast<char*>(&socketType), &socketTypeSize));
+        callback.Reset();
     }
 
     TEST_METHOD(Terminal_SetNoColorTogglesIsNoColor)

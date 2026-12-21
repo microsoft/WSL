@@ -9,6 +9,7 @@ set(SOURCES
 
     # Session and container implementation
     ComposeCancellation.cpp
+    ComposeDiscovery.cpp
     ComposeEnvironment.cpp
     ComposeNormalizer.cpp
     ComposeReconciler.cpp
@@ -42,6 +43,7 @@ set(SOURCES
 
 set(HEADERS
     ComposeCancellation.h
+    ComposeDiscovery.h
     ComposeEnvironment.h
     ComposeNormalizer.h
     ComposeReconciler.h

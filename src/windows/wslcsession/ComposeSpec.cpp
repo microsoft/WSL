@@ -15,6 +15,9 @@ Abstract:
 #include "precomp.h"
 #include "ComposeSpec.h"
 #include <yaml-cpp/yaml.h>
+#include <charconv>
+#include <cmath>
+#include <regex>
 
 using wsl::shared::Localization;
 
@@ -25,6 +28,159 @@ namespace {
     [[noreturn]] void ThrowInvalidComposeFile(std::wstring_view message)
     {
         THROW_HR_WITH_USER_ERROR(E_INVALIDARG, message);
+    }
+
+    enum class ComposeMergeMode
+    {
+        Merge,
+        Override,
+        Reset,
+    };
+
+    ComposeMergeMode GetMergeMode(const YAML::Node& node)
+    {
+        const auto& tag = node.Tag();
+        if (tag == "!reset")
+        {
+            return ComposeMergeMode::Reset;
+        }
+
+        if (tag == "!override")
+        {
+            return ComposeMergeMode::Override;
+        }
+
+        return ComposeMergeMode::Merge;
+    }
+
+    bool IsDigit(char value)
+    {
+        return value >= '0' && value <= '9';
+    }
+
+    // Each '_' must sit between two digits.
+    bool HasValidDigitSeparators(std::string_view value)
+    {
+        for (size_t i = 0; i < value.size(); ++i)
+        {
+            if (value[i] == '_' && (i == 0 || i + 1 == value.size() || !IsDigit(value[i - 1]) || !IsDigit(value[i + 1])))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // Integer literal with an optional sign and 0x, 0o, 0b, or leading-0 octal prefix that fits in [-2^63, 2^64).
+    bool IsInteger(std::string_view value)
+    {
+        bool negative = false;
+        if (!value.empty() && (value.front() == '+' || value.front() == '-'))
+        {
+            negative = value.front() == '-';
+            value.remove_prefix(1);
+        }
+
+        int base = 10;
+        if (value.size() >= 3 && value[0] == '0')
+        {
+            switch (value[1])
+            {
+            case 'x':
+            case 'X':
+                base = 16;
+                break;
+            case 'o':
+            case 'O':
+                base = 8;
+                break;
+            case 'b':
+            case 'B':
+                base = 2;
+                break;
+            }
+        }
+
+        if (base != 10)
+        {
+            value.remove_prefix(2);
+        }
+        else if (value.starts_with('0'))
+        {
+            base = 8;
+        }
+
+        uint64_t magnitude{};
+        const auto end = value.data() + value.size();
+        const auto [next, error] = std::from_chars(value.data(), end, magnitude, base);
+        if (error != std::errc{} || next != end)
+        {
+            return false;
+        }
+
+        return !negative || magnitude <= (uint64_t{1} << 63);
+    }
+
+    // Overflowing floats resolve to strings; underflowing floats are still floats.
+    bool IsFloat(const std::string& value, const std::regex& syntax)
+    {
+        return std::regex_match(value, syntax) && !std::isinf(std::strtod(value.c_str(), nullptr));
+    }
+
+    // Plain scalars that the Compose reference parser (go-yaml v3) resolves to null, boolean, integer, or float.
+    bool IsNonStringPlainScalar(std::string_view value)
+    {
+        static constexpr std::array<std::string_view, 22> c_reserved{
+            "~",    "null", "Null", "NULL", "true", "True",  "TRUE",  "false", "False", "FALSE", ".nan",
+            ".NaN", ".NAN", ".inf", ".Inf", ".INF", "+.inf", "+.Inf", "+.INF", "-.inf", "-.Inf", "-.INF"};
+
+        if (value.empty() || std::ranges::find(c_reserved, value) != c_reserved.end())
+        {
+            return true;
+        }
+
+        const auto first = value.front();
+        if (first == '.')
+        {
+            if (!HasValidDigitSeparators(value))
+            {
+                return false;
+            }
+
+            static const std::regex c_fraction{R"(\.[0-9]+([eE][-+]?[0-9]+)?)"};
+            std::string fraction{value};
+            std::erase(fraction, '_');
+            return IsFloat(fraction, c_fraction);
+        }
+
+        if (first != '+' && first != '-' && !IsDigit(first))
+        {
+            return false;
+        }
+
+        // Separators are discarded without placement checks when the scalar starts with a sign or digit.
+        static const std::regex c_float{R"([-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?)"};
+        std::string number{value};
+        std::erase(number, '_');
+        return IsInteger(number) || IsFloat(number, c_float);
+    }
+
+    // True for quoted, block, or !!str-tagged scalars, and for plain scalars that do not resolve to another type.
+    bool IsStringScalar(const YAML::Node& node)
+    {
+        if (!node.IsScalar())
+        {
+            return false;
+        }
+
+        const auto& tag = node.Tag();
+        if (tag == "!" || tag == "tag:yaml.org,2002:str")
+        {
+            return true;
+        }
+
+        return tag == "?" && !IsNonStringPlainScalar(node.Scalar());
     }
 
     std::vector<std::string> ParseComposeStringList(
@@ -105,7 +261,18 @@ namespace {
         result.reserve(node.size());
         for (const auto& entry : node)
         {
-            if (!entry.first.IsScalar() || (!entry.second.IsScalar() && !entry.second.IsNull()))
+            if (!entry.first.IsScalar())
+            {
+                ThrowInvalidComposeFile(Localization::MessageWslcComposeEnvironmentScalarsExpected(path.wstring(), serviceName));
+            }
+
+            // ApplyEnvironment removes variables tagged !reset.
+            if (GetMergeMode(entry.second) == ComposeMergeMode::Reset)
+            {
+                continue;
+            }
+
+            if (!entry.second.IsScalar() && !entry.second.IsNull())
             {
                 ThrowInvalidComposeFile(Localization::MessageWslcComposeEnvironmentScalarsExpected(path.wstring(), serviceName));
             }
@@ -204,38 +371,16 @@ namespace {
         };
     }
 
-    enum class ComposeMergeMode
-    {
-        Merge,
-        Override,
-        Reset,
-    };
-
-    ComposeMergeMode GetMergeMode(const YAML::Node& node)
-    {
-        const auto& tag = node.Tag();
-        if (tag == "!reset")
-        {
-            return ComposeMergeMode::Reset;
-        }
-
-        if (tag == "!override")
-        {
-            return ComposeMergeMode::Override;
-        }
-
-        return ComposeMergeMode::Merge;
-    }
-
-    // A service accumulated across documents, with the document that first defined it for error reporting.
+    // A service accumulated across documents. ImageSourcePath identifies the document that last assigned the image,
+    // or the document that defined the service if none did, so a missing image is reported against it.
     struct ComposeServiceState
     {
-        std::filesystem::path SourcePath;
+        std::filesystem::path ImageSourcePath;
         ComposeContainerDefinition Definition;
     };
 
-    constexpr std::array<std::string_view, 8> c_supportedServiceProperties{
-        "name", "container_name", "image", "environment", "working_dir", "command", "volumes", "ports"};
+    constexpr std::array<std::string_view, 7> c_supportedServiceProperties{
+        "container_name", "image", "environment", "working_dir", "command", "volumes", "ports"};
 
     std::string_view EnvironmentKey(std::string_view entry)
     {
@@ -282,20 +427,33 @@ namespace {
         return result;
     }
 
-    // Replaces the target value, or clears it when the node is tagged !reset.
+    // Replaces the target value, or clears it when the node is tagged !reset. A null value keeps the current value.
+    // Returns true if the target was assigned.
     template <typename T, typename TParse>
-    void ApplyValue(const YAML::Node& node, T& target, TParse&& parse)
+    bool ApplyValue(const YAML::Node& node, T& target, TParse&& parse)
     {
         if (!node)
         {
-            return;
+            return false;
         }
 
-        target = GetMergeMode(node) == ComposeMergeMode::Reset ? T{} : parse(node);
+        if (GetMergeMode(node) == ComposeMergeMode::Reset)
+        {
+            target = T{};
+            return true;
+        }
+
+        if (node.IsNull())
+        {
+            return false;
+        }
+
+        target = parse(node);
+        return true;
     }
 
     // Adds parsed entries to the target list, replacing any existing entry with the same key.
-    // A !override tag clears the list first; a !reset tag only clears it.
+    // A !override tag clears the list first; a !reset tag only clears it. A null value adds no entries.
     template <typename T, typename TParse, typename TKey>
     void ApplyList(const YAML::Node& node, std::vector<T>& target, TParse&& parse, TKey&& key)
     {
@@ -310,7 +468,7 @@ namespace {
             target.clear();
         }
 
-        if (mode == ComposeMergeMode::Reset)
+        if (mode == ComposeMergeMode::Reset || node.IsNull())
         {
             return;
         }
@@ -328,14 +486,46 @@ namespace {
         }
     }
 
+    // Merges environment entries by name and removes variables tagged !reset.
+    void ApplyEnvironment(
+        const std::filesystem::path& path,
+        const std::string& serviceName,
+        const YAML::Node& node,
+        const ComposeVariables& variables,
+        std::vector<std::string>& target)
+    {
+        ApplyList(
+            node,
+            target,
+            [&](const YAML::Node& environment) { return ParseComposeEnvironment(path, serviceName, environment, variables); },
+            [](const std::string& entry) { return EnvironmentKey(entry); });
+
+        if (!node || !node.IsMap() || GetMergeMode(node) == ComposeMergeMode::Reset)
+        {
+            return;
+        }
+
+        for (const auto& entry : node)
+        {
+            if (GetMergeMode(entry.second) != ComposeMergeMode::Reset)
+            {
+                continue;
+            }
+
+            const auto name = entry.first.as<std::string>();
+            std::erase_if(target, [&](const std::string& value) { return EnvironmentKey(value) == name; });
+        }
+    }
+
     void ApplyComposeService(
         const std::filesystem::path& path,
         const std::filesystem::path& baseDirectory,
         const std::string& serviceName,
         const YAML::Node& settings,
         const ComposeVariables& variables,
-        ComposeContainerDefinition& definition)
+        ComposeServiceState& state)
     {
+        auto& definition = state.Definition;
         for (const auto& setting : settings)
         {
             const auto key = setting.first.as<std::string>();
@@ -345,7 +535,7 @@ namespace {
             }
         }
 
-        ApplyValue(settings["name"] ? settings["name"] : settings["container_name"], definition.Name, [&](const YAML::Node& node) {
+        ApplyValue(settings["container_name"], definition.Name, [&](const YAML::Node& node) {
             auto name = node.as<std::string>();
             if (name.empty())
             {
@@ -355,20 +545,20 @@ namespace {
             return name;
         });
 
-        ApplyValue(settings["image"], definition.Image, [&](const YAML::Node& node) {
+        const bool imageAssigned = ApplyValue(settings["image"], definition.Image, [&](const YAML::Node& node) {
+            // An empty image is validated after merging, since a later document can still set the image or remove the service.
             if (!node.IsScalar())
             {
                 ThrowInvalidComposeFile(Localization::MessageWslcComposeServiceImageRequired(path.wstring(), serviceName));
             }
 
-            auto image = node.as<std::string>();
-            if (image.empty())
-            {
-                ThrowInvalidComposeFile(Localization::MessageWslcComposeServiceImageEmpty(path.wstring(), serviceName));
-            }
-
-            return image;
+            return node.as<std::string>();
         });
+
+        if (imageAssigned)
+        {
+            state.ImageSourcePath = path;
+        }
 
         ApplyValue(settings["working_dir"], definition.WorkingDirectory, [&](const YAML::Node& node) {
             if (!node.IsScalar() || !node.Scalar().starts_with('/'))
@@ -379,7 +569,14 @@ namespace {
             return node.as<std::string>();
         });
 
-        ApplyValue(settings["command"], definition.Command, [&](const YAML::Node& node) {
+        // A null command replaces the current one, restoring the image's default command.
+        const auto command = settings["command"];
+        if (command && command.IsNull())
+        {
+            definition.Command.clear();
+        }
+
+        ApplyValue(command, definition.Command, [&](const YAML::Node& node) {
             if (node.IsScalar())
             {
                 // TODO: Implement proper parsing
@@ -389,11 +586,7 @@ namespace {
             return ParseComposeStringList(path, serviceName, node, "command");
         });
 
-        ApplyList(
-            settings["environment"],
-            definition.Environment,
-            [&](const YAML::Node& node) { return ParseComposeEnvironment(path, serviceName, node, variables); },
-            [](const std::string& entry) { return EnvironmentKey(entry); });
+        ApplyEnvironment(path, serviceName, settings["environment"], variables, definition.Environment);
 
         ApplyList(
             settings["volumes"],
@@ -433,10 +626,21 @@ namespace {
         }
     }
 
-    void ParseComposeDocument(const ComposeSpecDocument& document, const ComposeVariables& variables, std::vector<ComposeServiceState>& services)
+    void ParseComposeDocument(
+        const ComposeSpecDocument& document,
+        const YAML::Node& root,
+        const ComposeVariables& variables,
+        std::vector<ComposeServiceState>& services,
+        std::string& declaredProjectName)
     {
         const auto& path = document.SourcePath;
-        const auto root = YAML::Load(document.Content);
+
+        // A document without content, such as one containing only comments, does not change the project.
+        if (root.IsNull())
+        {
+            return;
+        }
+
         InterpolateNode(root, variables, path);
         if (!root.IsMap())
         {
@@ -462,6 +666,17 @@ namespace {
                 continue;
             }
 
+            if (key == "name")
+            {
+                if (!IsStringScalar(property.second))
+                {
+                    ThrowInvalidComposeFile(Localization::MessageWslcComposeNameStringExpected(path.wstring()));
+                }
+
+                declaredProjectName = property.second.Scalar();
+                continue;
+            }
+
             if (key != "services")
             {
                 ThrowInvalidComposeFile(Localization::MessageWslcComposePropertyUnsupported(path.wstring(), key));
@@ -470,6 +685,23 @@ namespace {
 
         const auto servicesNode = root["services"];
         if (!servicesNode)
+        {
+            return;
+        }
+
+        const auto servicesMode = GetMergeMode(servicesNode);
+        if (servicesMode != ComposeMergeMode::Merge)
+        {
+            services.clear();
+        }
+
+        if (servicesMode == ComposeMergeMode::Reset)
+        {
+            return;
+        }
+
+        // A null value keeps the inherited services.
+        if (servicesNode.IsNull() && !services.empty())
         {
             return;
         }
@@ -502,6 +734,12 @@ namespace {
                 continue;
             }
 
+            // A null value keeps the inherited service.
+            if (service.second.IsNull() && existing != services.end())
+            {
+                continue;
+            }
+
             if (!service.second.IsMap())
             {
                 ThrowInvalidComposeFile(Localization::MessageWslcComposeServiceMapExpected(path.wstring()));
@@ -509,10 +747,11 @@ namespace {
 
             if (existing == services.end())
             {
-                existing = services.insert(services.end(), ComposeServiceState{.SourcePath = path, .Definition = {.ServiceName = serviceName}});
+                existing = services.insert(
+                    services.end(), ComposeServiceState{.ImageSourcePath = path, .Definition = {.ServiceName = serviceName}});
             }
 
-            ApplyComposeService(path, document.BaseDirectory, serviceName, service.second, variables, existing->Definition);
+            ApplyComposeService(path, document.BaseDirectory, serviceName, service.second, variables, *existing);
         }
     }
 
@@ -524,11 +763,26 @@ ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents
 
     // Documents merge in order: later documents override scalars, merge environment and volumes by key, and append ports.
     std::vector<ComposeServiceState> services;
+
+    // A later document's top-level name replaces an earlier one.
+    std::string declaredProjectName;
+
+    // An empty project is reported against the document that removed the last service, or the first document if none was defined.
+    std::filesystem::path emptyServicesSourcePath = documents.front().SourcePath;
     for (const auto& document : documents)
     {
         try
         {
-            ParseComposeDocument(document, variables, services);
+            // YAML documents separated by '---' within one file merge in order, like separate files.
+            for (const auto& root : YAML::LoadAll(document.Content))
+            {
+                const bool hadServices = !services.empty();
+                ParseComposeDocument(document, root, variables, services, declaredProjectName);
+                if (hadServices && services.empty())
+                {
+                    emptyServicesSourcePath = document.SourcePath;
+                }
+            }
         }
         catch (const YAML::Exception& exception)
         {
@@ -539,17 +793,18 @@ ComposeSpec ComposeSpec::Parse(const std::vector<ComposeSpecDocument>& documents
 
     if (services.empty())
     {
-        ThrowInvalidComposeFile(Localization::MessageWslcComposeServicesMapExpected(documents.front().SourcePath.wstring()));
+        ThrowInvalidComposeFile(Localization::MessageWslcComposeServicesMapExpected(emptyServicesSourcePath.wstring()));
     }
 
     ComposeSpec spec;
+    spec.DeclaredProjectName = std::move(declaredProjectName);
     spec.Containers.reserve(services.size());
     for (auto& service : services)
     {
         if (service.Definition.Image.empty())
         {
-            ThrowInvalidComposeFile(
-                Localization::MessageWslcComposeServiceImageRequired(service.SourcePath.wstring(), service.Definition.ServiceName));
+            ThrowInvalidComposeFile(Localization::MessageWslcComposeServiceImageRequired(
+                service.ImageSourcePath.wstring(), service.Definition.ServiceName));
         }
 
         spec.Containers.emplace_back(std::move(service.Definition));

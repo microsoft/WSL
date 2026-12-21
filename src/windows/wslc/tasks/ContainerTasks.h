@@ -13,11 +13,18 @@ Abstract:
 --*/
 #pragma once
 #include "CLIExecutionContext.h"
+#include "ContainerModel.h"
 #include "Task.h"
 
 using wsl::windows::wslc::execution::CLIExecutionContext;
 
 namespace wsl::windows::wslc::task {
+
+// Builds the list representation of a container shared by table and json output.
+wsl::windows::wslc::models::ContainerOutputInformation ToContainerOutput(
+    const wsl::windows::wslc::models::ContainerInformation& container, bool truncate, wsl::windows::wslc::models::FormatType format);
+
+wsl::windows::wslc::models::ContainerLogsOptions GetLogsOptions(CLIExecutionContext& context);
 
 struct AttachContainer : public Task
 {

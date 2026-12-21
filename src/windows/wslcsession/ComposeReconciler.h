@@ -3,6 +3,7 @@
 #pragma once
 
 #include "ComposeCancellation.h"
+#include "ComposeDiscovery.h"
 #include "ComposeSpec.h"
 #include "ExecutionContext.h"
 #include "wslc.h"
@@ -19,6 +20,7 @@ class WSLCContainer;
 struct ComposeExecutionResult
 {
     std::vector<WSLCContainerEntry> AffectedContainers;
+    std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> Containers;
 };
 
 // Invoked before resource work; Current identifies the resource's ordinal within its operation group.
@@ -64,10 +66,22 @@ private:
     static void Start(const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers, const ComposeCancellation& cancellation, const ComposeProgressReporter& progressReporter);
     static void Stop(
         const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
-        ULONG timeout,
+        LONG timeout,
         const ComposeCancellation& cancellation,
         const ComposeProgressReporter& progressReporter,
         std::optional<wsl::windows::common::Error>& primaryError);
+    static std::vector<WSLCContainerEntry> Remove(
+        const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
+        const ComposeCancellation& cancellation,
+        const ComposeProgressReporter& progressReporter);
+    // Returns the running containers that were signaled.
+    static std::vector<Microsoft::WRL::ComPtr<WSLCContainer>> Kill(
+        const std::vector<Microsoft::WRL::ComPtr<WSLCContainer>>& containers,
+        WSLCSignal signal,
+        const ComposeCancellation& cancellation,
+        const ComposeProgressReporter& progressReporter,
+        std::optional<wsl::windows::common::Error>& primaryError);
+
     WSLCSession& m_session;
     std::mutex m_projectLocksLock;
     std::unordered_map<std::string, std::shared_ptr<ProjectLock>> m_projectLocks;

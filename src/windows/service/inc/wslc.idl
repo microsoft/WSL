@@ -392,9 +392,10 @@ typedef struct _WSLCContainerEntry
     // by the caller. Any of them may be null when the container reports no value.
     [string] LPSTR Command;
     [string] LPSTR Status;
-    [string] LPSTR Labels;
     [string] LPSTR Networks;
     [string] LPSTR Mounts;
+    [unique, size_is(LabelsCount)] WSLCLabelInformation* Labels;
+    ULONG LabelsCount;
     WSLCContainerId Id;
     LONGLONG StateChangedAt;
     LONGLONG CreatedAt;
@@ -581,7 +582,8 @@ typedef struct _WSLCSessionSettings {
 ]
 interface IWSLCContainer : IUnknown
 {
-    HRESULT Attach([in, unique] LPCSTR DetachKeys, [out] WSLCHandle* StdIn, [out] WSLCHandle* StdOut, [out] WSLCHandle* StdErr);
+    // When AttachStdin is false, StdIn is empty and TTY output is returned in StdOut.
+    HRESULT Attach([in] BOOL AttachStdin, [in, unique] LPCSTR DetachKeys, [out] WSLCHandle* StdIn, [out] WSLCHandle* StdOut, [out] WSLCHandle* StdErr);
     HRESULT Stop([in] WSLCSignal Signal, [in] LONG TimeoutSeconds);
     HRESULT Start([in] WSLCContainerStartFlags Flags, [in, unique] const WSLCProcessStartOptions* StartOptions, [in, unique] IWarningCallback* WarningCallback);
     HRESULT Delete([in] WSLCDeleteFlags Flags);
@@ -618,6 +620,8 @@ typedef enum _WSLCComposeAction
     WSLCComposeActionStart,
     WSLCComposeActionAttach,
     WSLCComposeActionStop,
+    WSLCComposeActionRemove,
+    WSLCComposeActionKill,
 } WSLCComposeAction;
 
 typedef enum _WSLCComposeProjectType
@@ -661,7 +665,7 @@ typedef struct _WSLCComposeDocumentCollection
 
 typedef struct _WSLCComposeProject
 {
-    // Documents supports every action; ProjectKey supports Start, Attach, and Stop.
+    // Documents supports every action; ProjectKey supports Start, Attach, Stop, Remove, and Kill.
     // ProjectKey is the exact normalized project name within the owning WSLC session.
     WSLCComposeProjectType Type;
 
@@ -680,16 +684,25 @@ typedef enum _WSLCComposeActionOptionsType
 {
     WSLCComposeActionOptionsTypeNone,
     WSLCComposeActionOptionsTypeStop,
+    WSLCComposeActionOptionsTypeKill,
 } WSLCComposeActionOptionsType;
 
 typedef struct _WSLCComposeStopOptions
 {
-    ULONG TimeoutSeconds;
+    // WSLC_STOP_TIMEOUT_DEFAULT uses each container's configured stop timeout.
+    LONG TimeoutSeconds;
+    // An interrupted Up can have a resolved project key with no containers to stop.
+    BOOL AllowEmptyProject;
 } WSLCComposeStopOptions;
+
+typedef struct _WSLCComposeKillOptions
+{
+    WSLCSignal Signal;
+} WSLCComposeKillOptions;
 
 typedef struct _WSLCComposeActionOptions
 {
-    // Stop requires the Stop variant; every other action requires None.
+    // Stop and Kill require their matching variant; every other action requires None.
     WSLCComposeActionOptionsType Type;
 
     [switch_type(WSLCComposeActionOptionsType), switch_is(Type)]
@@ -699,6 +712,8 @@ typedef struct _WSLCComposeActionOptions
         ULONG Reserved;
         [case(WSLCComposeActionOptionsTypeStop)]
         WSLCComposeStopOptions Stop;
+        [case(WSLCComposeActionOptionsTypeKill)]
+        WSLCComposeKillOptions Kill;
         [default];
     } Value;
 } WSLCComposeActionOptions;
@@ -719,6 +734,15 @@ typedef enum _WSLCComposeStatus
     WSLCComposeStatusCancelled,
 } WSLCComposeStatus;
 
+typedef enum _WSLCComposeDiagnosticSeverity
+{
+    WSLCComposeDiagnosticSeverityInfo,
+    WSLCComposeDiagnosticSeverityWarning,
+    WSLCComposeDiagnosticSeverityError,
+} WSLCComposeDiagnosticSeverity;
+
+cpp_quote("#define WSLC_COMPOSE_DIAGNOSTIC_OPERATION_FAILED \"operation_failed\"")
+
 typedef struct _WSLCComposeResourceProgressEvent
 {
     [string] LPCSTR Operation;
@@ -729,6 +753,18 @@ typedef struct _WSLCComposeResourceProgressEvent
     [unique, string] LPCSTR Unit;
 } WSLCComposeResourceProgressEvent;
 
+typedef struct _WSLCComposeDiagnosticEvent
+{
+    WSLCComposeDiagnosticSeverity Severity;
+    [string] LPCSTR Code;
+    // operation_failed arguments contain the HRESULT in hexadecimal and the optional localized failure message.
+    WSLCStringArray Arguments;
+    [unique, string] LPCWSTR PropertyPath;
+    [unique, string] LPCWSTR SourcePath;
+    ULONG Line;
+    ULONG Column;
+} WSLCComposeDiagnosticEvent;
+
 typedef struct _WSLCComposeProgressEvent
 {
     ULONGLONG SequenceNumber;
@@ -736,7 +772,16 @@ typedef struct _WSLCComposeProgressEvent
     WSLCComposeStatus Status;
     // Present for granular progress where applicable.
     [unique] const WSLCComposeResourceProgressEvent* Progress;
+    [unique] const WSLCComposeDiagnosticEvent* Diagnostic;
 } WSLCComposeProgressEvent;
+
+typedef struct _WSLCComposeStreams
+{
+    BOOL Tty;
+    WSLCHandle Stdin;
+    WSLCHandle Stdout;
+    WSLCHandle Stderr;
+} WSLCComposeStreams;
 
 [
     uuid(308809E7-2EB6-4A48-99D9-C959054FDDA9),
@@ -749,6 +794,9 @@ interface IComposeProgressCallback : IUnknown
     // Event data is borrowed for this call. Return promptly; resource callbacks can hold the project lock.
     // Observer failures are logged and do not change the operation outcome. Cancellation uses the caller's event.
     HRESULT OnProgress([in] const WSLCComposeProgressEvent* Event);
+    // Up and Attach deliver one stream set per running container after reconciliation releases the project lock.
+    // Handles are borrowed for this call; retain owned duplicates and return promptly. Relay after operation completion.
+    HRESULT OnStreamsReady([in] const WSLCComposeStreams* Streams);
 }
 
 typedef enum _WSLCComposeOperationStatus
@@ -771,6 +819,23 @@ typedef struct _WSLCComposeOperationResult
     [unique, size_is(AffectedContainersCount)] WSLCContainerEntry* AffectedContainers;
     ULONG AffectedContainersCount;
 } WSLCComposeOperationResult;
+
+typedef enum _WSLCListComposeProjectsFlags
+{
+    WSLCListComposeProjectsFlagsNone = 0,
+    WSLCListComposeProjectsFlagsAll = 0x1,
+} WSLCListComposeProjectsFlags;
+
+cpp_quote("#define WSLCListComposeProjectsFlagsValid (WSLCListComposeProjectsFlagsAll)")
+
+typedef struct _WSLCComposeProjectSummary
+{
+    WSLCComposeProjectKey ProjectKey;
+    ULONG CreatedContainersCount;
+    ULONG RunningContainersCount;
+    ULONG ExitedContainersCount;
+    ULONG OtherContainersCount;
+} WSLCComposeProjectSummary;
 
 typedef struct _WSLCDeletedImageInformation
 {
@@ -1032,6 +1097,10 @@ interface IWSLCSession : IUnknown
         [in, unique] IComposeProgressCallback* ProgressCallback,
         [in, unique, system_handle(sh_event)] HANDLE CancelEvent,
         [out] WSLCComposeOperationResult* Result);
+    HRESULT ListComposeProjects(
+        [in] WSLCListComposeProjectsFlags Flags,
+        [out, size_is(, *Count)] WSLCComposeProjectSummary** Projects,
+        [out] ULONG* Count);
     // Used only for testing. Fails the next CreateNetwork after dockerd created the network, so the
     // rollback path can be exercised.
     HRESULT SetNetworkFaultsForTest([in] BOOL FailCreateInspect);

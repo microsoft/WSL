@@ -14264,7 +14264,9 @@ sys.exit(1 if queries else 0)
 
     TEST_METHOD(LineBasedReader)
     {
-        auto runTest = [](bool Crlf, const std::string& Data, const std::vector<std::string>& ExpectedLines) {
+        using Flags = wsl::windows::common::io::LineBasedReadFlags;
+
+        auto runTest = [](Flags LineFlags, const std::string& Data, const std::vector<std::string>& ExpectedLines) {
             auto [readPipe, writePipe] = wsl::windows::common::wslutil::OpenAnonymousPipe(16 * 1024, true, false);
 
             std::vector<std::string> lines;
@@ -14272,7 +14274,7 @@ sys.exit(1 if queries else 0)
 
             wsl::windows::common::io::MultiHandleWait io;
 
-            io.AddHandle(std::make_unique<wsl::windows::common::io::LineBasedReadHandle>(std::move(readPipe), std::move(onData), Crlf));
+            io.AddHandle(std::make_unique<wsl::windows::common::io::LineBasedReadHandle>(std::move(readPipe), std::move(onData), LineFlags));
 
             std::vector<char> buffer{Data.begin(), Data.end()};
             io.AddHandle(std::make_unique<wsl::windows::common::io::WriteHandle>(std::move(writePipe), buffer));
@@ -14313,17 +14315,22 @@ sys.exit(1 if queries else 0)
             }
         };
 
-        runTest(false, "foo\nbar", {"foo", "bar"});
-        runTest(false, "foo", {"foo"});
-        runTest(false, "\n", {});
-        runTest(false, "\n\n", {});
-        runTest(false, "\n\r\n", {"\r"});
-        runTest(false, "\n\nfoo\nbar", {"foo", "bar"});
-        runTest(false, "foo\r\nbar", {"foo\r", "bar"});
-        runTest(true, "foo\nbar", {"foo\nbar"});
-        runTest(true, "foo\r\nbar", {"foo", "bar"});
-        runTest(true, "foo\rbar\nbaz", {"foo\rbar\nbaz"});
-        runTest(true, "\r", {"\r"});
+        runTest(Flags::None, "foo\nbar", {"foo", "bar"});
+        runTest(Flags::None, "foo", {"foo"});
+        runTest(Flags::None, "\n", {});
+        runTest(Flags::None, "\n\n", {});
+        runTest(Flags::None, "\n\r\n", {"\r"});
+        runTest(Flags::None, "\n\nfoo\nbar", {"foo", "bar"});
+        runTest(Flags::None, "foo\r\nbar", {"foo\r", "bar"});
+        runTest(Flags::Crlf, "foo\nbar", {"foo\nbar"});
+        runTest(Flags::Crlf, "foo\r\nbar", {"foo", "bar"});
+        runTest(Flags::Crlf, "foo\rbar\nbaz", {"foo\rbar\nbaz"});
+        runTest(Flags::Crlf, "\r", {"\r"});
+
+        // Consecutive delimiters produce empty lines only when requested; a trailing delimiter does not add one.
+        runTest(Flags::PreserveEmptyLines, "first\n\nthird\n", {"first", "", "third"});
+        runTest(Flags::PreserveEmptyLines, "\n\nfoo", {"", "", "foo"});
+        runTest(Flags::Crlf | Flags::PreserveEmptyLines, "first\r\n\r\nthird", {"first", "", "third"});
     }
 
     TEST_METHOD(HTTPChunkReader)
@@ -16070,6 +16077,34 @@ sys.exit(1 if queries else 0)
         }
     }
 
+    // A label value containing a comma must not be split into extra labels by ListContainers.
+    WSLC_TEST_METHOD(ListContainersReportsStructuredLabels)
+    {
+        const std::string c_containerName = "test-list-structured-labels";
+        const std::string c_commaLabelKey = "com.microsoft.wsl.test.comma";
+        const std::string c_commaLabelValue = "a,com.microsoft.wsl.test.spoofed=wrong";
+        const std::string c_spoofedLabelKey = "com.microsoft.wsl.test.spoofed";
+
+        WSLCContainerLauncher launcher("debian:latest", c_containerName.c_str());
+        launcher.AddLabel(c_commaLabelKey, c_commaLabelValue);
+        auto container = launcher.Create(*m_defaultSession);
+
+        auto result = ListContainers(m_defaultSession.get());
+        const auto entry =
+            std::ranges::find_if(result.Containers, [&](const auto& current) { return c_containerName == current.Name; });
+        VERIFY_IS_TRUE(entry != result.Containers.end());
+
+        std::map<std::string, std::string> labels;
+        for (ULONG i = 0; i < entry->LabelsCount; ++i)
+        {
+            labels.emplace(entry->Labels[i].Key, entry->Labels[i].Value);
+        }
+
+        VERIFY_IS_TRUE(labels.contains(c_commaLabelKey));
+        VERIFY_ARE_EQUAL(c_commaLabelValue, labels.at(c_commaLabelKey));
+        VERIFY_IS_FALSE(labels.contains(c_spoofedLabelKey));
+    }
+
     WSLC_TEST_METHOD(ContainerResourceLimits)
     {
         // Validate per-container memory limit is applied (cgroup v2: /sys/fs/cgroup/memory.max).
@@ -16179,14 +16214,14 @@ sys.exit(1 if queries else 0)
             COMOutputHandle stdoutHandle{};
             COMOutputHandle stderrHandle{};
             auto id = container->Id();
-            VERIFY_ARE_EQUAL(container->Get().Attach(nullptr, &stdinHandle, &stdoutHandle, &stderrHandle), WSLC_E_CONTAINER_NOT_RUNNING);
+            VERIFY_ARE_EQUAL(container->Get().Attach(TRUE, nullptr, &stdinHandle, &stdoutHandle, &stderrHandle), WSLC_E_CONTAINER_NOT_RUNNING);
             ValidateCOMErrorMessage(std::format(L"Container '{}' is not running.", id));
 
             // Start the container.
             VERIFY_SUCCEEDED(container->Get().Start(WSLCContainerStartFlagsAttach, nullptr, nullptr));
 
             // Verify that trying to attach with null handles fails.
-            VERIFY_ARE_EQUAL(container->Get().Attach(nullptr, nullptr, nullptr, nullptr), HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER));
+            VERIFY_ARE_EQUAL(container->Get().Attach(TRUE, nullptr, nullptr, nullptr, nullptr), HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER));
 
             // Get its original std handles.
             auto process = container->GetInitProcess();
@@ -16197,7 +16232,7 @@ sys.exit(1 if queries else 0)
             stdinHandle.Reset();
             stdoutHandle.Reset();
             stderrHandle.Reset();
-            VERIFY_SUCCEEDED(container->Get().Attach(nullptr, &stdinHandle, &stdoutHandle, &stderrHandle));
+            VERIFY_SUCCEEDED(container->Get().Attach(TRUE, nullptr, &stdinHandle, &stdoutHandle, &stderrHandle));
 
             PartialHandleRead originalReader(originalStdout.Get());
             PartialHandleRead attachedReader(stdoutHandle.Get());
@@ -16234,7 +16269,7 @@ sys.exit(1 if queries else 0)
             stdinHandle.Reset();
             stdoutHandle.Reset();
             stderrHandle.Reset();
-            VERIFY_ARE_EQUAL(container->Get().Attach(nullptr, &stdinHandle, &stdoutHandle, &stderrHandle), WSLC_E_CONTAINER_NOT_RUNNING);
+            VERIFY_ARE_EQUAL(container->Get().Attach(TRUE, nullptr, &stdinHandle, &stdoutHandle, &stderrHandle), WSLC_E_CONTAINER_NOT_RUNNING);
             ValidateCOMErrorMessage(std::format(L"Container '{}' is not running.", id));
 
             // Validate that attaching to a deleted container fails.
@@ -16243,7 +16278,7 @@ sys.exit(1 if queries else 0)
             stdoutHandle.Reset();
             stderrHandle.Reset();
 
-            VERIFY_ARE_EQUAL(container->Get().Attach(nullptr, &stdinHandle, &stdoutHandle, &stderrHandle), RPC_E_DISCONNECTED);
+            VERIFY_ARE_EQUAL(container->Get().Attach(TRUE, nullptr, &stdinHandle, &stdoutHandle, &stderrHandle), RPC_E_DISCONNECTED);
 
             container->SetDeleteOnClose(false);
         }
@@ -16260,7 +16295,7 @@ sys.exit(1 if queries else 0)
             COMOutputHandle attachedStdin;
             COMOutputHandle attachedStdout;
             COMOutputHandle attachedStderr;
-            VERIFY_SUCCEEDED(container.Get().Attach(nullptr, &attachedStdin, &attachedStdout, &attachedStderr));
+            VERIFY_SUCCEEDED(container.Get().Attach(TRUE, nullptr, &attachedStdin, &attachedStdout, &attachedStderr));
 
             PartialHandleRead originalReader(originalStdout.Get());
             PartialHandleRead attachedReader(attachedStdout.Get());
@@ -16283,7 +16318,7 @@ sys.exit(1 if queries else 0)
             COMOutputHandle attachedTty{};
             COMOutputHandle dummyHandle1{};
             COMOutputHandle dummyHandle2{};
-            VERIFY_SUCCEEDED(container.Get().Attach(nullptr, &attachedTty, &dummyHandle1, &dummyHandle2));
+            VERIFY_SUCCEEDED(container.Get().Attach(TRUE, nullptr, &attachedTty, &dummyHandle1, &dummyHandle2));
 
             PartialHandleRead originalReader(originalTty.Get());
             PartialHandleRead attachedReader(attachedTty.Get());
@@ -16321,7 +16356,7 @@ sys.exit(1 if queries else 0)
             COMOutputHandle attachedStdin{};
             COMOutputHandle attachedStdout{};
             COMOutputHandle attachedStderr{};
-            VERIFY_SUCCEEDED(container.Get().Attach(nullptr, &attachedStdin, &attachedStdout, &attachedStderr));
+            VERIFY_SUCCEEDED(container.Get().Attach(TRUE, nullptr, &attachedStdin, &attachedStdout, &attachedStderr));
 
             PartialHandleRead attachedReader(attachedStdout.Get());
 
@@ -16332,6 +16367,50 @@ sys.exit(1 if queries else 0)
             attachedReader.Expect("OK\n");
             attachedReader.ExpectClosed();
             VERIFY_ARE_EQUAL(initProcess.Wait(), 0);
+        }
+    }
+
+    WSLC_TEST_METHOD(ContainerAttachWithoutStdin)
+    {
+        for (const bool tty : {false, true})
+        {
+            const auto flags = WSLCProcessFlagsStdin | (tty ? WSLCProcessFlagsTty : WSLCProcessFlagsNone);
+            const auto command = tty ? "stty -echo -onlcr && printf 'ready\\n' && exec /bin/cat" : "printf 'ready\\n' && exec /bin/cat";
+            WSLCContainerLauncher launcher(
+                "debian:latest", std::format("attach-without-stdin-{}", tty), {"/bin/sh", "-c", command}, {}, {}, flags);
+            auto container = launcher.Launch(*m_defaultSession);
+            auto process = container.GetInitProcess();
+            auto originalStdin = process.GetStdHandle(tty ? WSLCFDTty : WSLCFDStdin);
+            wsl::windows::common::io::HandleWrapper originalStdout;
+            if (!tty)
+            {
+                originalStdout = process.GetStdHandle(WSLCFDStdout);
+            }
+            const auto& originalOutput = tty ? originalStdin : originalStdout;
+            PartialHandleRead originalReader(originalOutput.Get());
+            originalReader.Expect("ready\n");
+
+            COMOutputHandle stdoutHandle;
+            COMOutputHandle stderrHandle;
+            {
+                COMOutputHandle stdinHandle;
+                VERIFY_SUCCEEDED(container.Get().Attach(FALSE, nullptr, &stdinHandle, &stdoutHandle, &stderrHandle));
+                VERIFY_IS_TRUE(stdinHandle.Empty());
+            }
+            VERIFY_IS_FALSE(stdoutHandle.Empty());
+            VERIFY_ARE_EQUAL(tty, stderrHandle.Empty());
+
+            PartialHandleRead attachedReader(stdoutHandle.Get());
+            constexpr std::string_view c_input = "stdin-remains-open\n";
+            VERIFY_WIN32_BOOL_SUCCEEDED(WriteFile(originalStdin.Get(), c_input.data(), static_cast<DWORD>(c_input.size()), nullptr, nullptr));
+            originalReader.Expect(std::format("ready\n{}", c_input));
+            attachedReader.Expect(std::string{c_input});
+            VERIFY_ARE_EQUAL(WslcContainerStateRunning, container.State());
+
+            VERIFY_SUCCEEDED(container.Get().Kill(WSLCSignalSIGKILL));
+            VERIFY_ARE_EQUAL(128 + WSLCSignalSIGKILL, process.Wait());
+            originalReader.ExpectClosed();
+            attachedReader.ExpectClosed();
         }
     }
 
@@ -16990,7 +17069,7 @@ sys.exit(1 if queries else 0)
                 COMOutputHandle ttyHandle{};
                 COMOutputHandle unusedHandle1{};
                 COMOutputHandle unusedHandle2{};
-                VERIFY_SUCCEEDED(container.Get().Attach(DetachKeys, &ttyHandle, &unusedHandle1, &unusedHandle2));
+                VERIFY_SUCCEEDED(container.Get().Attach(TRUE, DetachKeys, &ttyHandle, &unusedHandle1, &unusedHandle2));
 
                 validateDetaches(ttyHandle.Get(), ttyHandle.Get(), DetachSequence);
             }
@@ -17035,7 +17114,7 @@ sys.exit(1 if queries else 0)
             VERIFY_SUCCEEDED(container.Get().Start(WSLCContainerStartFlagsNone, nullptr, nullptr));
 
             COMOutputHandle unusedHandle{};
-            VERIFY_ARE_EQUAL(container.Get().Attach("invalid", &unusedHandle, &unusedHandle, &unusedHandle), E_INVALIDARG);
+            VERIFY_ARE_EQUAL(container.Get().Attach(TRUE, "invalid", &unusedHandle, &unusedHandle, &unusedHandle), E_INVALIDARG);
 
             WSLCProcessLauncher processLauncher({}, {"cat"}, {}, WSLCProcessFlagsStdin | WSLCProcessFlagsTty);
             processLauncher.SetDetachKeys("invalid");
