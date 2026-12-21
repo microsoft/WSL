@@ -24,6 +24,7 @@ namespace {
             .DeclaredConfigurationHash = ComposePlanner::ServiceHash(service),
         };
         result.State.Id = "id-" + service.ServiceName;
+        result.State.Name = "/" + service.Name;
         result.State.State.Status = std::move(status);
         result.State.Image = "image-id";
         result.State.NetworkSettings.Networks["demo_default"].NetworkID = "network-id";
@@ -183,6 +184,31 @@ class WSLCComposePlannerUnitTests
         VERIFY_IS_TRUE(plan.Nodes[0].Operation == Op::CreateNetwork);
         VERIFY_IS_TRUE(plan.Nodes[1].Operation == Op::CreateContainer && plan.Nodes[1].DependsOn == std::vector<size_t>{0});
         VERIFY_IS_TRUE(plan.Nodes[5].Operation == Op::StartContainer && std::get<size_t>(plan.Nodes[5].Target) == 1);
+    }
+
+    TEST_METHOD(InterruptedReplacementRestoresNameBeforeStart)
+    {
+        const auto web = Service("web");
+        const ComposeSpec project{.Containers = {web}, .ProjectName = "demo"};
+        auto observed = Snapshot();
+        observed.Containers.push_back(Container(web, "created"));
+        auto& state = observed.Containers.front().State;
+        state.Name = "/0123456789ab_" + web.Name;
+        const auto plan = ComposePlanner::Build(ComposePlanScope::CreateStart, project, c_images, observed);
+        VERIFY_ARE_EQUAL(size_t{2}, plan.Nodes.size());
+        VERIFY_ARE_EQUAL(size_t{1}, plan.StartPhaseIndex);
+        const auto& rename = plan.Nodes[0];
+        VERIFY_IS_TRUE(
+            rename.Operation == Op::RenameContainer && rename.Name == web.Name && std::get<std::string>(rename.Target) == state.Id);
+        const auto& start = plan.Nodes[1];
+        VERIFY_IS_TRUE(
+            start.Operation == Op::StartContainer && std::get<std::string>(start.Target) == state.Id &&
+            start.DependsOn == std::vector<size_t>{0});
+
+        state.Name = web.Name;
+        const auto resumed = ComposePlanner::Build(ComposePlanScope::CreateStart, project, c_images, observed);
+        VERIFY_ARE_EQUAL(size_t{1}, resumed.Nodes.size());
+        VERIFY_IS_TRUE(resumed.Nodes[0].Operation == Op::StartContainer && resumed.Nodes[0].DependsOn.empty());
     }
 
     TEST_METHOD(ReplacementPreservesMaximumLengthFinalName)

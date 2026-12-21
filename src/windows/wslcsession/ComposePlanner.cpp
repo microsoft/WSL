@@ -222,10 +222,17 @@ ComposePlan ComposePlanner::Build(
             const auto& id = container.State.Id;
             if (!MustRecreate(service, container, image->second, networkName, networkId))
             {
+                std::vector<size_t> startDependencies;
+                if (container.State.Name != service.Name && container.State.Name != "/" + service.Name)
+                {
+                    startDependencies.push_back(result.Nodes.size());
+                    result.Nodes.push_back({ComposePlanOperation::RenameContainer, key, id, service.Name, {}});
+                }
+
                 const auto& status = container.State.State.Status;
                 if (status != "running")
                 {
-                    ComposePlanNode start{ComposePlanOperation::StartContainer, key, id, {}, {}};
+                    ComposePlanNode start{ComposePlanOperation::StartContainer, key, id, {}, std::move(startDependencies)};
                     if (status != "created" && status != "exited" && status != "restarting")
                     {
                         result.Nodes.push_back(std::move(start));
