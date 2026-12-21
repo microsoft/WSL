@@ -1142,6 +1142,20 @@ try
         "Invalid flags: 0x%x",
         Options->Flags);
 
+    std::optional<wslc_schema::RegistryAuthConfigs> registryAuthConfigs;
+    if (Options->RegistryAuthConfigs != nullptr && Options->RegistryAuthConfigs[0] != '\0')
+    {
+        // Parser errors can quote the input, which holds registry secrets, so neither may reach logs or the caller.
+        try
+        {
+            registryAuthConfigs = nlohmann::json::parse(Options->RegistryAuthConfigs).get<wslc_schema::RegistryAuthConfigs>();
+        }
+        catch (const nlohmann::json::exception&)
+        {
+            THROW_HR_MSG(E_INVALIDARG, "RegistryAuthConfigs is not a valid registry auth config");
+        }
+    }
+
     auto stdinHandle = OpenUserHandle(streamContext ? Options->ContextHandle : Options->DockerfileHandle);
 
     std::optional<UserCOMCallback> comCall;
@@ -1414,10 +1428,8 @@ try
         }
     });
 
-    if (Options->RegistryAuthConfigs != nullptr && Options->RegistryAuthConfigs[0] != '\0')
+    if (registryAuthConfigs.has_value())
     {
-        const auto authConfigs = wsl::shared::FromJson<wslc_schema::RegistryAuthConfigs>(Options->RegistryAuthConfigs);
-
         GUID id{};
         THROW_IF_FAILED(CoCreateGuid(&id));
         auto configPath = std::format(
@@ -1425,7 +1437,7 @@ try
         runtime.Vm().Mount("", configPath.c_str(), "tmpfs", "mode=0700", 0);
         dockerConfigPath = configPath;
 
-        runtime.Vm().WriteGuestFile(configPath + "/config.json", wsl::shared::ToJson(authConfigs), WSLCWriteFileFlagsNoCreateParents);
+        runtime.Vm().WriteGuestFile(configPath + "/config.json", wsl::shared::ToJson(*registryAuthConfigs), WSLCWriteFileFlagsNoCreateParents);
         buildEnv.emplace_back("DOCKER_CONFIG=" + configPath);
     }
 
