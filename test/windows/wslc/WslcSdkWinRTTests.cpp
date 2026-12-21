@@ -1895,45 +1895,71 @@ class WslcSdkWinRtTests
         auto container = m_defaultSession.CreateContainer(containerSettings);
         auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
 
+        // An earlier handler can still be returning from Start() when the last one runs, so the handlers share ownership of
+        // their state and teardown waits for them.
+        struct RestartState
+        {
+            wil::srwlock Lock;
+            _Guarded_by_(Lock) bool Stopping = false;
+            WSLCSDK::Container Container{nullptr};
+            std::atomic<int> ExitCount{0};
+            std::atomic<bool> NestedExit{false};
+            std::atomic<HRESULT> RestartResult{S_OK};
+            wil::unique_event LastExit{wil::EventOptions::ManualReset};
+        };
+
+        auto state = std::make_shared<RestartState>();
+        state->Container = container;
+
         // Each exit restarts the immediately exiting command. The next Exited must not be raised on the same thread before
         // Start() returns, since repeated restarts would then overflow the stack.
         auto initProcess = container.InitProcess();
-        std::atomic<int> exitCount{0};
-        std::atomic<bool> nestedExit{false};
-        std::atomic<HRESULT> restartResult{S_OK};
-        wil::unique_event lastExit{wil::EventOptions::ManualReset};
-        auto exitRevoker = initProcess.Exited(winrt::auto_revoke, [&](int32_t) {
+        auto exitRevoker = initProcess.Exited(winrt::auto_revoke, [state](int32_t) {
             static thread_local int t_handlerDepth = 0;
             if (++t_handlerDepth > 1)
             {
-                nestedExit = true;
+                state->NestedExit = true;
             }
 
             auto leave = wil::scope_exit([&]() { --t_handlerDepth; });
 
-            if (++exitCount > c_restartCount)
+            auto lock = state->Lock.lock_shared();
+            if (state->Stopping)
             {
-                lastExit.SetEvent();
+                return;
+            }
+
+            if (++state->ExitCount > c_restartCount)
+            {
+                state->LastExit.SetEvent();
                 return;
             }
 
             try
             {
-                container.Start();
+                state->Container.Start();
             }
             catch (...)
             {
-                restartResult = wil::ResultFromCaughtException();
-                lastExit.SetEvent();
+                state->RestartResult = wil::ResultFromCaughtException();
+                state->LastExit.SetEvent();
             }
+        });
+
+        // Runs before the container is deleted, including when a verification fails.
+        auto waitForHandlers = wil::scope_exit([&]() {
+            exitRevoker.revoke();
+            auto lock = state->Lock.lock_exclusive();
+            state->Stopping = true;
+            state->Container = nullptr;
         });
 
         container.Start();
 
-        VERIFY_IS_TRUE(lastExit.wait(5 * 60 * 1000));
-        VERIFY_ARE_EQUAL(restartResult.load(), S_OK);
-        VERIFY_ARE_EQUAL(exitCount.load(), c_restartCount + 1);
-        VERIFY_ARE_EQUAL(nestedExit.load(), false);
+        VERIFY_IS_TRUE(state->LastExit.wait(5 * 60 * 1000));
+        VERIFY_ARE_EQUAL(state->RestartResult.load(), S_OK);
+        VERIFY_ARE_EQUAL(state->ExitCount.load(), c_restartCount + 1);
+        VERIFY_ARE_EQUAL(state->NestedExit.load(), false);
     }
 
     WSLC_TEST_METHOD(CloseWaitsForInitProcessCallbacksOfPreviousRun)

@@ -61,7 +61,17 @@ private:
     void EnsureNotStarted() const;
     void EnsureCanStart() const;
 
-    void StartWaitingForExit();
+    // Holding the lock keeps a restart or Close() from releasing the handle during the call. Native releases wait for the IO
+    // callbacks, which can call these operations, so they are done outside of it.
+    template <typename TFunc>
+    auto WithProcessHandle(TFunc&& func)
+    {
+        auto lock = m_processLock.lock_shared();
+        EnsureStarted();
+        return func(m_process->get());
+    }
+
+    void StartWaitingForExit(std::shared_ptr<UniqueProcessHandle> process);
     winrt::Windows::Foundation::IAsyncAction StartWaitingForExitAsync(std::shared_ptr<UniqueProcessHandle> process);
     void CancelExitWaits();
     void ReleaseProcessHandle(std::shared_ptr<UniqueProcessHandle> process);
@@ -110,7 +120,9 @@ private:
     // Releasing the process handle will disconnect the callbacks.
     // Keep this at the end so that it is released first, ensuring the events aren't destroyed while they may still be signaled.
     // The exit wait of a run shares the handle of that run, so the handle outlives its replacement by a restart.
-    std::shared_ptr<UniqueProcessHandle> m_process;
+    // A restart can replace the handle while callbacks of the previous run use it.
+    mutable wil::srwlock m_processLock;
+    _Guarded_by_(m_processLock) std::shared_ptr<UniqueProcessHandle> m_process;
 };
 
 } // namespace winrt::Microsoft::WSL::Containers::implementation
