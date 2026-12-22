@@ -27,10 +27,19 @@ parameters:
     type: object
 
 stages:
-  # Internal ring. Runs automatically.
+  # Internal ring.
+  - template: publish-gate-stage.yml
+    parameters:
+      name: gate_internal
+      displayName: Gate - internal ring
+      releaseEnvironment: ${{ parameters.releaseEnvironment }}
+
   - stage: dcat_internal
     displayName: DCAT - internal ring
-    dependsOn: ${{ parameters.initialDependsOn }}
+    dependsOn:
+      - gate_internal
+      - ${{ each dependency in parameters.initialDependsOn }}:
+          - ${{ dependency }}
     variables:
       ob_release_environment: ${{ parameters.releaseEnvironment }}
     jobs:
