@@ -3,7 +3,26 @@
 #include "precomp.h"
 #include "Common.h"
 #include "UsbDevice.h"
+#include "UsbIpTestClient.hpp"
 #include "UsbTypes.h"
+#include "UsbUxdRegistry.h"
+#include "stringshared.h"
+
+#define WSL_GET_USBIP_CLI_OR_SKIP(_cli) \
+    const auto _cli = ::wsl::test::usbip::FindClient(); \
+    if (!(_cli)) \
+    { \
+        LogSkipped("usbip-win2 is not installed."); \
+        return; \
+    }
+
+#define WSL_GET_USBIP_CLI_IF_SUPPORTED_OR_SKIP(_cli) \
+    WSL_GET_USBIP_CLI_OR_SKIP(_cli); \
+    if (!::wsl::windows::common::usb::uxd::IsSupported()) \
+    { \
+        LogSkipped("This version of Windows does not support WSL USB redirection."); \
+        return; \
+    }
 
 using namespace wsl::windows::common;
 
@@ -93,6 +112,30 @@ class UsbTests
 
         const usb::Inventory restored({rootA, rootB, rootC});
         VERIFY_ARE_EQUAL(numberB, rootNumber(restored, rootB));
+    }
+
+    TEST_METHOD(EnumerateDevices)
+    {
+        namespace fixture = wsl::test::usbip;
+        WSL_GET_USBIP_CLI_OR_SKIP(cli);
+
+        const fixture::Server server;
+        const fixture::ScopedImport serial(*cli, server, fixture::Device::Serial);
+        const fixture::ScopedImport audio(*cli, server, fixture::Device::Audio);
+
+        const auto inventory = usb::Inventory::Enumerate();
+        const auto getPortId = [&](fixture::Device device) {
+            const auto instanceId = server.InstanceId(device);
+            auto matches = inventory.Devices | std::views::filter([&](const auto& entry) {
+                               return wsl::shared::string::IsEqual(entry.InstanceId, instanceId, true);
+                           });
+            VERIFY_ARE_EQUAL(1, std::ranges::distance(matches), instanceId.c_str());
+            return inventory.GetPortId(matches.front());
+        };
+
+        const auto serialPort = getPortId(fixture::Device::Serial);
+        const auto audioPort = getPortId(fixture::Device::Audio);
+        VERIFY_IS_FALSE(serialPort == audioPort);
     }
 };
 
