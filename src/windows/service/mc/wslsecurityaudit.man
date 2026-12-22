@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Microsoft Corporation. All rights reserved. -->
+<instrumentationManifest xmlns="http://schemas.microsoft.com/win/2004/08/events"
+                         xmlns:win="http://manifests.microsoft.com/win/2004/08/windows/events">
+    <instrumentation>
+        <events>
+            <provider name="Microsoft-Windows-WSL-SecurityAudit" symbol="WslSecurityAudit"
+                      guid="{5D69728A-F4AF-4953-8068-9D3EE69C643F}"
+                      message="$(string.ProviderDisplayName)"
+                      resourceFileName="%ProgramFiles%\WSL\wsl.exe" messageFileName="%ProgramFiles%\WSL\wsl.exe">
+                <channels>
+                    <!-- SYSTEM writes; administrators and Event Log Readers can read the audit payloads. -->
+                    <channel name="Microsoft-Windows-WSL/SecurityAudit" chid="Audit" type="Operational"
+                             message="$(string.ChannelDisplayName)"
+                             enabled="true" isolation="Custom" value="16"
+                             access="O:BAG:SYD:(A;;0x7;;;SY)(A;;0x5;;;BA)(A;;0x1;;;S-1-5-32-573)">
+                        <logging>
+                            <retention>false</retention>
+                            <maxSize>67108864</maxSize>
+                        </logging>
+                    </channel>
+                </channels>
+                <templates>
+                    <template tid="AuditEvent">
+                        <data name="VmPid" inType="win:UnicodeString"/>
+                        <data name="Description" inType="win:UnicodeString"/>
+                        <data name="PidLabel" inType="win:UnicodeString"/>
+                    </template>
+                </templates>
+                <events>
+                    <event value="62010" symbol="MSG_PROCESS_EXECUTED" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                </events>
+            </provider>
+        </events>
+    </instrumentation>
+    <localization>
+        <resources culture="en-US">
+            <stringTable>
+                <string id="ProviderDisplayName" value="Microsoft-Windows-WSL"/>
+                <string id="ChannelDisplayName" value="SecurityAudit"/>
+                <string id="AuditMessage" value="%2%n%3 %1"/>
+            </stringTable>
+        </resources>
+    </localization>
+</instrumentationManifest>

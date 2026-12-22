@@ -27,6 +27,7 @@
                     </Shortcut>
                 </File>
 
+                <File Id="wslsecurityaudit.man" Source="${CMAKE_SOURCE_DIR}/src/windows/service/mc/wslsecurityaudit.man" />
                 <File Id="wslg.exe" Name="wslg.exe" Source="${PACKAGE_INPUT_DIR}/wslg.exe" />
                 <File Id="wslc.exe" Name="wslc.exe" Source="${PACKAGE_INPUT_DIR}/wslc.exe" />
                 <File Id="container.exe" Name="container.exe" Source="${PACKAGE_INPUT_DIR}/wslc.exe" />
@@ -686,6 +687,17 @@
         <Binary Id="wslinstall.dll" SourceFile="${PACKAGE_INPUT_DIR}/wslinstall.dll" />
         <Binary Id="msixpackage" SourceFile="${PACKAGE_INPUT_DIR}/gluepackage.msix"/>
 
+        <?define InstallAuditManifest = '"[System64Folder]wevtutil.exe" im "[INSTALLDIR]wslsecurityaudit.man" /rf:"[INSTALLDIR]wsl.exe" /mf:"[INSTALLDIR]wsl.exe"' ?>
+        <?define RemoveAuditManifest = '"[System64Folder]wevtutil.exe" um "[INSTALLDIR]wslsecurityaudit.man"' ?>
+        <CustomAction Id="InstallSecurityAudit" Directory="System64Folder" Impersonate="no"
+            ExeCommand="$(var.InstallAuditManifest)" Execute="deferred" Return="ignore" />
+        <CustomAction Id="RollbackInstallSecurityAudit" Directory="System64Folder" Impersonate="no"
+            ExeCommand="$(var.RemoveAuditManifest)" Execute="rollback" Return="ignore" />
+        <CustomAction Id="UninstallSecurityAudit" Directory="System64Folder" Impersonate="no"
+            ExeCommand="$(var.RemoveAuditManifest)" Execute="deferred" Return="ignore" />
+        <CustomAction Id="RollbackUninstallSecurityAudit" Directory="System64Folder" Impersonate="no"
+            ExeCommand="$(var.InstallAuditManifest)" Execute="rollback" Return="ignore" />
+
         <CustomAction Id="ValidateInstall"
             Impersonate="no"
             BinaryRef="wslinstall.dll"
@@ -856,6 +868,11 @@
             <?endif?>
 
             <Custom Action="FinalizeInstall" After="PublishFeatures"/>
+            <!-- Keep the manifest available for registration and its inverse on rollback. -->
+            <Custom Action="RollbackUninstallSecurityAudit" Before="UninstallSecurityAudit" Condition="$wsl=2" />
+            <Custom Action="UninstallSecurityAudit" Before="RemoveFiles" Condition="$wsl=2" />
+            <Custom Action="RollbackInstallSecurityAudit" After="InstallFiles" Condition="$wsl=3 AND NOT ?wsl=3" />
+            <Custom Action="InstallSecurityAudit" After="RollbackInstallSecurityAudit" Condition="$wsl=3" />
             <?if "${OFFICIAL_BUILD}" != "TRUE" ?>
             <Custom Action="TestForceInstallFailure" After="FinalizeInstall" Condition='WSL_TEST_FORCE_INSTALL_FAILURE = 1 and (not UPGRADINGPRODUCTCODE)' />
             <?endif?>
