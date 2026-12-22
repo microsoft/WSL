@@ -391,7 +391,7 @@ Usage:
         Sets the distribution as the default.
 
     /t, /terminate &lt;DistributionName&gt;
-        Immediately stops the distribution. Its files are kept.
+        Stops the distribution.
 
     /u, /unregister &lt;DistributionName&gt;
         Removes the distribution and permanently deletes all of its files.</value>
@@ -606,7 +606,7 @@ Arguments for managing distributions in Windows Subsystem for Linux:
         Changes the version of the specified distribution.
 
     --terminate, -t &lt;Distro&gt;
-        Immediately stops the specified distribution. Its files are kept.
+        Stops the specified distribution.
 
     --unregister &lt;Distro&gt;
         Removes the distribution and permanently deletes all of its files.</value>

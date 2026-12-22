@@ -2157,7 +2157,7 @@ Arguments for managing distributions in Windows Subsystem for Linux:
         Changes the version of the specified distribution.
 
     --terminate, -t <Distro>
-        Immediately stops the specified distribution. Its files are kept.
+        Stops the specified distribution.
 
     --unregister <Distro>
         Removes the distribution and permanently deletes all of its files.
@@ -2178,7 +2178,7 @@ Usage:
         Sets the distribution as the default.
 
     /t, /terminate <DistributionName>
-        Immediately stops the distribution. Its files are kept.
+        Stops the distribution.
 
     /u, /unregister <DistributionName>
         Removes the distribution and permanently deletes all of its files.
