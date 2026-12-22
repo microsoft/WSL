@@ -50,9 +50,6 @@ namespace {
     }
 } // namespace
 
-static_assert(MSG_NETWORK_SOCKET <= UINT16_MAX && MSG_NETWORK_CONNECT <= UINT16_MAX && MSG_NETWORK_BIND <= UINT16_MAX);
-static_assert(MSG_NETWORK_ACCEPT <= UINT16_MAX);
-
 FormattedAuditEvent FormatNetworkAudit(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution)
 {
     using Json = nlohmann::json;
@@ -169,36 +166,31 @@ FormattedAuditEvent FormatNetworkAudit(gsl::span<gsl::byte> bytes, const AuditAt
 void ReportNetworkAudit(EventSource& source, const LX_INIT_NETWORK_AUDIT& event, const FormattedAuditEvent& formatted)
 {
     using wsl::shared::Localization;
-    DWORD eventId{};
+    EVENT_DESCRIPTOR descriptor{};
     std::wstring description;
     switch (event.Operation)
     {
     case LX_NETWORK_AUDIT_OPERATION::Socket:
-        eventId = MSG_NETWORK_SOCKET;
+        descriptor = MSG_NETWORK_SOCKET;
         description = Localization::MessageSecurityAuditNetworkSocket();
         break;
     case LX_NETWORK_AUDIT_OPERATION::Connect:
-        eventId = MSG_NETWORK_CONNECT;
+        descriptor = MSG_NETWORK_CONNECT;
         description = Localization::MessageSecurityAuditNetworkConnect();
         break;
     case LX_NETWORK_AUDIT_OPERATION::Bind:
-        eventId = MSG_NETWORK_BIND;
+        descriptor = MSG_NETWORK_BIND;
         description = Localization::MessageSecurityAuditNetworkBind();
         break;
     case LX_NETWORK_AUDIT_OPERATION::Accept:
     case LX_NETWORK_AUDIT_OPERATION::Accept4:
-        eventId = MSG_NETWORK_ACCEPT;
+        descriptor = MSG_NETWORK_ACCEPT;
         description = Localization::MessageSecurityAuditNetworkAccept();
         break;
     default:
         THROW_HR(E_INVALIDARG);
     }
-    std::array<std::wstring, 4> fields{
-        event.Pid != 0 ? std::to_wstring(event.Pid) : L"",
-        std::move(description),
-        formatted.Details,
-        formatted.Display};
-    source.Report(eventId, fields);
+    source.Report(descriptor, event.Pid, std::move(description), formatted);
 }
 
 } // namespace wsl::windows::common::securityaudit

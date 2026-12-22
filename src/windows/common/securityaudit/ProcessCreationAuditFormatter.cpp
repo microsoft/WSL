@@ -10,8 +10,6 @@
 
 namespace wsl::windows::common::securityaudit {
 
-static_assert(MSG_PROCESS_CREATED <= UINT16_MAX);
-
 FormattedAuditEvent FormatProcessCreation(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution)
 {
     using Json = nlohmann::json;
@@ -65,12 +63,7 @@ FormattedAuditEvent FormatProcessCreation(gsl::span<gsl::byte> bytes, const Audi
 void ReportProcessCreation(EventSource& source, uint32_t childPid, const FormattedAuditEvent& formatted)
 {
     THROW_HR_IF(E_INVALIDARG, childPid == 0);
-    std::array<std::wstring, 4> fields{
-        std::to_wstring(childPid),
-        wsl::shared::Localization::MessageSecurityAuditProcessCreation(),
-        formatted.Details,
-        formatted.Display};
-    source.Report(MSG_PROCESS_CREATED, fields);
+    source.Report(MSG_PROCESS_CREATED, childPid, wsl::shared::Localization::MessageSecurityAuditProcessCreation(), formatted);
 }
 
 } // namespace wsl::windows::common::securityaudit

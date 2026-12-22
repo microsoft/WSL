@@ -31,3 +31,15 @@ Each `WslCoreInstance` maintains an hvsocket connection to [init](init.md) which
 - Be notified when the distribution exits
 - Mount drvfs shares (/mnt/*)
 - Stop the distribution
+
+## Linux security audit events
+
+WslService publishes WSL 2 guest events to `Microsoft-Windows-WSL/SecurityAudit`, not to the Windows `Security` log. The MSI registers the `Microsoft-Windows-WSL-SecurityAudit` provider and a separate 64 MiB circular log. Configure log retention and forwarding for this channel independently. Administrators and Event Log Readers can query it with:
+
+```powershell
+Get-WinEvent -LogName 'Microsoft-Windows-WSL/SecurityAudit' -MaxEvents 10
+```
+
+At VM startup, Windows audit subcategories select the events to collect. For example, **Process Creation** success auditing enables Linux process creation (62013) and execution (62012). **Application Generated** is not required. Command-line collection and mount/namespace auditing retain their own policy controls.
+
+These are guest observations, not Windows process creation events (4688). Consumers should filter by provider and event ID and parse the versioned JSON in `EventData/Details` rather than the localized display text. `VmPid` is a guest PID; `WslcVmId` is empty for WSL 2 distributions.

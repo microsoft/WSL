@@ -52,8 +52,6 @@ namespace {
     }
 } // namespace
 
-static_assert(MSG_KERNEL_MODULE_LOAD <= UINT16_MAX && MSG_PRIVILEGE_TRANSITION <= UINT16_MAX && MSG_NAMESPACE_CHANGE <= UINT16_MAX);
-
 FormattedAuditEvent FormatSystemAudit(gsl::span<gsl::byte> bytes, const AuditAttribution* attribution)
 {
     using Json = nlohmann::json;
@@ -208,35 +206,30 @@ FormattedAuditEvent FormatSystemAudit(gsl::span<gsl::byte> bytes, const AuditAtt
 
 void ReportSystemAudit(EventSource& source, const LX_INIT_SYSTEM_AUDIT& event, const FormattedAuditEvent& formatted)
 {
-    DWORD eventId;
+    EVENT_DESCRIPTOR descriptor{};
     std::wstring description;
     switch (event.Operation)
     {
     case LX_SYSTEM_AUDIT_OPERATION::InitModule:
     case LX_SYSTEM_AUDIT_OPERATION::FinitModule:
-        eventId = MSG_KERNEL_MODULE_LOAD;
+        descriptor = MSG_KERNEL_MODULE_LOAD;
         description = wsl::shared::Localization::MessageSecurityAuditKernelModuleLoad();
         break;
     case LX_SYSTEM_AUDIT_OPERATION::SetUid:
     case LX_SYSTEM_AUDIT_OPERATION::SetGid:
     case LX_SYSTEM_AUDIT_OPERATION::SetResGid:
-        eventId = MSG_PRIVILEGE_TRANSITION;
+        descriptor = MSG_PRIVILEGE_TRANSITION;
         description = wsl::shared::Localization::MessageSecurityAuditPrivilegeTransition();
         break;
     case LX_SYSTEM_AUDIT_OPERATION::SetNamespace:
     case LX_SYSTEM_AUDIT_OPERATION::Unshare:
-        eventId = MSG_NAMESPACE_CHANGE;
+        descriptor = MSG_NAMESPACE_CHANGE;
         description = wsl::shared::Localization::MessageSecurityAuditNamespaceChange();
         break;
     default:
         THROW_HR(E_INVALIDARG);
     }
-    std::array<std::wstring, 4> fields{
-        event.Pid != 0 ? std::to_wstring(event.Pid) : L"",
-        std::move(description),
-        formatted.Details,
-        formatted.Display};
-    source.Report(eventId, fields);
+    source.Report(descriptor, event.Pid, std::move(description), formatted);
 }
 
 } // namespace wsl::windows::common::securityaudit

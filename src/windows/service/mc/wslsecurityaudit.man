@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) Microsoft Corporation. All rights reserved. -->
+<instrumentationManifest xmlns="http://schemas.microsoft.com/win/2004/08/events"
+                         xmlns:win="http://manifests.microsoft.com/win/2004/08/windows/events">
+    <instrumentation>
+        <events>
+            <provider name="Microsoft-Windows-WSL-SecurityAudit" symbol="WslSecurityAudit"
+                      guid="{5D69728A-F4AF-4953-8068-9D3EE69C643F}"
+                      resourceFileName="%ProgramFiles%\WSL\wsl.exe" messageFileName="%ProgramFiles%\WSL\wsl.exe">
+                <channels>
+                    <!-- SYSTEM writes; administrators and Event Log Readers can read the audit payloads. -->
+                    <channel name="Microsoft-Windows-WSL/SecurityAudit" chid="Audit" type="Operational"
+                             enabled="true" isolation="Custom" value="16"
+                             access="O:BAG:SYD:(A;;0x7;;;SY)(A;;0x5;;;BA)(A;;0x1;;;S-1-5-32-573)">
+                        <logging>
+                            <retention>false</retention>
+                            <maxSize>67108864</maxSize>
+                        </logging>
+                    </channel>
+                </channels>
+                <templates>
+                    <template tid="AuditEvent">
+                        <data name="VmPid" inType="win:UnicodeString"/>
+                        <data name="Description" inType="win:UnicodeString"/>
+                        <data name="Details" inType="win:UnicodeString"/>
+                        <data name="Display" inType="win:UnicodeString"/>
+                        <data name="WslcVmId" inType="win:UnicodeString"/>
+                    </template>
+                </templates>
+                <events>
+                    <event value="62012" symbol="MSG_PROCESS_EXECUTED_DETAILS" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62013" symbol="MSG_PROCESS_CREATED" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62014" symbol="MSG_NETWORK_SOCKET" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62015" symbol="MSG_NETWORK_CONNECT" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62016" symbol="MSG_NETWORK_BIND" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62018" symbol="MSG_NETWORK_ACCEPT" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62020" symbol="MSG_KERNEL_MODULE_LOAD" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62021" symbol="MSG_PRIVILEGE_TRANSITION" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62023" symbol="MSG_NAMESPACE_CHANGE" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                </events>
+            </provider>
+        </events>
+    </instrumentation>
+    <localization>
+        <resources culture="en-US">
+            <stringTable>
+                <string id="AuditMessage" value="%2%n%n%4"/>
+            </stringTable>
+        </resources>
+    </localization>
+</instrumentationManifest>

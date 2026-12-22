@@ -1,7 +1,7 @@
 set(SOURCES
     main.cpp
     main.rc
-    # Keep Authz's 16-bit message table separate from the service's customer-bit messages.
+    # The audit channel's publisher metadata and event messages are embedded in wsl.exe.
     ${CMAKE_CURRENT_BINARY_DIR}/../service/mc/${TARGET_PLATFORM}/${CMAKE_BUILD_TYPE}/wslsecurityaudit.rc)
 
 set(HEADERS
