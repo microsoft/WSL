@@ -86,4 +86,7 @@ unique_hcn_guest_network_service_callback RegisterGuestNetworkServiceCallback(
 
 bool IsDisableVgpuSettingsSupported();
 
+// Small backing pages are disabled on builds affected by a VID partition-teardown deadlock.
+bool IsSmallPageMemorySupported();
+
 } // namespace wsl::windows::common::hcs

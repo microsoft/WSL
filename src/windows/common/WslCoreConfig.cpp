@@ -15,6 +15,7 @@ Abstract:
 #include "precomp.h"
 #include "WslCoreConfig.h"
 #include "helpers.hpp"
+#include "hcs.hpp"
 #include "Localization.h"
 #include "WslCoreFirewallSupport.h"
 #include "WslCoreNetworkingSupport.h"
@@ -120,6 +121,7 @@ void wsl::core::Config::ParseConfigFile(_In_opt_ LPCWSTR ConfigFilePath, _In_opt
 
         // Experimental features.
         ConfigKey(ConfigSetting::Experimental::AutoMemoryReclaim, wsl::core::MemoryReclaimModes, MemoryReclaim),
+        ConfigKey(ConfigSetting::Experimental::MemoryPageSize, wsl::core::MemoryPageSizes, MemoryPageSize, &MemoryPageSizePresence),
         ConfigKey(ConfigSetting::Experimental::SparseVhd, EnableSparseVhd),
         ConfigKey(ConfigSetting::Experimental::BestEffortDnsParsing, BestEffortDnsParsing),
         ConfigKey(ConfigSetting::Experimental::DnsTunnelingIpAddress, std::move(parseDnsTunnelingIp)),
@@ -455,6 +457,17 @@ void wsl::core::Config::Initialize(_In_opt_ HANDLE UserToken)
     {
         EMIT_USER_WARNING(wsl::shared::Localization::MessageConfigVirtio9pDisabled());
         EnableVirtio9p = false;
+    }
+
+    // Small backing pages are only used on builds with the fix for the VID deadlock on partition teardown.
+    if (MemoryPageSize == MemoryPageSize::Small && !wsl::windows::common::hcs::IsSmallPageMemorySupported())
+    {
+        if (MemoryPageSizePresence == ConfigKeyPresence::Present)
+        {
+            EMIT_USER_WARNING(wsl::shared::Localization::MessageMemoryPageSizeSmallNotSupported());
+        }
+
+        MemoryPageSize = MemoryPageSize::Medium;
     }
 
     // Compute a default swiotlb config only when a virtio device that requires bounce buffers is present.

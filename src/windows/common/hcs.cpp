@@ -340,3 +340,13 @@ bool wsl::windows::common::hcs::IsDisableVgpuSettingsSupported()
     // See if the Windows version has the required platform change.
     return ((GetSchemaVersion() >= c_schemaVersionNickel) && (wsl::windows::common::helpers::GetWindowsVersion().BuildNumber >= 22545));
 }
+
+bool wsl::windows::common::hcs::IsSmallPageMemorySupported()
+{
+    const auto version = wsl::windows::common::helpers::GetWindowsVersion();
+    using wsl::windows::common::helpers::WindowsBuildNumbers;
+    return (version.BuildNumber >= WindowsBuildNumbers::Germanium) ||
+           (version.BuildNumber >= WindowsBuildNumbers::Cobalt && version.UpdateBuildRevision >= 2360) ||
+           (version.BuildNumber >= WindowsBuildNumbers::Iron && version.UpdateBuildRevision >= 1970) ||
+           (version.BuildNumber >= WindowsBuildNumbers::Vibranium_22H2 && version.UpdateBuildRevision >= 3393);
+}
