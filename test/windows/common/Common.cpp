@@ -3236,7 +3236,7 @@ std::optional<std::wstring> GetHostAdapterIpv4()
     return endpoint->PreferredIpAddress.AddressString;
 }
 
-void SetPathAccess(const std::filesystem::path& path, DWORD Permissions, ACCESS_MODE Mode)
+void SetPathAccess(const std::filesystem::path& path, DWORD Permissions, ACCESS_MODE Mode, PSID Trustee)
 {
     auto [everyoneSid, everyoneSidBuffer] = wsl::windows::common::security::CreateSid(SECURITY_WORLD_SID_AUTHORITY, SECURITY_WORLD_RID);
 
@@ -3245,7 +3245,7 @@ void SetPathAccess(const std::filesystem::path& path, DWORD Permissions, ACCESS_
     ea.grfAccessMode = Mode;
     ea.grfInheritance = NO_INHERITANCE;
     ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-    ea.Trustee.ptstrName = static_cast<LPWSTR>(everyoneSid);
+    ea.Trustee.ptstrName = static_cast<LPWSTR>(Trustee != nullptr ? Trustee : everyoneSid);
 
     PACL acl = nullptr;
     wil::unique_hlocal descriptor;

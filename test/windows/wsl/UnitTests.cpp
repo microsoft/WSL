@@ -2646,6 +2646,19 @@ Usage:
             std::format(L"processors={}", maxProcessorCount + 1).c_str(),
             std::format(L"wsl: wsl2.processors cannot exceed the number of logical processors on the system ({} > {})\r\n", maxProcessorCount + 1, maxProcessorCount));
 
+        // Deny the user read access to .wslconfig. The service should open the file as the user and fail.
+        {
+            const auto tokenUser = wil::get_token_information<TOKEN_USER>();
+            SetPathAccess(wslConfigPath, FILE_READ_DATA, DENY_ACCESS, tokenUser->User.Sid);
+            auto restoreAcl = wil::scope_exit_log(
+                WI_DIAGNOSTICS_INFO, [&]() { SetPathAccess(wslConfigPath, 0, REVOKE_ACCESS, tokenUser->User.Sid); });
+
+            WslShutdown();
+            auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"echo ok");
+            VERIFY_ARE_EQUAL(L"ok\n", output);
+            VERIFY_ARE_EQUAL(std::format(L"wsl: Failed to open config file {}, Access is denied. \r\n", wslConfigPath), warnings);
+        }
+
         // Exclusively open .wslconfig to make it unreadable
         const wil::unique_handle wslConfig{
             CreateFile(wslConfigPath.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
