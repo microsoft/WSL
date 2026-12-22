@@ -334,11 +334,10 @@ void RemoveMapping(const ReservationIdentity& Value)
 {
     THROW_WIN32_IF(ERROR_BUSY, MappingReferenced(Value.Id));
 
-    const auto key = OpenRegistryKeyIfExists(HKEY_LOCAL_MACHINE, c_mappingPath, KEY_READ | KEY_WRITE);
-    const auto name = wsl::shared::string::GuidToString<wchar_t>(Value.Id);
-    if (key && IsWinUsbMapping(key.get(), name))
+    const auto key = OpenRegistryKeyIfExists(HKEY_LOCAL_MACHINE, c_mappingPath, KEY_SET_VALUE);
+    if (key)
     {
-        DeleteRegistryValueIfExists(key.get(), name);
+        DeleteRegistryValueIfExists(key.get(), wsl::shared::string::GuidToString<wchar_t>(Value.Id));
     }
 }
 
