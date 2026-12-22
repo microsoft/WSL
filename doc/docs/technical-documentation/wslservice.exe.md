@@ -34,6 +34,8 @@ Each `WslCoreInstance` maintains an hvsocket connection to [init](init.md) which
 
 ## Linux security audit events
 
+In Event Viewer, open **Applications and Services Logs > Microsoft > Windows > WSL > SecurityAudit**.
+
 WslService publishes WSL 2 guest events to `Microsoft-Windows-WSL/SecurityAudit`, not to the Windows `Security` log. The MSI registers the `Microsoft-Windows-WSL-SecurityAudit` provider and a separate 64 MiB circular log. Configure log retention and forwarding for this channel independently. Administrators and Event Log Readers can query it with:
 
 ```powershell
