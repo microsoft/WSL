@@ -150,7 +150,7 @@ To force WSL2 to stop and detach the disk, run 'wsl.exe {}'.</value>
   </data>
   <data name="MessageSecurityAuditProcessExecuted" xml:space="preserve">
     <value>A Linux program was executed successfully in WSL.</value>
-    <comment>{Locked="Linux"}{Locked="WSL"}Description of a successful process execution in the Windows Security event log.</comment>
+    <comment>{Locked="Linux"}{Locked="WSL"}Description of a successful process execution in the WSL audit channel.</comment>
   </data>
   <data name="MessageSecurityAuditProcessId" xml:space="preserve">
     <value>Process ID (VM):</value>
