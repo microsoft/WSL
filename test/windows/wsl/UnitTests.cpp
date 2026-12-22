@@ -2467,14 +2467,8 @@ Usage:
     {
         WslConfigChange configChange(LxssGenerateTestConfig());
 
-        auto validateWarnings = [&configChange](
-                                    const std::wstring& config,
-                                    const std::wstring& expectedWarnings,
-                                    const std::wstring& prefix = LxssGenerateTestConfig(),
-                                    bool fnmatch = false) {
-            WEX::Logging::Log::Comment(config.c_str());
+        auto validateStartupWarnings = [](const std::wstring& expectedWarnings, bool fnmatch = false) {
             WEX::Logging::Log::Comment(expectedWarnings.c_str());
-            configChange.Update(prefix + config);
 
             // This loop is here because of a race condition when starting WSL to get the warnings.
             // If a p9rdr distribution startup notification arrives just before wsl.exe calls CreateInstance(),
@@ -2511,6 +2505,15 @@ Usage:
 
             LogError("Timed out waiting for warnings. Expected warnings: %ls", expectedWarnings.c_str());
             VERIFY_FAIL();
+        };
+
+        auto validateWarnings = [&](const std::wstring& config,
+                                    const std::wstring& expectedWarnings,
+                                    const std::wstring& prefix = LxssGenerateTestConfig(),
+                                    bool fnmatch = false) {
+            WEX::Logging::Log::Comment(config.c_str());
+            configChange.Update(prefix + config);
+            validateStartupWarnings(expectedWarnings, fnmatch);
         };
 
         const std::wstring wslConfigPath = wsl::windows::common::helpers::GetWslConfigPath();
@@ -2661,9 +2664,7 @@ Usage:
             SetPathAccess(wslConfigPath, FILE_READ_DATA, DENY_ACCESS, tokenUser->User.Sid);
 
             WslShutdown();
-            auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"echo ok");
-            VERIFY_ARE_EQUAL(L"ok\n", output);
-            VERIFY_ARE_EQUAL(std::format(L"wsl: Failed to open config file {}, Access is denied. \r\n", wslConfigPath), warnings);
+            validateStartupWarnings(std::format(L"wsl: Failed to open config file {}, Access is denied. \r\n", wslConfigPath));
         }
 
         // Exclusively open .wslconfig to make it unreadable
@@ -2672,19 +2673,15 @@ Usage:
         VERIFY_IS_NOT_NULL(wslConfig);
 
         WslShutdown();
-        auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"echo ok");
-        VERIFY_ARE_EQUAL(L"ok\n", output);
-
-        VERIFY_ARE_EQUAL(
-            std::format(L"wsl: Failed to open config file {}, The process cannot access the file because it is being used by another process. \r\n", wslConfigPath),
-            warnings);
+        validateStartupWarnings(
+            std::format(L"wsl: Failed to open config file {}, The process cannot access the file because it is being used by another process. \r\n", wslConfigPath));
 
         {
             DistroFileChange fstab(L"/etc/fstab");
             fstab.SetContent(L"invalid fs tab content");
             TerminateDistribution();
 
-            std::tie(output, warnings) = LxsstuLaunchWslAndCaptureOutput(L"echo ok");
+            auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"echo ok");
             VERIFY_ARE_EQUAL(L"ok\n", output);
             VERIFY_ARE_EQUAL(L"wsl: Processing /etc/fstab with mount -a failed.\n", warnings);
         }
@@ -2693,7 +2690,7 @@ Usage:
         ScopedEnvVariable disableWarnings(L"WSL_DISABLE_WARNINGS", L"1");
         WslShutdown();
 
-        std::tie(output, warnings) = LxsstuLaunchWslAndCaptureOutput(L"echo ok");
+        auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"echo ok");
         VERIFY_ARE_EQUAL(L"ok\n", output);
         VERIFY_ARE_EQUAL(L"", warnings);
     }
