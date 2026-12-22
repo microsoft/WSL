@@ -6,10 +6,12 @@
         <events>
             <provider name="Microsoft-Windows-WSL-SecurityAudit" symbol="WslSecurityAudit"
                       guid="{5D69728A-F4AF-4953-8068-9D3EE69C643F}"
+                      message="$(string.ProviderDisplayName)"
                       resourceFileName="%ProgramFiles%\WSL\wsl.exe" messageFileName="%ProgramFiles%\WSL\wsl.exe">
                 <channels>
                     <!-- SYSTEM writes; administrators and Event Log Readers can read the audit payloads. -->
                     <channel name="Microsoft-Windows-WSL/SecurityAudit" chid="Audit" type="Operational"
+                             message="$(string.ChannelDisplayName)"
                              enabled="true" isolation="Custom" value="16"
                              access="O:BAG:SYD:(A;;0x7;;;SY)(A;;0x5;;;BA)(A;;0x1;;;S-1-5-32-573)">
                         <logging>
@@ -34,6 +36,8 @@
     <localization>
         <resources culture="en-US">
             <stringTable>
+                <string id="ProviderDisplayName" value="Microsoft-Windows-WSL"/>
+                <string id="ChannelDisplayName" value="SecurityAudit"/>
                 <string id="AuditMessage" value="%2%n%3 %1"/>
             </stringTable>
         </resources>
