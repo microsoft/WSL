@@ -434,12 +434,25 @@ class NetworkTests
 
     WSL2_TEST_METHOD(SetMtu)
     {
-        // Set MTU - must be 1280 bytes or above to meet IPv6 minimum MTU requirement
+        const auto output = LxsstuLaunchWslAndCaptureOutput(L"ip -j -d link show dev eth0", 0).first;
+        const auto device = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(output)).at(0);
+        const auto maxMtu = device.at("max_mtu").get<int>();
+
         wsl::shared::hns::NetworkInterface link;
         link.Connected = true;
+        auto restoreMtu = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
+            link.NlMtu = device.at("mtu").get<uint32_t>();
+            RunGns(link, ModifyRequestType::Update, GuestEndpointResourceType::Interface);
+        });
+
+        // Set MTU - must be 1280 bytes or above to meet IPv6 minimum MTU requirement
         link.NlMtu = 1280;
         RunGns(link, ModifyRequestType::Update, GuestEndpointResourceType::Interface);
         VERIFY_ARE_EQUAL(GetInterfaceState(L"eth0").Mtu, 1280);
+
+        link.NlMtu = maxMtu + 1;
+        RunGns(link, ModifyRequestType::Update, GuestEndpointResourceType::Interface);
+        VERIFY_ARE_EQUAL(GetInterfaceState(L"eth0").Mtu, maxMtu);
     }
 
     WSL2_TEST_METHOD(AddAndRemoveCustomRoute)

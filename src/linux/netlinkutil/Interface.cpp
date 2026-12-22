@@ -379,6 +379,27 @@ void Interface::CreateTapAdapter(const std::string& name)
     CreateTunTapAdapter(name, false);
 }
 
+std::optional<uint32_t> Interface::GetMaxMtu() const
+{
+    ifinfomsg request{};
+    request.ifi_index = m_index;
+
+    std::optional<uint32_t> maxMtu;
+    NetlinkChannel channel;
+    auto transaction = channel.CreateTransaction(request, RTM_GETLINK, 0);
+    transaction.Execute([&](const NetlinkResponse& response) {
+        for (const auto& message : response.Messages<ifinfomsg>(RTM_NEWLINK))
+        {
+            if (const auto* value = message.UniqueAttribute<uint32_t>(IFLA_MAX_MTU).value_or(nullptr); value && *value != 0)
+            {
+                maxMtu = *value;
+            }
+        }
+    });
+
+    return maxMtu;
+}
+
 void Interface::SetMtu(int mtu)
 {
     struct Message
