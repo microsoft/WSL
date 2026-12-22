@@ -13443,9 +13443,8 @@ sys.exit(1 if queries else 0)
                 {
                     if (expectedType == "bind")
                     {
-                        const std::filesystem::path actualSource(it->Source);
-                        VERIFY_IS_TRUE(actualSource.is_absolute());
-                        VERIFY_IS_TRUE(std::filesystem::equivalent(actualSource, expectedSource.value()));
+                        const auto actualSource = wsl::shared::string::MultiByteToWide(it->Source);
+                        VERIFY_ARE_EQUAL(std::filesystem::canonical(*expectedSource).wstring(), actualSource);
                     }
                     else
                     {
@@ -13462,7 +13461,8 @@ sys.exit(1 if queries else 0)
 
         // Test a running container with port mappings and volumes.
         {
-            auto testFolder = std::filesystem::current_path() / "test-inspect-volume";
+            auto testFolder = std::filesystem::current_path() / L"test-inspect-volume-caf\u00e9";
+            const auto testFile = testFolder / L"input.txt";
             auto testFolderReadOnly = std::filesystem::current_path() / "test-inspect-volume-ro";
             const std::string guestVolumeName = "test-container-inspect-guest-volume";
 
@@ -13476,6 +13476,7 @@ sys.exit(1 if queries else 0)
                 LOG_IF_FAILED(m_defaultSession->DeleteVolume(guestVolumeName.c_str()));
             });
 
+            VERIFY_IS_TRUE(std::ofstream(testFile).is_open());
             CreateNamedVolume(guestVolumeName, "guest");
 
             WSLCContainerLauncher launcher("debian:latest", "test-container-inspect", {"sleep", "99999"}, {}, "bridge");
@@ -13484,6 +13485,7 @@ sys.exit(1 if queries else 0)
             launcher.AddPort(1235, 8000, AF_INET);
             launcher.AddPort(1236, 8001, AF_INET);
             launcher.AddVolume(testFolder.wstring(), "/test-volume", false);
+            launcher.AddVolume(testFile.wstring(), "/test-file", false);
             launcher.AddVolume(testFolderReadOnly.wstring(), "/test-volume-ro", true);
             launcher.AddNamedVolume(guestVolumeName, "/test-guest-volume", false);
             launcher.AddTmpfs("/mnt/wslc-tmpfs-inspect", "");
@@ -13515,6 +13517,7 @@ sys.exit(1 if queries else 0)
             expectMounts(
                 details.Mounts,
                 {{"/test-volume", "bind", testFolder, true},
+                 {"/test-file", "bind", testFile, true},
                  {"/test-volume-ro", "bind", testFolderReadOnly, false},
                  {"/test-guest-volume", "volume", std::filesystem::path{guestVolumeName}, true},
                  {"/mnt/wslc-tmpfs-inspect", "tmpfs", std::nullopt, true}});
