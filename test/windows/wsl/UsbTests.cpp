@@ -1,0 +1,99 @@
+// Copyright (C) Microsoft Corporation. All rights reserved.
+
+#include "precomp.h"
+#include "Common.h"
+#include "UsbDevice.h"
+#include "UsbTypes.h"
+
+using namespace wsl::windows::common;
+
+namespace UsbTests {
+
+class UsbTests
+{
+    WSL_TEST_CLASS(UsbTests)
+
+    TEST_METHOD(PortIds)
+    {
+        const usb::PortId port{L"2.1"};
+        VERIFY_IS_TRUE((port.Parts == std::vector<uint32_t>{2, 1}));
+        VERIFY_ARE_EQUAL(std::wstring(L"2.1"), port.ToString());
+        const usb::PortId nested{L"2.1.3.4"};
+        VERIFY_IS_TRUE((nested.Parts == std::vector<uint32_t>{2, 1, 3, 4}));
+        VERIFY_ARE_EQUAL(std::wstring(L"2.1.3.4"), nested.ToString());
+        VERIFY_IS_TRUE(nested == usb::PortId{nested.ToString()});
+        VERIFY_IS_TRUE(usb::PortId{L"02.01.003.004"} == nested);
+        VERIFY_IS_FALSE(port == nested);
+        VERIFY_ARE_EQUAL(999u, usb::PortId{L"1.999"}.Parts.back());
+        VERIFY_ARE_EQUAL(1000u, usb::PortId{L"1.1000"}.Parts.back());
+        VERIFY_ARE_EQUAL(4294967295u, usb::PortId{L"1.4294967295"}.Parts.back());
+        VERIFY_ARE_EQUAL(4294967295u, usb::PortId{L"4294967295.1"}.Parts.front());
+        for (const auto* invalid :
+             {L"",
+              L"2",
+              L"2-1",
+              L"2:1",
+              L"0.1",
+              L"1.0",
+              L"-1.2",
+              L"1..2",
+              L"1.2 ",
+              L"4294967296.1",
+              L".1",
+              L"1.",
+              L"1.2.",
+              L"1.-2",
+              L"1.2-3",
+              L"1.2.0",
+              L"1.4294967296"})
+        {
+            VERIFY_THROWS(usb::PortId{invalid}, wil::ResultException);
+        }
+    }
+
+    TEST_METHOD(NestedHubPortIds)
+    {
+        const usb::Inventory inventory({
+            {.InstanceId = L"Root"},
+            {.InstanceId = L"Hub", .ParentInstanceId = L"Root", .Port = 2},
+            {.InstanceId = L"NestedHub", .ParentInstanceId = L"Hub", .Port = 3},
+        });
+
+        const auto rootPort = inventory.GetPortId({.HubInstanceId = L"Root", .Port = 2});
+        const auto devicePort = inventory.GetPortId({.HubInstanceId = L"NestedHub", .Port = 4});
+        VERIFY_ARE_EQUAL(rootPort.ToString() + L".3.4", devicePort.ToString());
+        VERIFY_ARE_EQUAL(std::wstring(L"Root"), inventory.ResolveParentHub(rootPort).InstanceId);
+        VERIFY_ARE_EQUAL(std::wstring(L"NestedHub"), inventory.ResolveParentHub(devicePort).InstanceId);
+    }
+
+    TEST_METHOD(RootHubNumbering)
+    {
+        const usb::Hub rootA{.InstanceId = L"RootA"};
+        const usb::Hub rootB{.InstanceId = L"RootB"};
+        const usb::Hub rootC{.InstanceId = L"RootC"};
+        const auto rootNumber = [](const usb::Inventory& inventory, const usb::Hub& root) {
+            return inventory.GetPortId({.HubInstanceId = root.InstanceId, .Port = 1}).Parts.front();
+        };
+
+        const usb::Inventory initial({rootC, rootB});
+        const auto numberB = rootNumber(initial, rootB);
+        const auto numberC = rootNumber(initial, rootC);
+        VERIFY_ARE_EQUAL(numberB + 1, numberC);
+
+        const usb::Inventory reordered({rootB, rootC});
+        VERIFY_ARE_EQUAL(numberB, rootNumber(reordered, rootB));
+        VERIFY_ARE_EQUAL(numberC, rootNumber(reordered, rootC));
+
+        const usb::Inventory removed({rootC});
+        VERIFY_ARE_EQUAL(numberC, rootNumber(removed, rootC));
+
+        const usb::Inventory added({rootA, rootC});
+        VERIFY_ARE_EQUAL(numberC, rootNumber(added, rootC));
+        VERIFY_ARE_EQUAL(numberC + 1, rootNumber(added, rootA));
+
+        const usb::Inventory restored({rootA, rootB, rootC});
+        VERIFY_ARE_EQUAL(numberB, rootNumber(restored, rootB));
+    }
+};
+
+} // namespace UsbTests
