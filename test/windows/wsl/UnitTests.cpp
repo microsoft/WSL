@@ -2648,10 +2648,17 @@ Usage:
 
         // Deny the user read access to .wslconfig. The service should open the file as the user and fail.
         {
+            PACL originalAcl{};
+            wil::unique_hlocal descriptor;
+            THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
+                wslConfigPath.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &originalAcl, nullptr, &descriptor));
+
             const auto tokenUser = wil::get_token_information<TOKEN_USER>();
+            auto restoreAcl = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+                THROW_IF_WIN32_ERROR(SetNamedSecurityInfoW(
+                    const_cast<LPWSTR>(wslConfigPath.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, originalAcl, nullptr));
+            });
             SetPathAccess(wslConfigPath, FILE_READ_DATA, DENY_ACCESS, tokenUser->User.Sid);
-            auto restoreAcl = wil::scope_exit_log(
-                WI_DIAGNOSTICS_INFO, [&]() { SetPathAccess(wslConfigPath, 0, REVOKE_ACCESS, tokenUser->User.Sid); });
 
             WslShutdown();
             auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"echo ok");
