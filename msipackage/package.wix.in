@@ -690,7 +690,7 @@
         <?define InstallAuditManifest = '"[System64Folder]wevtutil.exe" im "[INSTALLDIR]wslsecurityaudit.man" /rf:"[INSTALLDIR]wsl.exe" /mf:"[INSTALLDIR]wsl.exe"' ?>
         <?define RemoveAuditManifest = '"[System64Folder]wevtutil.exe" um "[INSTALLDIR]wslsecurityaudit.man"' ?>
         <CustomAction Id="InstallSecurityAudit" Directory="System64Folder" Impersonate="no"
-            ExeCommand="$(var.InstallAuditManifest)" Execute="deferred" Return="check" />
+            ExeCommand="$(var.InstallAuditManifest)" Execute="deferred" Return="ignore" />
         <CustomAction Id="RollbackInstallSecurityAudit" Directory="System64Folder" Impersonate="no"
             ExeCommand="$(var.RemoveAuditManifest)" Execute="rollback" Return="ignore" />
         <CustomAction Id="UninstallSecurityAudit" Directory="System64Folder" Impersonate="no"
