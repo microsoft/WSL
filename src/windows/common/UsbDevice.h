@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <wil/resource.h>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +23,10 @@ struct Hub
 
 struct Device
 {
+    bool IsRedirected() const;
+    bool IsReady() const;
+    std::optional<std::wstring> ProbeWinUsb() const;
+
     std::wstring HubInstanceId;
     uint32_t Port = 0;
     std::wstring InstanceId;
@@ -52,5 +57,8 @@ private:
     _Guarded_by_(s_rootHubNumberingLock) static std::vector<std::wstring> s_rootHubNumberingTable;
     std::vector<std::wstring> m_rootHubs;
 };
+
+void GrantDeviceAccess(const std::wstring& InterfacePath, PSID UserSid);
+void CyclePort(const std::wstring& HubInstanceId, uint32_t Port);
 
 } // namespace wsl::windows::common::usb

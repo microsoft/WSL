@@ -2,11 +2,15 @@
 
 #include "precomp.h"
 #include "UsbDevice.h"
+#include "UsbUxdRegistry.h"
 #include "stringshared.h"
+#include <aclapi.h>
 #include <cfgmgr32.h>
 #include <limits>
 #include <setupapi.h>
 #include <usbiodef.h>
+#include <usbioctl.h>
+#include <winusb.h>
 
 #define THROW_IF_CM_ERROR(result) THROW_IF_WIN32_ERROR(CM_MapCrToWin32Err((result), ERROR_GEN_FAILURE))
 
@@ -19,6 +23,7 @@ namespace {
     constexpr std::wstring_view c_hubClassPrefix = L"USB\\Class_09";
 
     using DeviceInfoSet = wil::unique_any<HDEVINFO, decltype(&SetupDiDestroyDeviceInfoList), SetupDiDestroyDeviceInfoList>;
+    using WinUsbHandle = wil::unique_any<WINUSB_INTERFACE_HANDLE, decltype(&WinUsb_Free), WinUsb_Free>;
 
     struct DeviceInterface
     {
@@ -356,6 +361,90 @@ const Hub& Inventory::ResolveParentHub(const PortId& Port) const
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), hub == Hubs.end());
     }
     return *hub;
+}
+
+bool Device::IsRedirected() const
+{
+    return std::ranges::any_of(HardwareIds, [](const auto& id) { return IsEqual(id, uxd::c_winusbHardwareId, true); });
+}
+
+bool Device::IsReady() const
+{
+    return IsRedirected() && IsEqual(Service, L"WINUSB", true) && WI_IsFlagSet(Status, DN_STARTED) &&
+           WI_IsFlagClear(Status, DN_HAS_PROBLEM) && !InterfacePaths.empty();
+}
+
+std::optional<std::wstring> Device::ProbeWinUsb() const
+{
+    if (!IsReady())
+    {
+        return {};
+    }
+
+    const auto& path = InterfacePaths.front();
+    wil::unique_hfile file(CreateFileW(
+        path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr));
+    THROW_LAST_ERROR_IF_MSG(!file, "Opening USB device '%ls'", path.c_str());
+
+    WinUsbHandle usb;
+    THROW_IF_WIN32_BOOL_FALSE_MSG(WinUsb_Initialize(file.get(), usb.put()), "Initializing WinUSB device '%ls'", path.c_str());
+    return path;
+}
+
+void GrantDeviceAccess(const std::wstring& InterfacePath, PSID UserSid)
+{
+    THROW_HR_IF(E_INVALIDARG, UserSid == nullptr || !IsValidSid(UserSid));
+
+    wil::unique_hfile file(CreateFileW(
+        InterfacePath.c_str(), READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr));
+    THROW_LAST_ERROR_IF_MSG(!file, "Opening USB device '%ls' to set permissions", InterfacePath.c_str());
+
+    BYTE systemSid[SECURITY_MAX_SID_SIZE]{};
+    BYTE adminSid[SECURITY_MAX_SID_SIZE]{};
+    DWORD size = sizeof(systemSid);
+    THROW_IF_WIN32_BOOL_FALSE(CreateWellKnownSid(WinLocalSystemSid, nullptr, systemSid, &size));
+    size = sizeof(adminSid);
+    THROW_IF_WIN32_BOOL_FALSE(CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, adminSid, &size));
+
+    const auto makeAccess = [](PSID sid, DWORD permissions) {
+        EXPLICIT_ACCESSW access{};
+        access.grfAccessPermissions = permissions;
+        access.grfAccessMode = SET_ACCESS;
+        access.grfInheritance = NO_INHERITANCE;
+        BuildTrusteeWithSidW(&access.Trustee, sid);
+        return access;
+    };
+    EXPLICIT_ACCESSW access[] = {
+        makeAccess(systemSid, GENERIC_ALL), makeAccess(adminSid, GENERIC_ALL), makeAccess(UserSid, GENERIC_READ | GENERIC_WRITE)};
+
+    wil::unique_hlocal_ptr<ACL> acl;
+    THROW_IF_WIN32_ERROR(SetEntriesInAclW(ARRAYSIZE(access), access, nullptr, wil::out_param(acl)));
+    THROW_IF_WIN32_ERROR(SetSecurityInfo(file.get(), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, acl.get(), nullptr));
+}
+
+void CyclePort(const std::wstring& HubInstanceId, uint32_t Port)
+{
+    const auto hubs = EnumerateDeviceInterfaces(GUID_DEVINTERFACE_USB_HUB, HubInstanceId.c_str());
+    THROW_WIN32_IF(ERROR_NOT_FOUND, hubs.empty());
+    wil::unique_hfile file(CreateFileW(
+        hubs.front().InterfacePath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr));
+    THROW_LAST_ERROR_IF_MSG(!file, "Opening USB hub '%ls'", HubInstanceId.c_str());
+
+    USB_CYCLE_PORT_PARAMS parameters{};
+    parameters.ConnectionIndex = Port;
+    DWORD returned = 0;
+    THROW_IF_WIN32_BOOL_FALSE_MSG(
+        DeviceIoControl(file.get(), IOCTL_USB_HUB_CYCLE_PORT, &parameters, sizeof(parameters), &parameters, sizeof(parameters), &returned, nullptr),
+        "Cycling USB hub '%ls' port %u",
+        HubInstanceId.c_str(),
+        Port);
+    THROW_HR_IF_MSG(
+        HRESULT_FROM_WIN32(ERROR_GEN_FAILURE),
+        parameters.StatusReturned != 0,
+        "Cycling USB hub '%ls' port %u failed with USB status 0x%08X",
+        HubInstanceId.c_str(),
+        Port,
+        parameters.StatusReturned);
 }
 
 } // namespace wsl::windows::common::usb
