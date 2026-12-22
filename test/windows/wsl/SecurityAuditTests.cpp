@@ -18,123 +18,119 @@
 #define _NTDEF_
 #include <ntsecapi.h>
 #pragma pop_macro("_NTDEF_")
+#include <winevt.h>
 #include <regex>
 #include <nlohmann/json.hpp>
 
 namespace SecurityAuditTests {
 namespace {
     constexpr wchar_t c_source[] = L"Microsoft-Windows-WSL-SecurityAudit";
-    using unique_event_log = wil::unique_any<HANDLE, decltype(&CloseEventLog), CloseEventLog>;
+    constexpr wchar_t c_channel[] = L"Microsoft-Windows-WSL/SecurityAudit";
+    constexpr GUID c_applicationGeneratedAuditSubcategory{0x0cce9222, 0x69ae, 0x11d9, {0xbe, 0xd3, 0x50, 0x50, 0x54, 0x50, 0x30, 0x30}};
+    using unique_evt = wil::unique_any<EVT_HANDLE, decltype(&EvtClose), EvtClose>;
     using unique_audit_policy = wil::unique_any<PAUDIT_POLICY_INFORMATION, decltype(&AuditFree), AuditFree>;
 
     struct AuditEvent
     {
+        unique_evt handle;
         DWORD id;
         std::vector<std::wstring> strings;
     };
 
-    DWORD LatestSecurityRecord()
+    unique_evt QueryEvents(PCWSTR channel, PCWSTR filter)
     {
-        unique_event_log log{OpenEventLogW(nullptr, L"Security")};
-        THROW_LAST_ERROR_IF(!log);
-        DWORD oldest{};
-        DWORD count{};
-        THROW_IF_WIN32_BOOL_FALSE(GetOldestEventLogRecord(log.get(), &oldest));
-        THROW_IF_WIN32_BOOL_FALSE(GetNumberOfEventLogRecords(log.get(), &count));
-        return count == 0 ? 0 : oldest + count - 1;
+        unique_evt query{EvtQuery(nullptr, channel, filter, EvtQueryChannelPath | EvtQueryReverseDirection)};
+        THROW_LAST_ERROR_IF(!query);
+        return query;
     }
 
-    std::optional<AuditEvent> FindAuditEvent(DWORD after, const std::function<bool(const AuditEvent&)>& matches)
+    unique_evt NextEvent(EVT_HANDLE query)
     {
-        unique_event_log log{OpenEventLogW(nullptr, L"Security")};
-        THROW_LAST_ERROR_IF(!log);
-        std::vector<BYTE> buffer(64 * 1024);
-        for (;;)
+        unique_evt event;
+        DWORD returned{};
+        if (!EvtNext(query, 1, &event, INFINITE, 0, &returned))
         {
-            DWORD bytes{};
-            DWORD needed{};
-            if (!ReadEventLogW(
-                    log.get(), EVENTLOG_SEQUENTIAL_READ | EVENTLOG_BACKWARDS_READ, 0, buffer.data(), static_cast<DWORD>(buffer.size()), &bytes, &needed))
-            {
-                const auto error = GetLastError();
-                if (error == ERROR_HANDLE_EOF)
-                {
-                    return {};
-                }
-                if (error == ERROR_INSUFFICIENT_BUFFER)
-                {
-                    buffer.resize(needed);
-                    continue;
-                }
-                THROW_WIN32(error);
-            }
+            THROW_LAST_ERROR_IF(GetLastError() != ERROR_NO_MORE_ITEMS);
+        }
+        return event;
+    }
 
-            for (DWORD offset = 0; offset < bytes;)
+    std::vector<EVT_VARIANT> RenderValues(EVT_HANDLE event, EVT_RENDER_CONTEXT_FLAGS flags, DWORD& count)
+    {
+        unique_evt context{EvtCreateRenderContext(0, nullptr, flags)};
+        THROW_LAST_ERROR_IF(!context);
+        DWORD bytes{};
+        THROW_LAST_ERROR_IF(!EvtRender(context.get(), event, EvtRenderEventValues, 0, nullptr, &bytes, &count) && GetLastError() != ERROR_INSUFFICIENT_BUFFER);
+        std::vector<EVT_VARIANT> buffer((bytes + sizeof(EVT_VARIANT) - 1) / sizeof(EVT_VARIANT));
+        THROW_IF_WIN32_BOOL_FALSE(EvtRender(context.get(), event, EvtRenderEventValues, bytes, buffer.data(), &bytes, &count));
+        return buffer;
+    }
+
+    uint64_t LatestRecord(PCWSTR channel = c_channel)
+    {
+        auto query = QueryEvents(channel, L"*");
+        auto event = NextEvent(query.get());
+        if (!event)
+        {
+            return 0;
+        }
+        DWORD count{};
+        const auto system = RenderValues(event.get(), EvtRenderContextSystem, count);
+        THROW_HR_IF(E_UNEXPECTED, count <= EvtSystemEventRecordId);
+        return system[EvtSystemEventRecordId].UInt64Val;
+    }
+
+    std::optional<AuditEvent> FindAuditEvent(uint64_t after, const std::function<bool(const AuditEvent&)>& matches)
+    {
+        auto query =
+            QueryEvents(c_channel, std::format(L"*[System[Provider[@Name='{}'] and EventRecordID > {}]]", c_source, after).c_str());
+        while (auto handle = NextEvent(query.get()))
+        {
+            DWORD count{};
+            const auto system = RenderValues(handle.get(), EvtRenderContextSystem, count);
+            THROW_HR_IF(E_UNEXPECTED, count <= EvtSystemEventID);
+            AuditEvent event{std::move(handle), system[EvtSystemEventID].UInt16Val, {}};
+            const auto values = RenderValues(event.handle.get(), EvtRenderContextUser, count);
+            for (DWORD index = 0; index < count; ++index)
             {
-                const auto* record = reinterpret_cast<const EVENTLOGRECORD*>(buffer.data() + offset);
-                THROW_HR_IF(E_UNEXPECTED, record->Length < sizeof(*record) || record->Length > bytes - offset);
-                if (record->RecordNumber <= after)
-                {
-                    return {};
-                }
-                const auto* source = reinterpret_cast<const wchar_t*>(record + 1);
-                if (wcscmp(source, c_source) == 0)
-                {
-                    VERIFY_ARE_EQUAL(static_cast<WORD>(EVENTLOG_AUDIT_SUCCESS), record->EventType);
-                    AuditEvent event{record->EventID, {}};
-                    const auto* text = reinterpret_cast<const wchar_t*>(reinterpret_cast<const BYTE*>(record) + record->StringOffset);
-                    for (WORD index = 0; index < record->NumStrings; ++index)
-                    {
-                        event.strings.emplace_back(text);
-                        text += wcslen(text) + 1;
-                    }
-                    if (matches(event))
-                    {
-                        return event;
-                    }
-                }
-                offset += record->Length;
+                THROW_HR_IF(E_UNEXPECTED, values[index].Type != EvtVarTypeString);
+                event.strings.emplace_back(values[index].StringVal);
+            }
+            if (matches(event))
+            {
+                return event;
             }
         }
+        return {};
     }
 
-    std::optional<AuditEvent> FindAuditEvent(DWORD after, uint32_t pid)
+    std::optional<AuditEvent> FindAuditEvent(uint64_t after, uint32_t pid)
     {
         return FindAuditEvent(after, [pid](const AuditEvent& event) {
-            return event.id == MSG_PROCESS_EXECUTED_DETAILS && !event.strings.empty() && event.strings.front() == std::to_wstring(pid);
+            return event.id == MSG_PROCESS_EXECUTED_DETAILS.Id && !event.strings.empty() && event.strings.front() == std::to_wstring(pid);
         });
     }
 
     void VerifyRenderedEvent(const AuditEvent& event, uint32_t pid)
     {
-        VERIFY_ARE_EQUAL(size_t{4}, event.strings.size());
+        VERIFY_ARE_EQUAL(size_t{5}, event.strings.size());
+        VERIFY_IS_TRUE(event.strings[4].empty());
         VERIFY_ARE_EQUAL(std::to_wstring(pid), event.strings[0]);
         VERIFY_ARE_EQUAL(wsl::shared::Localization::MessageSecurityAuditProcessExecution(), event.strings[1]);
         const auto details = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(event.strings[2]));
         VERIFY_ARE_EQUAL(1, details.at("schemaVersion").get<int>());
         VERIFY_ARE_EQUAL(pid, details.at("pid").get<uint32_t>());
 
-        const auto key = wsl::windows::common::registry::OpenKey(
-            HKEY_LOCAL_MACHINE, std::format(L"SYSTEM\\CurrentControlSet\\Services\\EventLog\\Security\\{}", c_source).c_str(), KEY_READ);
-        const auto messageFile = wsl::windows::common::registry::ReadString(key.get(), nullptr, L"EventMessageFile");
-        wil::unique_hmodule module{LoadLibraryExW(messageFile.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE)};
-        THROW_LAST_ERROR_IF(!module);
-        DWORD_PTR arguments[] = {
-            reinterpret_cast<DWORD_PTR>(event.strings[0].c_str()),
-            reinterpret_cast<DWORD_PTR>(event.strings[1].c_str()),
-            reinterpret_cast<DWORD_PTR>(event.strings[2].c_str()),
-            reinterpret_cast<DWORD_PTR>(event.strings[3].c_str())};
-        wil::unique_hlocal_string rendered;
+        unique_evt publisher{EvtOpenPublisherMetadata(nullptr, c_source, nullptr, 0, 0)};
+        THROW_LAST_ERROR_IF(!publisher);
+        DWORD size{};
         THROW_LAST_ERROR_IF(
-            FormatMessageW(
-                FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_ARGUMENT_ARRAY,
-                module.get(),
-                event.id,
-                0,
-                reinterpret_cast<PWSTR>(rendered.put()),
-                0,
-                reinterpret_cast<va_list*>(arguments)) == 0);
-        VERIFY_ARE_EQUAL(event.strings[1] + L"\r\n\r\n" + event.strings[3] + L"\r\n", std::wstring(rendered.get()));
+            !EvtFormatMessage(publisher.get(), event.handle.get(), 0, 0, nullptr, EvtFormatMessageEvent, 0, nullptr, &size) &&
+            GetLastError() != ERROR_INSUFFICIENT_BUFFER);
+        std::wstring rendered(size, L'\0');
+        THROW_IF_WIN32_BOOL_FALSE(
+            EvtFormatMessage(publisher.get(), event.handle.get(), 0, 0, nullptr, EvtFormatMessageEvent, size, rendered.data(), &size));
+        VERIFY_IS_TRUE(rendered.starts_with(event.strings[1] + L"\r\n\r\n" + event.strings[3]));
     }
 
     template <typename Callback>
@@ -152,7 +148,7 @@ namespace {
 
         GUID categories[] = {
             wsl::windows::common::securityaudit::c_processCreationAuditSubcategory,
-            wsl::windows::common::securityaudit::c_applicationGeneratedAuditSubcategory,
+            c_applicationGeneratedAuditSubcategory,
             wsl::windows::common::securityaudit::c_filteringPlatformConnectionAuditSubcategory,
             wsl::windows::common::securityaudit::c_securitySystemExtensionAuditSubcategory,
             wsl::windows::common::securityaudit::c_authorizationPolicyChangeAuditSubcategory};
@@ -191,7 +187,7 @@ namespace {
     void VerifyAuditPolicy(bool processCreation, bool applicationGenerated)
     {
         WithAuditPolicy(processCreation, applicationGenerated, false, [&] {
-            const bool enabled = processCreation && applicationGenerated;
+            const bool enabled = processCreation;
             const size_t probeCount = enabled ? 120 : 12;
             const auto command = std::format(
                 L"set -eu\n"
@@ -221,7 +217,8 @@ namespace {
             RegistryKeyChange vmCommand(HKEY_LOCAL_MACHINE, c_configKey, c_vmCommand, command);
             auto stop = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [] { StopWslService(); });
 
-            const auto after = LatestSecurityRecord();
+            const auto securityAfter = LatestRecord(L"Security");
+            const auto after = LatestRecord();
             RestartWslService();
             {
                 // The plugin probes the root PID namespace without occupying the watchdog's debug console.
@@ -229,6 +226,10 @@ namespace {
             }
             StopWslService();
             stop.release();
+
+            const auto filter = std::format(L"*[System[Provider[@Name='{}'] and EventRecordID > {}]]", c_source, securityAfter);
+            auto security = QueryEvents(L"Security", filter.c_str());
+            VERIFY_IS_FALSE(!!NextEvent(security.get()));
 
             const auto output = wsl::shared::string::ReadFile<char>(logFile.c_str());
             LogInfo("Audit plugin output: %hs", output.c_str());
@@ -255,13 +256,13 @@ namespace {
                 }
                 VERIFY_IS_FALSE(!enabled && event.has_value());
             }
-            VERIFY_IS_FALSE(enabled, L"No matching WSL process execution event was written to the Security log");
+            VERIFY_IS_FALSE(enabled, L"No matching WSL process execution event was written to the WSL audit channel");
         });
     }
 
     void VerifyWslcAuditPolicy(bool processCreation, bool applicationGenerated)
     {
-        const bool enabled = processCreation && applicationGenerated;
+        const bool enabled = processCreation;
         WithAuditPolicy(processCreation, applicationGenerated, enabled, [&] {
             using namespace wsl::windows::common;
             WSADATA data{};
@@ -290,7 +291,7 @@ namespace {
             security::ConfigureForCOMImpersonation(session.get());
             auto terminate = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { VERIFY_SUCCEEDED(session->Terminate()); });
 
-            const auto after = LatestSecurityRecord();
+            const auto after = LatestRecord();
             std::optional<AuditEvent> ready;
             const auto deadline = std::chrono::steady_clock::now() + (enabled ? 60s : 3s);
             do
@@ -319,6 +320,7 @@ namespace {
             }
 
             VERIFY_ARE_EQUAL(size_t{5}, ready->strings.size());
+            VERIFY_IS_FALSE(ready->strings[4].empty());
             LoadTestImage(*session, "python:3.12-alpine");
             WSLCContainerLauncher launcher("python:3.12-alpine", "", {"/bin/sleep", "120"}, {}, "none");
             auto container = launcher.Launch(*session);
@@ -343,7 +345,7 @@ namespace {
                 "client.connect(server.getsockname())\n"
                 "accepted,peer=server.accept()\n"
                 "print('audit-complete',flush=True)\n";
-            const auto containerAfter = LatestSecurityRecord();
+            const auto containerAfter = LatestRecord();
             auto process = WSLCProcessLauncher("", {"python", "-c", script}, {}, WSLCProcessFlagsStdin).Launch(container.Get());
             int pid{};
             VERIFY_SUCCEEDED(process.Get().GetPid(&pid));
@@ -355,7 +357,13 @@ namespace {
             VERIFY_IS_TRUE(result.Output.at(1).find("audit-complete") != std::string::npos);
 
             for (DWORD eventId :
-                 {MSG_PROCESS_EXECUTED_DETAILS, MSG_PROCESS_CREATED, MSG_NETWORK_SOCKET, MSG_NETWORK_BIND, MSG_NETWORK_CONNECT, MSG_NETWORK_ACCEPT, MSG_PRIVILEGE_TRANSITION})
+                 {MSG_PROCESS_EXECUTED_DETAILS.Id,
+                  MSG_PROCESS_CREATED.Id,
+                  MSG_NETWORK_SOCKET.Id,
+                  MSG_NETWORK_BIND.Id,
+                  MSG_NETWORK_CONNECT.Id,
+                  MSG_NETWORK_ACCEPT.Id,
+                  MSG_PRIVILEGE_TRANSITION.Id})
             {
                 std::optional<AuditEvent> event;
                 const auto eventDeadline = std::chrono::steady_clock::now() + 15s;
@@ -371,11 +379,11 @@ namespace {
                         {
                             return false;
                         }
-                        if (eventId == MSG_PRIVILEGE_TRANSITION)
+                        if (eventId == MSG_PRIVILEGE_TRANSITION.Id)
                         {
                             return fields.value("syscall", "") == "setgid" && fields.value("newGid", 0u) == gid;
                         }
-                        return fields.at(eventId == MSG_PROCESS_CREATED ? "parentPid" : "pid").get<int>() == pid;
+                        return fields.at(eventId == MSG_PROCESS_CREATED.Id ? "parentPid" : "pid").get<int>() == pid;
                     });
                     if (event)
                     {
@@ -388,6 +396,7 @@ namespace {
             }
         });
     }
+
 } // namespace
 
 class SecurityAuditTests

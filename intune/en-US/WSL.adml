@@ -51,7 +51,7 @@
         <string id="NetworkingModeVirtioProxy"><!-- _locComment_text="{Locked}" -->Consomme</string>
 
         <string id="AuditMountNamespaceChanges"><!-- _locComment_text='{Locked="WSL"}' -->Audit mount and namespace changes</string>
-        <string id="AuditMountNamespaceChangesExplain"><!-- _locComment_text='{Locked="WSL"}{Locked="Application Generated"}' -->This policy controls whether WSL audits Linux mount and namespace change operations (such as setns and unshare) in the Windows Security event log. Auditing defaults to off when not configured. Requires Windows Audit Policy Object Access -> Application Generated (Success) to be enabled.</string>
+        <string id="AuditMountNamespaceChangesExplain"><!-- _locComment_text='{Locked="WSL"}{Locked="Microsoft-Windows-WSL/SecurityAudit"}' -->This policy controls whether WSL logs Linux mount and namespace change operations (such as setns and unshare) to Microsoft-Windows-WSL/SecurityAudit in Event Viewer. Auditing defaults to off when not configured.</string>
         <string id="AuditMountNamespaceNone">No auditing</string>
         <string id="AuditMountNamespaceSuccess">Success</string>
         <string id="AuditMountNamespaceFailure">Failure</string>
