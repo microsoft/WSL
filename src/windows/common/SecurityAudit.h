@@ -2,13 +2,12 @@
 
 #pragma once
 
-#include <authz.h>
+#include <evntprov.h>
 #include <gsl/gsl>
 #include <guiddef.h>
 #include <wil/resource.h>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <nlohmann/json_fwd.hpp>
@@ -17,7 +16,6 @@
 namespace wsl::windows::common::securityaudit {
 
 inline constexpr GUID c_processCreationAuditSubcategory{0x0cce922b, 0x69ae, 0x11d9, {0xbe, 0xd3, 0x50, 0x50, 0x54, 0x50, 0x30, 0x30}};
-inline constexpr GUID c_applicationGeneratedAuditSubcategory{0x0cce9222, 0x69ae, 0x11d9, {0xbe, 0xd3, 0x50, 0x50, 0x54, 0x50, 0x30, 0x30}};
 inline constexpr GUID c_filteringPlatformConnectionAuditSubcategory{
     0x0cce9226, 0x69ae, 0x11d9, {0xbe, 0xd3, 0x50, 0x50, 0x54, 0x50, 0x30, 0x30}};
 inline constexpr GUID c_securitySystemExtensionAuditSubcategory{0x0cce9211, 0x69ae, 0x11d9, {0xbe, 0xd3, 0x50, 0x50, 0x54, 0x50, 0x30, 0x30}};
@@ -46,7 +44,6 @@ struct FormattedAuditEvent
 
 uint32_t QueryEnabledCategories();
 bool Enabled();
-void Uninstall();
 std::optional<std::string> GetHostDeviceId();
 bool ShouldReportNetworkAudit(uint32_t categories, const LX_INIT_NETWORK_AUDIT& event);
 bool ShouldReportSystemAudit(uint32_t categories, const LX_INIT_SYSTEM_AUDIT& event);
@@ -77,13 +74,11 @@ public:
     NON_COPYABLE(EventSource);
     NON_MOVABLE(EventSource);
 
-    void Report(DWORD eventId, std::span<const std::wstring> fields);
+    void Report(const EVENT_DESCRIPTOR& event, uint32_t pid, std::wstring description, const FormattedAuditEvent& formatted);
 
 private:
-    static void Close(AUTHZ_SECURITY_EVENT_PROVIDER_HANDLE provider) noexcept;
     std::wstring m_wslcVmId;
-    wil::unique_handle m_token;
-    wil::unique_any<AUTHZ_SECURITY_EVENT_PROVIDER_HANDLE, decltype(&Close), Close> m_provider;
+    wil::unique_any<REGHANDLE, decltype(&EventUnregister), EventUnregister> m_provider;
 };
 
 void ReportEvent(

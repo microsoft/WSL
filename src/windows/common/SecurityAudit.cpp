@@ -6,7 +6,6 @@
 #include "securityaudit/ProcessExecutionAuditFormatter.h"
 #include "securityaudit/NetworkAuditFormatter.h"
 #include "securityaudit/SystemAuditFormatter.h"
-#include "WslSecurity.h"
 #include "registry.hpp"
 #include "stringshared.h"
 #include "wslpolicies.h"
@@ -21,49 +20,11 @@
 #include <nlohmann/json.hpp>
 
 namespace wsl::windows::common::securityaudit {
-namespace {
-    constexpr wchar_t c_source[] = L"Microsoft-Windows-WSL-SecurityAudit";
-
-    wil::unique_handle AcquireTokenWithPrivilege(PCWSTR privilege)
-    {
-        wil::unique_handle processToken;
-        THROW_IF_WIN32_BOOL_FALSE(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &processToken));
-        wil::unique_handle token;
-        THROW_IF_WIN32_BOOL_FALSE(DuplicateTokenEx(
-            processToken.get(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation, TokenImpersonation, &token));
-        security::EnableTokenPrivilege(token.get(), privilege);
-        // AdjustTokenPrivileges can return TRUE without assigning the requested privilege.
-        THROW_IF_WIN32_ERROR(GetLastError());
-        return token;
-    }
-
-    void EnsureInstalled()
-    {
-        static wil::srwlock installLock;
-        auto lock = installLock.lock_exclusive();
-        auto token = AcquireTokenWithPrivilege(SE_SECURITY_NAME);
-        auto impersonation = wil::impersonate_token(token.get());
-
-        std::wstring name(c_source);
-        std::wstring path = (wslutil::GetBasePath() / L"wsl.exe").wstring();
-        AUTHZ_SOURCE_SCHEMA_REGISTRATION registration{};
-        registration.dwFlags = AUTHZ_ALLOW_MULTIPLE_SOURCE_INSTANCES;
-        registration.szEventSourceName = name.data();
-        registration.szEventMessageFile = path.data();
-        if (!AuthzInstallSecurityEventSource(0, &registration))
-        {
-            const auto error = GetLastError();
-            THROW_WIN32_IF(error, error != ERROR_OBJECT_ALREADY_EXISTS);
-        }
-    }
-} // namespace
 
 uint32_t QueryEnabledCategories()
 {
     auto self = wil::run_as_self();
-    // Both category policy and Object Access -> Application Generated (required by Authz) must be enabled.
     GUID categories[] = {
-        c_applicationGeneratedAuditSubcategory,
         c_processCreationAuditSubcategory,
         c_filteringPlatformConnectionAuditSubcategory,
         c_securitySystemExtensionAuditSubcategory,
@@ -71,29 +32,24 @@ uint32_t QueryEnabledCategories()
     wil::unique_any<PAUDIT_POLICY_INFORMATION, decltype(&AuditFree), AuditFree> policy;
     THROW_LAST_ERROR_IF(!AuditQuerySystemPolicy(categories, ARRAYSIZE(categories), &policy));
 
-    if ((policy.get()[0].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) == 0)
-    {
-        return LxSecurityAuditNone;
-    }
-
     uint32_t enabled = LxSecurityAuditNone;
-    if ((policy.get()[1].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
+    if ((policy.get()[0].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
     {
         enabled |= LxSecurityAuditProcessExecution | LxSecurityAuditProcessCreation;
     }
-    if ((policy.get()[2].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
+    if ((policy.get()[1].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
     {
         enabled |= LxSecurityAuditNetworkSuccess;
     }
-    if ((policy.get()[2].AuditingInformation & POLICY_AUDIT_EVENT_FAILURE) != 0)
+    if ((policy.get()[1].AuditingInformation & POLICY_AUDIT_EVENT_FAILURE) != 0)
     {
         enabled |= LxSecurityAuditNetworkFailure;
     }
-    if ((policy.get()[3].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
+    if ((policy.get()[2].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
     {
         enabled |= LxSecurityAuditKernelModuleSuccess;
     }
-    if ((policy.get()[4].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
+    if ((policy.get()[3].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
     {
         enabled |= LxSecurityAuditPrivilegeSuccess;
     }
@@ -224,18 +180,6 @@ std::wstring FormatAttributionDisplay(const nlohmann::json& data, bool includeDi
         FormatEventField(data, "hostDeviceId"), FormatEventField(data, "wslDeviceId"), FormatEventField(data, "containerId"));
 }
 
-void Uninstall()
-{
-    auto token = AcquireTokenWithPrivilege(SE_SECURITY_NAME);
-    auto impersonation = wil::impersonate_token(token.get());
-    if (!AuthzUninstallSecurityEventSource(0, c_source))
-    {
-        // Auditing may never have been enabled, so the source may not have been installed.
-        const auto error = GetLastError();
-        THROW_WIN32_IF(error, error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND);
-    }
-}
-
 std::string EscapeEventParameters(std::string_view text)
 {
     std::string escaped;
@@ -294,51 +238,28 @@ std::wstring FormatSyscallEventDisplay(std::string_view syscall, std::wstring_vi
         L"\n\n" + std::wstring(text));
 }
 
-EventSource::EventSource(std::wstring wslcVmId) :
-    m_wslcVmId(std::move(wslcVmId)), m_token(AcquireTokenWithPrivilege(SE_AUDIT_NAME))
+EventSource::EventSource(std::wstring wslcVmId) : m_wslcVmId(std::move(wslcVmId))
 {
-    auto impersonation = wil::impersonate_token(m_token.get());
-    EnsureInstalled();
-    THROW_IF_WIN32_BOOL_FALSE(AuthzRegisterSecurityEventSource(0, c_source, &m_provider));
+    THROW_IF_WIN32_ERROR(EventRegister(&WslSecurityAudit, nullptr, nullptr, &m_provider));
 }
 
-void EventSource::Close(AUTHZ_SECURITY_EVENT_PROVIDER_HANDLE provider) noexcept
+void EventSource::Report(const EVENT_DESCRIPTOR& event, uint32_t pid, std::wstring description, const FormattedAuditEvent& formatted)
 {
-    LOG_IF_WIN32_BOOL_FALSE(AuthzUnregisterSecurityEventSource(0, &provider));
-}
-
-void EventSource::Report(DWORD eventId, std::span<const std::wstring> fields)
-{
-    const size_t totalFields = fields.size() + (m_wslcVmId.empty() ? 0 : 1);
-    THROW_HR_IF(E_INVALIDARG, eventId > UINT16_MAX || fields.size() < 2 || totalFields > USHRT_MAX);
-    std::wstring wslcDisplayField;
+    // EventWrite also returns success when the provider has no enabled consumer.
+    THROW_WIN32_IF(ERROR_INVALID_STATE, !EventEnabled(m_provider.get(), &event));
+    const auto vmPid = pid != 0 ? std::to_wstring(pid) : L"";
     if (!m_wslcVmId.empty())
     {
-        wslcDisplayField = fields[1] + L"\r\n" + wsl::shared::Localization::MessageWslcAuditVmId(m_wslcVmId);
+        description += L"\r\n" + wsl::shared::Localization::MessageWslcAuditVmId(m_wslcVmId);
     }
-    auto impersonation = wil::impersonate_token(m_token.get());
-    std::array<AUDIT_PARAM, 8> stackValues{};
-    std::vector<AUDIT_PARAM> heapValues;
-    AUDIT_PARAM* values = stackValues.data();
-    if (totalFields > stackValues.size())
+    const std::wstring* fields[] = {&vmPid, &description, &formatted.Details, &formatted.Display, &m_wslcVmId};
+    std::array<EVENT_DATA_DESCRIPTOR, ARRAYSIZE(fields)> values{};
+    for (size_t index = 0; index < values.size(); ++index)
     {
-        heapValues.resize(totalFields);
-        values = heapValues.data();
+        const auto& field = *fields[index];
+        EventDataDescCreate(&values[index], field.c_str(), gsl::narrow<ULONG>((field.size() + 1) * sizeof(wchar_t)));
     }
-    for (size_t index = 0; index < fields.size(); ++index)
-    {
-        values[index].Type = APT_String;
-        values[index].String =
-            (index == 1 && !m_wslcVmId.empty()) ? wslcDisplayField.data() : const_cast<PWSTR>(fields[index].c_str());
-    }
-    if (!m_wslcVmId.empty())
-    {
-        // Append a machine-readable origin without shifting existing PID, JSON or display insertions.
-        values[fields.size()].Type = APT_String;
-        values[fields.size()].String = m_wslcVmId.data();
-    }
-    AUDIT_PARAMS parameters{sizeof(AUDIT_PARAMS), APF_AuditSuccess, static_cast<USHORT>(totalFields), values};
-    THROW_IF_WIN32_BOOL_FALSE(AuthzReportSecurityEventFromParams(0, m_provider.get(), eventId, nullptr, &parameters));
+    THROW_IF_WIN32_ERROR(EventWrite(m_provider.get(), &event, static_cast<ULONG>(values.size()), values.data()));
 }
 
 AuditEventContext GetAuditEventContext(gsl::span<const gsl::byte> bytes)
