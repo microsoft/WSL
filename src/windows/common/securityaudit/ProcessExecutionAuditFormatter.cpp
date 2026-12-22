@@ -11,8 +11,6 @@
 
 namespace wsl::windows::common::securityaudit {
 
-static_assert(MSG_PROCESS_EXECUTED_DETAILS <= UINT16_MAX);
-
 bool IncludeProcessCommandLine()
 {
     auto self = wil::run_as_self();
@@ -157,12 +155,7 @@ FormattedAuditEvent FormatProcessExecution(gsl::span<gsl::byte> bytes, bool incl
 void ReportProcessExecutionDetails(EventSource& source, uint32_t pid, const FormattedAuditEvent& formatted)
 {
     THROW_HR_IF(E_INVALIDARG, pid == 0);
-    std::array<std::wstring, 4> fields{
-        std::to_wstring(pid),
-        wsl::shared::Localization::MessageSecurityAuditProcessExecution(),
-        formatted.Details,
-        formatted.Display};
-    source.Report(MSG_PROCESS_EXECUTED_DETAILS, fields);
+    source.Report(MSG_PROCESS_EXECUTED_DETAILS, pid, wsl::shared::Localization::MessageSecurityAuditProcessExecution(), formatted);
 }
 
 } // namespace wsl::windows::common::securityaudit

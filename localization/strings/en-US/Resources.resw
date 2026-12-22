@@ -2076,7 +2076,8 @@ You can also access more VS Code Remote options through the command palette with
     <value>Security audit</value>
   </data>
   <data name="Settings_SecurityAudit.Description" xml:space="preserve">
-    <value>Allow Linux security events from WSL 2 and WSLC to be written to the Windows Security log when Windows audit policies are enabled. Changes take effect after the virtual machines restart.</value>
+    <value>Log Linux security events from WSL 2 and WSLC to Microsoft-Windows-WSL/SecurityAudit in Event Viewer according to the configured audit policies. Changes take effect after the virtual machines restart.</value>
+    <comment>{Locked="Microsoft-Windows-WSL/SecurityAudit"}{Locked="WSL"}{Locked="WSLC"}</comment>
   </data>
   <data name="Settings_SecurityAuditToggleSwitch.AutomationProperties.Name" xml:space="preserve">
     <value>Security audit</value>

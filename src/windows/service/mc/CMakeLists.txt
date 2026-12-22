@@ -1,3 +1,3 @@
 add_mc(wslservicemc wsleventschema.mc)
-add_mc(wslsecurityauditmc wslsecurityaudit.mc NO_CUSTOMER_BIT)
+add_mc(wslsecurityauditmc wslsecurityaudit.man NO_CUSTOMER_BIT)
 set_target_properties(wslservicemc wslsecurityauditmc PROPERTIES FOLDER windows)
