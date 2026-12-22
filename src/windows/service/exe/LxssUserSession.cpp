@@ -3714,11 +3714,14 @@ void LxssUserSessionImpl::_ProcessImportResultMessage(
 
         if (Message.ShortcutIconIndex != 0)
         {
+            THROW_INVALID_ARG_IF(Message.ShortcutIconIndex > Span.size());
+            THROW_INVALID_ARG_IF(Message.ShortcutIconSize > Span.size() - Message.ShortcutIconIndex);
+            const auto iconData = Span.subspan(Message.ShortcutIconIndex, Message.ShortcutIconSize);
+
             iconPath = Configuration.BasePath / c_shortIconName;
             const wil::unique_handle icon{CreateFileW(iconPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr)};
             THROW_LAST_ERROR_IF(!icon);
 
-            const auto iconData = Span.subspan(Message.ShortcutIconIndex, Message.ShortcutIconSize);
             THROW_IF_WIN32_BOOL_FALSE(WriteFile(icon.get(), iconData.data(), static_cast<DWORD>(iconData.size_bytes()), nullptr, nullptr));
         }
         else
