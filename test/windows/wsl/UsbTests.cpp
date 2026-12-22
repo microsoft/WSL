@@ -9,6 +9,7 @@
 #include "retryshared.h"
 #include "stringshared.h"
 #include <cfgmgr32.h>
+#include <cstring>
 
 #define WSL_GET_USBIP_CLI_OR_SKIP(_cli) \
     const auto _cli = ::wsl::test::usbip::FindClient(); \
@@ -160,14 +161,30 @@ class UsbTests
                 }
             });
 
+            const auto before = uxd::ReadReservation(port);
+            VERIFY_IS_TRUE(before.has_value());
+            auto otherOwner = port;
+            VERIFY_SUCCEEDED(CoCreateGuid(&otherOwner.Id));
+            VERIFY_THROWS_SPECIFIC(uxd::RemoveReservation(otherOwner), wil::ResultException, [](const wil::ResultException& error) {
+                return error.GetErrorCode() == E_ACCESSDENIED;
+            });
+            const auto after = uxd::ReadReservation(port);
+            VERIFY_IS_TRUE(after.has_value());
+            VERIFY_ARE_EQUAL(0, std::memcmp(&*before, &*after, sizeof(*before)));
+
             usb::CyclePort(port.HubInstanceId, port.Port);
             const auto redirected = waitForDevice(isWinUSB, "switch to WinUSB");
             const auto path = redirected.ProbeWinUsb();
             VERIFY_IS_TRUE(path.has_value());
-            const auto owner = wil::get_token_information<TOKEN_USER>();
+            const auto token = GetNonElevatedToken(TokenImpersonation);
+            const auto owner = wil::get_token_information<TOKEN_USER>(token.get());
             usb::GrantDeviceAccess(*path, owner->User.Sid);
+
+            const auto runAsOwner = wil::impersonate_token(token.get());
+            VERIFY_IS_TRUE(redirected.ProbeWinUsb().has_value());
         }
 
+        VERIFY_IS_FALSE(uxd::HasReservation(port));
         const auto restored = waitForDevice(isSerial, "return to Windows");
         VERIFY_IS_TRUE(samePort(restored));
         VERIFY_ARE_EQUAL(original.Service, restored.Service);
