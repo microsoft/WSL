@@ -49,6 +49,7 @@ std::vector<syscall_config> BuildSyscallConfig(uint32_t categories)
         syscalls.push_back({__NR_accept, requireSuccess});
         syscalls.push_back({__NR_accept4, requireSuccess});
     }
+    /* Paused until the SDK provides module identity and pre-change credentials.
     if ((categories & LxSecurityAuditKernelModuleSuccess) != 0)
     {
         syscalls.push_back({__NR_init_module, true});
@@ -60,6 +61,7 @@ std::vector<syscall_config> BuildSyscallConfig(uint32_t categories)
         syscalls.push_back({__NR_setgid, true});
         syscalls.push_back({__NR_setresgid, true});
     }
+    */
     if ((categories & (LxSecurityAuditNamespaceSuccess | LxSecurityAuditNamespaceFailure)) != 0)
     {
         const bool requireSuccess = (categories & LxSecurityAuditNamespaceFailure) == 0;
