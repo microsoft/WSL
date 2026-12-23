@@ -16,6 +16,7 @@ Abstract:
 
 #include "precomp.h"
 #include "Common.h"
+#include "InstallGuard.h"
 #include "LxssDynamicFunction.h"
 #include "WslCoreNetworkEndpointSettings.h"
 #include <tlhelp32.h>
@@ -679,12 +680,9 @@ void CaptureLiveDump()
     LogInfo("Dump size: %llu", std::filesystem::file_size(targetFile));
 
     // Try to compress the dump.
-    std::wstring command = L"Powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Compress-Archive -Force -Path '" +
-                           targetFile + L"' -DestinationPath '" + targetFile + L".zip'\"";
+    std::wstring command = std::format(L"tar.exe -czf \"{}.tar.gz\" -C \"{}\\.\" livedump.dmp", targetFile, g_dumpFolder);
     if (LxsstuRunCommand(command.data()) != 0)
     {
-        // Note: powershell will fail to create the .zip if the dump is bigger than 2GB with:
-        // Exception calling "Write" with "3" argument(s): "Stream was too long."
         LogError("Failed to compress live dump");
     }
     else
@@ -2534,6 +2532,21 @@ wil::unique_hkey OpenDistributionKey(LPCWSTR Name)
 bool WslShutdown()
 {
     return VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(WSL_SHUTDOWN_ARG));
+}
+
+void VerifyServiceBecomesIdle()
+{
+    VERIFY_NO_THROW([]() {
+        wil::unique_event event;
+        event.open(wsl::windows::common::install::c_serviceBusyEventName, SYNCHRONIZE | READ_CONTROL);
+        THROW_HR_IF(E_ACCESSDENIED, !wsl::windows::common::install::IsServiceBusyEventTrusted(event.get()));
+
+        wsl::shared::retry::RetryWithTimeout<void>(
+            [&]() { THROW_HR_IF(E_PENDING, event.wait(0)); },
+            std::chrono::milliseconds(100),
+            std::chrono::minutes(2),
+            []() { return wil::ResultFromCaughtException() == E_PENDING; });
+    }());
 }
 
 void TerminateDistribution(LPCWSTR DistributionName)

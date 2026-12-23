@@ -144,8 +144,8 @@
     <value>Il Sottosistema Windows per Linux consente agli sviluppatori di eseguire un ambiente GNU/Linux, inclusi la maggior parte degli strumenti da riga di comando, le utilità e le applicazioni, direttamente in Windows, senza modifiche, senza il sovraccarico di una macchina virtuale tradizionale o di una configurazione dualboot.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Impossibile scollegare il disco: {}. Per altri dettagli, eseguire 'dmesg' in WSL2.
-Per forzare l'arresto e lo scollegamento del disco in WSL2, eseguire 'wsl.exe {}'.</value>
+    <value>Non è stato possibile scollegare il disco: errore di Linux {}. Per altri dettagli, eseguire 'dmesg' all'interno di WSL2.
+Per forzare l'arresto di WSL2 e scollegare il disco, eseguire 'wsl.exe {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,9 +171,9 @@ Per smontare e scollegare il disco, eseguire 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Il disco è stato collegato ma non è stato possibile montarlo: {}.
-Per altri dettagli, eseguire 'dmesg' all'interno di WSL2.
-Per scollegare il disco, eseguire 'wsl.exe {} {}'.</value>
+    <value>Il disco è stato collegato, ma non è stato possibile montarlo: errore di Linux {}.
+Per altre informazioni, esegui 'dmesg' all'interno di WSL2.
+Per scollegare il disco, esegui 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -919,6 +919,14 @@ Per ulteriori informazioni su Admin Protection, visitare https://aka.ms/apdevgui
     <value>Non è stato possibile creare la rete virtuale con l'intervallo di indirizzi: '{}', è stata creata una nuova rete con intervallo: '{}', {}</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>Le impostazioni di rete NAT WSL salvate (intervallo: '{}', gateway: '{}') non sono valide. WSL proverà a selezionare un nuovo intervallo di rete.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>L'indirizzo IP NAT WSL salvato '{}' non è valido per l'intervallo di rete salvato '{}'. WSL proverà ad assegnare un nuovo indirizzo.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">
     <value>La rete NAT di WSL ({}) è in conflitto con la rete predefinita di Docker</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1186,7 +1194,7 @@ Tentativo di download web...</value>
     <value>wsl2.virtio9p è disabilitato. Verrà eseguito il fallback a 9p con il trasporto VSOCK.</value>
   </data>
   <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
-    <value>experimental.memoryPageSize=small non è supportato in questa versione di Windows; ripiegando su medium.</value>
+    <value>experimental.memoryPageSize=small non è supportato in questa versione di Windows; verrà usato medium.</value>
     <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
   </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
@@ -3448,6 +3456,9 @@ Alla prima esecuzione crea il file con tutte le impostazioni commentate come pre
   </data>
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>File o - per leggere da stdin</value>
+  </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Esegui un init all'interno del contenitore che inoltra i segnali e raccoglie i processi</value>
   </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Fornisce il percorso del file di archivio tar contenente l'immagine</value>

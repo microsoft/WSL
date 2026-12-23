@@ -14,7 +14,7 @@
   <policies>
     <policy name="AllowWSL" class="Machine" displayName="$(string.AllowWSL)" explainText="$(string.AllowWSLExplain)" key="Software\Policies\WSL" valueName="AllowWSL">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -25,7 +25,7 @@
 
     <policy name="AllowInboxWSL" class="Machine" displayName="$(string.AllowInboxWSL)" explainText="$(string.AllowInboxWSLExplain)" key="Software\Policies\WSL" valueName="AllowInboxWSL">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -36,7 +36,7 @@
 
     <policy name="AllowWSL1" class="Machine" displayName="$(string.AllowWSL1)" explainText="$(string.AllowWSL1Explain)" key="Software\Policies\WSL" valueName="AllowWSL1">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -47,7 +47,7 @@
 
     <policy name="CustomKernelUserSettingConfigurable" class="Machine" displayName="$(string.CustomKernelUserSettingConfigurable)" explainText="$(string.CustomKernelExplain)" key="Software\Policies\WSL" valueName="AllowKernelUserSetting">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -58,7 +58,7 @@
 
     <policy name="CustomSystemDistroUserSettingConfigurable" class="Machine" displayName="$(string.CustomSystemDistroUserSettingConfigurable)" explainText="$(string.CustomSystemDistroExplain)" key="Software\Policies\WSL" valueName="AllowSystemDistroUserSetting">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -69,7 +69,7 @@
 
     <policy name="CustomKernelCommandLineUserSettingConfigurable" class="Machine" displayName="$(string.CustomKernelCommandLineUserSettingConfigurable)" explainText="$(string.CustomKernelCommandLineExplain)" key="Software\Policies\WSL" valueName="AllowKernelCommandLineUserSetting">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -80,7 +80,7 @@
 
     <policy name="AllowDebugShell" class="Machine" displayName="$(string.AllowDebugShell)" explainText="$(string.AllowDebugShellExplain)" key="Software\Policies\WSL" valueName="AllowDebugShell">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -91,7 +91,7 @@
 
     <policy name="NestedVirtualizationUserSettingConfigurable" class="Machine" displayName="$(string.NestedVirtualizationUserSettingConfigurable)" explainText="$(string.NestedVirtualizationExplain)" key="Software\Policies\WSL" valueName="AllowNestedVirtualization">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -102,7 +102,7 @@
 
     <policy name="KernelDebugUserSettingConfigurable" class="Machine" displayName="$(string.KernelDebugUserSettingConfigurable)" explainText="$(string.KernelDebugExplain)" key="Software\Policies\WSL" valueName="AllowKernelDebugUserSetting">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -113,7 +113,7 @@
 
     <policy name="CustomNetworkingUserSettingConfigurable" class="Machine" displayName="$(string.CustomNetworkingUserSettingConfigurable)" explainText="$(string.CustomNetworkingExplain)" key="Software\Policies\WSL" valueName="AllowNetworkingModeUserSetting">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -124,7 +124,7 @@
 
     <policy name="FirewallUserSettingConfigurable" class="Machine" displayName="$(string.FirewallUserSettingConfigurable)" explainText="$(string.FirewallExplain)" key="Software\Policies\WSL" valueName="AllowFirewallUserSetting">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -135,7 +135,7 @@
 
     <policy name="AllowDiskMount" class="Machine" displayName="$(string.AllowDiskMount)" explainText="$(string.AllowDiskMountExplain)" key="Software\Policies\WSL" valueName="AllowDiskMount">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -146,7 +146,7 @@
 
     <policy name="DefaultNetworkingMode" class="Machine" displayName="$(string.DefaultNetworkingMode)" explainText="$(string.DefaultNetworkingModeExplain)" presentation="$(presentation.DefaultNetworkingMode)" key="Software\Policies\WSL" valueName="DefaultNetworkingMode">
       <parentCategory ref="WSL" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <elements>
         <enum id="DefaultNetworkingMode_Dropdown" valueName="DefaultNetworkingMode">
           <item displayName="$(string.NetworkingModeNone)">
@@ -178,7 +178,7 @@
 
     <policy name="AllowWSLContainer" class="Machine" displayName="$(string.AllowWSLContainer)" explainText="$(string.AllowWSLContainerExplain)" key="Software\Policies\WSL" valueName="AllowWSLContainer">
       <parentCategory ref="WSLContainer" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -189,7 +189,7 @@
 
     <policy name="AllowWSLContainerPrivileged" class="Machine" displayName="$(string.AllowWSLContainerPrivileged)" explainText="$(string.AllowWSLContainerPrivilegedExplain)" key="Software\Policies\WSL" valueName="AllowWSLContainerPrivileged">
       <parentCategory ref="WSLContainer" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <enabledValue>
         <decimal value="1" />
       </enabledValue>
@@ -200,7 +200,7 @@
 
     <policy name="WSLContainerRegistryAllowlist" class="Machine" displayName="$(string.WSLContainerRegistryAllowlist)" explainText="$(string.WSLContainerRegistryAllowlistExplain)" presentation="$(presentation.WSLContainerRegistryAllowlist)" key="Software\Policies\WSL">
       <parentCategory ref="WSLContainer" />
-      <supportedOn ref="windows:SUPPORTED_Windows10" />
+      <supportedOn ref="windows:SUPPORTED_Windows_10_0" />
       <elements>
         <list id="WSLContainerRegistryAllowlist_Input" key="Software\Policies\WSL\WSLContainerRegistryAllowlist" valuePrefix="AllowedRegistry" />
       </elements>

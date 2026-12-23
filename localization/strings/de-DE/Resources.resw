@@ -144,8 +144,8 @@
     <value>Windows Subsystem für Linux ermöglicht Entwicklern das Ausführen einer GNU/Linux-Umgebung -- einschließlich der meisten Befehlszeilentools, Hilfsprogramme und Anwendungen -- direkt unter Windows, unverändert, ohne den Mehraufwand einer herkömmlichen virtuellen Maschine oder einem dualen Boot-Setup.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Fehler beim Trennen des Datenträgers: {}. Führen Sie "dmesg" in WSL2 aus, um weitere Informationen zu erhalten.
-Führen Sie "wsl.exe {}" aus, um das Beenden und Trennen des Datenträgers durch WSL2 zu erzwingen.</value>
+    <value>Fehler beim Trennen des Datenträgers: Linux-Fehler {}. Führen Sie "dmesg" in WSL2 aus, um weitere Informationen zu erhalten.
+Um zu erzwingen, dass WSL2 den Datenträger beendet und trennt, führen Sie "wsl.exe {}" aus.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,9 +171,9 @@ Um die Bereitstellung des Datenträgers aufzuheben und zu trennen, führen Sie "
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Der Datenträger wurde angefügt, konnte aber nicht eingebunden werden: {}.
-Führen Sie "dmesg" in WSL2 aus, um weitere Informationen zu erhalten.
-Führen Sie "wsl.exe {} {}" aus, um den Datenträger zu trennen.</value>
+    <value>Der Datenträger wurde angefügt, konnte aber nicht eingehängt werden: Linux-Fehler {}.
+Weitere Informationen erhalten Sie, wenn Sie „dmesg“ in WSL2 ausführen.
+Führen Sie zum Trennen des Datenträgers „wsl.exe {} {}“ aus.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -919,6 +919,14 @@ Weitere Informationen zu Admin Protection finden Sie unter https://aka.ms/apdevg
     <value>Fehler beim Erstellen des virtuellen Netzwerks mit dem Adressbereich "{}". Es wurde ein neues Netzwerk mit folgendem Bereich erstellt: "{}", {}</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>Die gespeicherten WSL NAT-Netzwerkeinstellungen (Bereich: "{}", Gateway: "{}") sind ungültig. WSL versucht, einen neuen Netzwerkbereich auszuwählen.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Die gespeicherte WSL-NAT-IP-Adresse "{}" ist für den gespeicherten Netzwerkbereich "{}" ungültig. WSL versucht, eine neue Adresse zuzuweisen.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">
     <value>Das NAT-Netzwerk von WSL ({}) steht im Konflikt mit dem Standardnetzwerk von Docker</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1186,7 +1194,7 @@ Es wird versucht,...</value>
     <value>wsl2.virtio9p ist deaktiviert und fällt mit vsock-Transport auf 9p zurück.</value>
   </data>
   <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
-    <value>experimental.memoryPageSize=small is not supported on this version of Windows; falling back to medium.</value>
+    <value>experimental.memoryPageSize=small wird von dieser Windows-Version nicht unterstützt. Es wird auf medium zurückgegriffen.</value>
     <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
   </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
@@ -3448,6 +3456,9 @@ Erstellt bei der ersten Ausführung die Datei mit allen Einstellungen, die stand
   </data>
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Datei oder – zum Lesen von stdin</value>
+  </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Führen Sie im Container einen Init-Prozess aus, der Signale weiterleitet und Prozesse bereinigt.</value>
   </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Bietet den Pfad zur Tar-Archivdatei, die das Bild enthält</value>

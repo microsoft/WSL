@@ -474,6 +474,11 @@ HRESULT
 DeviceHostProxy::RegisterDeviceHost(_In_ IVmDeviceHost* DeviceHost, _In_ DWORD ProcessId, _Out_ UINT64* IpcSectionHandle)
 try
 {
+    const auto callerProcess = wsl::windows::common::wslutil::OpenCallingProcess(PROCESS_QUERY_LIMITED_INFORMATION);
+    const auto callerPid = GetProcessId(callerProcess.get());
+
+    RETURN_HR_IF_MSG(E_ACCESSDENIED, callerPid != ProcessId, "Rejected mismatched PID. Requested: %lu, caller: %lu", ProcessId, callerPid);
+
     //
     // Because HdvProxyDeviceHost is not part of the API set, it is loaded here dynamically.
     //
@@ -490,6 +495,7 @@ try
         auto lock = m_devicesLock.lock_exclusive();
         if (!m_devicesShutdown)
         {
+            auto impersonation = wil::CoImpersonateClient();
             wil::unique_handle process(OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, ProcessId));
             LOG_LAST_ERROR_IF_MSG(!process, "Failed to open device host process %u for job assignment", ProcessId);
             if (process)

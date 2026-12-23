@@ -1,5 +1,6 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
+#include <algorithm>
 #include <filesystem>
 #include <optional>
 #include <iostream>
@@ -669,6 +670,8 @@ catch (const std::exception& e)
 
 std::optional<GnsPortTracker::PortAllocation> GnsPortTracker::ResolvePortZeroBind(DeferredPortLookup lookup)
 {
+    using namespace std::chrono_literals;
+
     // This resolves the port for both an explicit bind(port=0) and an implicit
     // autobind triggered by listen(), since neither can be known until after the
     // syscall has actually completed in-kernel.
@@ -679,17 +682,19 @@ std::optional<GnsPortTracker::PortAllocation> GnsPortTracker::ResolvePortZeroBin
 
     // The bind() syscall has been completed (CompleteRequest() already unblocked the
     // caller). Poll getsockname() briefly until the kernel assigns a port.
-    constexpr int maxRetries = 25;
-    constexpr auto retryDelay = std::chrono::milliseconds(10);
+    // At most 235 ms of sleep: 1 through 9 ms, then 19 retries at 10 ms.
+    constexpr int maxRetries = 28;
+    auto retryDelay = 0ms;
 
     in_port_t port = 0;
     in6_addr address = {};
     int resolvedFamily = 0;
 
-    for (int attempt = 0; attempt < maxRetries; ++attempt)
+    for (int attempt = 0; attempt <= maxRetries; ++attempt)
     {
         if (attempt > 0)
         {
+            retryDelay = std::min(retryDelay + 1ms, 10ms);
             std::this_thread::sleep_for(retryDelay);
         }
 

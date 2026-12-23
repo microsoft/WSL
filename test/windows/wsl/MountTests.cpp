@@ -206,6 +206,8 @@ class MountTests
     // Attach a vhd, but don't mount it
     WSL2_TEST_METHOD(TestBareMountVhd)
     {
+        SKIP_UNSUPPORTED_ARM64_MOUNT_TEST();
+
         TestBareMountImpl(true);
     }
 

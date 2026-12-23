@@ -1,6 +1,6 @@
 # Init
 
-Init is top level process of a WSL distribution. For WSL1 distributions, it is launched by [wslservice](wslservice.exe.md) (see `src/windows/service/LxssInstance.cpp`) and for WSL2 distributions, it is launched by [mini_init](mini_init.md).
+Init is top level process of a WSL distribution. For WSL1 distributions, it is launched by [wslservice](wslservice.exe.md) (see `src/windows/service/exe/LxssInstance.cpp`) and for WSL2 distributions, it is launched by [mini_init](mini_init.md).
 
 ## WSL2 specific distributions startup
 

@@ -325,9 +325,10 @@ try
             m_natConfig->DnsTunnelingIpAddress = address.S_un.S_addr;
         }
 
+        auto natNetwork = wsl::core::NatNetworking::CreateNetwork(*m_natConfig, description.Identity.UserToken.get(), false);
         m_networkingEngine = std::make_unique<wsl::core::NatNetworking>(
             hcsBackend.GetComputeSystemHandle(),
-            wsl::core::NatNetworking::CreateNetwork(*m_natConfig),
+            std::move(natNetwork),
             wsl::core::GnsChannel(std::move(gnsSocketHandle)),
             *m_natConfig,
             std::move(dnsSocketHandle),

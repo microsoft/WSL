@@ -988,7 +988,7 @@ HRESULT LxssUserSessionImpl::MoveDistribution(_In_ LPCGUID DistroGuid, _In_ LPCW
 
     const std::filesystem::path destPath = destDir / distro.VhdFilePath.filename();
 
-    // Cross-volume MoveFileEx creates a new file using the impersonation token's
+    // Cross-volume moves create a new file using the impersonation token's
     // default owner. Normalize that owner to the caller's user SID so elevated moves
     // do not produce a VHD owned by BUILTIN\Administrators.
     PSID originalVhdOwner = nullptr;
@@ -1013,7 +1013,7 @@ HRESULT LxssUserSessionImpl::MoveDistribution(_In_ LPCGUID DistroGuid, _In_ LPCW
             THROW_WIN32(error.value());
         }
 
-        THROW_IF_WIN32_BOOL_FALSE(MoveFileExW(distro.VhdFilePath.c_str(), destPath.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH));
+        wsl::core::filesystem::MoveVhd(distro.VhdFilePath.c_str(), destPath.c_str(), GetUserSid(), MOVEFILE_WRITE_THROUGH);
     }
 
     auto revert = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
@@ -1021,11 +1021,7 @@ HRESULT LxssUserSessionImpl::MoveDistribution(_In_ LPCGUID DistroGuid, _In_ LPCW
         LOG_IF_WIN32_BOOL_FALSE(SetTokenInformation(userToken.get(), TokenOwner, &originalOwner, sizeof(originalOwner)));
 
         auto impersonate = wil::impersonate_token(userToken.get());
-        if (!MoveFileExW(destPath.c_str(), distro.VhdFilePath.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        {
-            LOG_LAST_ERROR();
-            return;
-        }
+        wsl::core::filesystem::MoveVhd(destPath.c_str(), distro.VhdFilePath.c_str(), GetUserSid(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 
         LOG_IF_FAILED(wil::ResultFromException(
             WI_DIAGNOSTICS_INFO, [&]() { registration.Write(Property::BasePath, distro.BasePath.c_str()); }));
@@ -3123,7 +3119,6 @@ try
 
     wil::CreateDirectoryDeep(targetFolder.c_str());
 
-    auto tempFilePath = wsl::windows::common::filesystem::GetTempFilename();
     auto targetPath = targetFolder / (distributionProfileId + L".json");
 
     // Unfortunately creating & writing the file isn't atomic.
@@ -3718,11 +3713,14 @@ void LxssUserSessionImpl::_ProcessImportResultMessage(
 
         if (Message.ShortcutIconIndex != 0)
         {
+            THROW_INVALID_ARG_IF(Message.ShortcutIconIndex > Span.size());
+            THROW_INVALID_ARG_IF(Message.ShortcutIconSize > Span.size() - Message.ShortcutIconIndex);
+            const auto iconData = Span.subspan(Message.ShortcutIconIndex, Message.ShortcutIconSize);
+
             iconPath = Configuration.BasePath / c_shortIconName;
             const wil::unique_handle icon{CreateFileW(iconPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr)};
             THROW_LAST_ERROR_IF(!icon);
 
-            const auto iconData = Span.subspan(Message.ShortcutIconIndex, Message.ShortcutIconSize);
             THROW_IF_WIN32_BOOL_FALSE(WriteFile(icon.get(), iconData.data(), static_cast<DWORD>(iconData.size_bytes()), nullptr, nullptr));
         }
         else

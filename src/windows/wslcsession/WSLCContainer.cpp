@@ -1312,7 +1312,13 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
     auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [this]() mutable {
         std::lock_guard processesLock{m_processesLock};
         m_initProcess.Reset();
-        m_initProcessControl = nullptr;
+
+        // Release the control so any caller holding the init process observes an exit instead of waiting forever.
+        if (auto* initProcessControl = std::exchange(m_initProcessControl, nullptr))
+        {
+            initProcessControl->OnContainerReleased();
+        }
+
         m_comWrapper->CacheState(m_state, m_initProcess);
     });
 
@@ -1377,13 +1383,29 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
         // The rejected run must not be brought back by the restart policy.
         m_exitRequests.RequestExit();
 
+        // The configured stop signal and timeout might never end the container, and the locks are held here.
+        bool killed = false;
         try
         {
-            m_runtime.Docker().StopContainer(m_id.c_str(), {}, {});
+            m_runtime.Docker().SignalContainer(m_id, WSLCSignalSIGKILL);
+            killed = true;
+        }
+        catch (const DockerHTTPException& e)
+        {
+            // The container may have already exited (409) or been removed externally (404).
+            killed = e.StatusCode() == 404 || e.StatusCode() == 409;
+            if (!killed)
+            {
+                LOG_CAUGHT_EXCEPTION();
+            }
         }
         catch (...)
         {
             LOG_CAUGHT_EXCEPTION();
+        }
+
+        if (!killed)
+        {
             EMIT_USER_WARNING(wsl::shared::Localization::MessageWslcContainerStopAfterPluginRejectionFailed(
                 wsl::shared::string::MultiByteToWide(m_id)));
         }
@@ -2471,6 +2493,12 @@ void WSLCContainerImpl::Exec(const WSLCProcessOptions* Options, const WSLCProces
 
     THROW_HR_WITH_USER_ERROR_IF(WSLC_E_CONTAINER_NOT_RUNNING, Localization::MessageWslcContainerNotRunning(m_id), m_state != WslcContainerStateRunning);
 
+    const bool detach = StartOptions != nullptr && StartOptions->Detach;
+    THROW_HR_IF_MSG(
+        E_INVALIDARG,
+        detach && WI_IsFlagSet(Options->Flags, WSLCProcessFlagsStdin),
+        "Stdin can't be attached to a detached process");
+
     if (StartOptions != nullptr)
     {
         THROW_HR_IF_MSG(
@@ -2482,8 +2510,8 @@ void WSLCContainerImpl::Exec(const WSLCProcessOptions* Options, const WSLCProces
     }
 
     common::docker_schema::CreateExec request{};
-    request.AttachStdout = true;
-    request.AttachStderr = true;
+    request.AttachStdout = !detach;
+    request.AttachStderr = !detach;
 
     request.Cmd = StringArrayToVector(Options->CommandLine);
     request.Env = StringArrayToVector(Options->Environment);
@@ -2525,14 +2553,15 @@ void WSLCContainerImpl::Exec(const WSLCProcessOptions* Options, const WSLCProces
         // N.B. There's no way to delete a created exec instance, it is removed when the container is deleted.
 
         auto stream = m_runtime.Docker().StartExec(
-            result.Id, common::docker_schema::StartExec{.Tty = request.Tty, .ConsoleSize = request.ConsoleSize});
+            result.Id, common::docker_schema::StartExec{.Tty = request.Tty, .Detach = detach, .ConsoleSize = request.ConsoleSize});
 
+        // A detached process has no IO, so GetStdHandle() fails with ERROR_NOT_SUPPORTED.
         std::unique_ptr<WSLCProcessIO> io;
-        if (request.Tty)
+        if (!detach && request.Tty)
         {
             io = std::make_unique<TTYProcessIO>(TypedHandle{std::move(stream), WSLCHandleTypeSocket});
         }
-        else
+        else if (!detach)
         {
             io = CreateRelayedProcessIO(wil::shared_socket{std::move(stream)}, Options->Flags);
         }
@@ -2700,7 +2729,7 @@ WslcInspectContainer WSLCContainerImpl::BuildInspectContainer(const DockerInspec
         {
             std::filesystem::path fullPath(volume.HostPath);
             fullPath /= volume.SourceFilename;
-            mountInfo.Source = fullPath.string();
+            mountInfo.Source = wsl::shared::string::WideToMultiByte(fullPath.native());
         }
 
         mountInfo.Destination = volume.ContainerPath;
@@ -3998,6 +4027,7 @@ try
     *Process = nullptr;
 
     THROW_HR_IF_MSG(E_INVALIDARG, WI_IsAnyFlagSet(Flags, ~WSLCContainerStartFlagsValid), "Invalid flags: 0x%x", Flags);
+    THROW_HR_IF_MSG(E_INVALIDARG, StartOptions != nullptr && StartOptions->Detach, "Detach is only supported for exec");
 
     auto vmLease = m_session.Runtime().AcquireVmLease();
     auto [lock, impl] = LockImpl();

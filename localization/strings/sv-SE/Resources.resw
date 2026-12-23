@@ -144,7 +144,7 @@
     <value>Windows-undersystem för Linux gör att utvecklare kan köra en GNU/Linux-miljö, inklusive de flesta kommandoradsverktyg, verktyg och program, direkt i Windows, oförändrade, utan att behöva använda en traditionell virtuell dator eller installation med dubbel start.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Det gick inte att koppla från disken: {}. Mer information finns i 'dmesg' i WSL2.
+    <value>Det gick inte att koppla från disken: Linux-fel {}. Mer information finns i 'dmesg' i WSL2.
 Om du vill tvinga WSL2 att stoppa och koppla från disken kör du 'wsl.exe {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
@@ -171,9 +171,9 @@ Om du vill demontera och koppla från disken kör du 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Disken anslöts men kunde inte monteras: {}.
-Kör dmesg i WSL2 om du vill ha mer information.
-Om du vill koppla från disken kör du wsl.exe {} {}.</value>
+    <value>Disken anslöts men kunde inte monteras: Linux-fel {}.
+Mer information finns i ''dmesg'', som du kör i WSL2.
+Om du vill koppla från disken kör du ''wsl.exe {} {}''.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -913,6 +913,14 @@ Mer information om Admin Protection finns på https://aka.ms/apdevguide</value>
     <value>Det gick inte att skapa ett virtuellt nätverk med adressintervallet '{}', ett nytt nätverk med intervallet '{}', {} skapades</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>De sparade WSL NAT-nätverksinställningarna (intervall: '{}', gateway: '{}') är ogiltiga. WSL försöker välja ett nytt nätverksintervall.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Den sparade WSL NAT IP-adressen '{}' är ogiltig för det sparade nätverksintervallet '{}'. WSL försöker tilldela en ny adress.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">
     <value>WSL:s NAT-nätverk ({}) står i konflikt med Dockers standardnätverk</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1180,7 +1188,7 @@ Försöker ladda ned...</value>
     <value>wsl2.virtio9p är inaktiverat och återgår till 9p med vsock-transport.</value>
   </data>
   <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
-    <value>experimental.memoryPageSize=small is not supported on this version of Windows; falling back to medium.</value>
+    <value>experimental.memoryPageSize=small stöds inte i den här versionen av Windows; återgår till medium.</value>
     <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
   </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
@@ -1281,7 +1289,7 @@ Se återställningsinstruktioner på: https://aka.ms/wsldiskmountrecovery</value
     <value>Frigör automatiskt minne</value>
   </data>
   <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
-    <value>Choose the virtual machine host backing page size. The default small value preserves existing memory behavior. Setting experimental.memoryPageSize to medium uses 2 MiB backing pages and may improve performance at the cost of increased host memory usage and allocation latency. The large value is reserved for future support and is not currently accepted.</value>
+    <value>Välj storleken på de minnessidor som används av värden för den virtuella datorn. Standardvärdet small bevarar det befintliga minnesbeteendet. Om du ställer in experimental.memoryPageSize på medium används 2 MiB-minnessidor, vilket kan förbättra prestandan men ökar värdens minnesanvändning och allokeringsfördröjning. Värdet large är reserverat för framtida stöd och accepteras inte för närvarande.</value>
     <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
@@ -3443,6 +3451,9 @@ Vid den första körningen skapas filen med alla inställningar kommenterade som
   </data>
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Fil eller – att läsa från stdin</value>
+  </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Kör en init inuti behållaren som vidarebefordrar signaler och skördar processer</value>
   </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Anger sökväg till tar-arkivfilen som innehåller avbildningen</value>

@@ -144,7 +144,7 @@
     <value>A Linuxos Windows-alrendszer lehetővé teszi, hogy a fejlesztők GNU/Linux környezetet futtassanak -- beleértve a legáltalánosabb parancssori eszközöket, segédprogramokat és alkalmazásokat -- közvetlenül a Windowsban, módosítások nélkül, a hagyományos virtuális gépek vagy kettős rendszerindítási beállítások okozta többletterhelés nélkül.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Nem sikerült leválasztani a lemezt: {}. További részletekért futtassa a dmesg parancsot a WSL2-ben.
+    <value>Nem sikerült leválasztani a lemezt: Linux-hiba {}. További részletekért futtassa a dmesg parancsot a WSL2-ben.
 A WSL2 leállításának és leválasztásának kényszerítéséhez futtassa a wsl.exe {} parancsot.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
@@ -171,9 +171,9 @@ A lemez csatlakoztatásának bontásához és leválasztásához futtassa a 'wsl
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>A lemez csatlakoztatva van, de nem sikerült csatlakoztatni: {}.
-További részletekért futtassa a "dmesg" parancsot a WSL2-ben.
-A lemez leválasztásához futtassa a wsl.exe {} {} parancsot.</value>
+    <value>A lemezt csatolták, de nem sikerült csatolni: Linux-hiba {}.
+További részletekért futtassa a „dmesg” parancsot a WSL2-ben.
+A lemez leválasztásához futtassa a „wsl.exe {} {}” parancsot.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -913,6 +913,14 @@ A Admin Protection kapcsolatos további információért látogasson el a https:
     <value>Nem sikerült létrehozni a(z) {} címtartományú virtuális hálózatot, új hálózat létrehozva a következő tartománnyal: {}, {}</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>A mentett WSL NAT-hálózati beállítások (tartomány: „{}”, átjáró: „{}”) érvénytelenek. A WSL megpróbál új hálózati tartományt választani.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>A mentett WSL NAT IP-címe („{}”) érvénytelen a mentett hálózati tartományhoz („{}”). A WSL megpróbál új címet hozzárendelni.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">
     <value>A WSL NAT-hálózata ({}) ütközik a docker alapértelmezett hálózatával</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1180,7 +1188,7 @@ Webes letöltési... megkísérlése</value>
     <value>A wsl2.virtio9p le van tiltva, vsock átvitellel visszaesik 9p értékre.</value>
   </data>
   <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
-    <value>experimental.memoryPageSize=small is not supported on this version of Windows; falling back to medium.</value>
+    <value>Az experimental.memoryPageSize=small beállítás nem támogatott a Windows ezen verziójában; váltás medium értékre.</value>
     <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
   </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
@@ -1281,7 +1289,7 @@ Helyreállítási utasítások megtekintése a következőn: https://aka.ms/wsld
     <value>Automatikus memória-visszanyerés</value>
   </data>
   <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
-    <value>Choose the virtual machine host backing page size. The default small value preserves existing memory behavior. Setting experimental.memoryPageSize to medium uses 2 MiB backing pages and may improve performance at the cost of increased host memory usage and allocation latency. The large value is reserved for future support and is not currently accepted.</value>
+    <value>Válassza ki a virtuális gazdagép támogató oldalméretét. Az alapértelmezett small érték megőrzi a memória jelenlegi viselkedését. Az experimental.memoryPageSize medium beállítása 2 MiB támogató oldalt használ és javíthatja a teljesítményt, de növelheti a gazdagép memóriahasználatát és a lefoglalás késleltetését. A large érték jövőbeli támogatásra van fenntartva, és jelenleg nem fogadható el.</value>
     <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
@@ -3442,6 +3450,9 @@ Első futtatáskor a program létrehozza a fájlt, amelyben az összes beállít
   </data>
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Fájl vagy -, ha az standard bemenetből szeretne olvasni</value>
+  </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Futtasson a tárolóban egy init-folyamatot, amely továbbítja a jeleket, és felszabadítja a befejeződött folyamatok után megmaradt erőforrásokat</value>
   </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>A lemezképet tartalmazó archív tar fájl elérési útját adja meg</value>

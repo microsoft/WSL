@@ -309,6 +309,7 @@ public:
         WslKeepAlive keepAlive;
 
         ValidateDrvfsMounts(CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, Mode);
+        ValidateSystemDistroSharedMemoryMount();
     }
 
     void DrvfsMountNonElevatedSystemDistroEnabled(DrvFsMode Mode)
@@ -322,6 +323,7 @@ public:
         WslKeepAlive keepAlive(nonElevatedToken.get());
 
         ValidateDrvfsMounts(CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, Mode);
+        ValidateSystemDistroSharedMemoryMount();
     }
 
     static void XattrDrvFs(DrvFsMode Mode)
@@ -369,6 +371,17 @@ public:
 
         testWslPath(L"wslpath-test-dir");
         testWslPath(L"wslpath-测试目录-テスト");
+
+        VERIFY_ARE_EQUAL(L".\n", LxsstuLaunchWslAndCaptureOutput(L"--cd / --exec wslpath -u .").first);
+        VERIFY_ARE_EQUAL(L"/\n", LxsstuLaunchWslAndCaptureOutput(L"--cd / --exec wslpath -a -u .").first);
+
+        VERIFY_ARE_EQUAL(L"/tmp\\log\n", LxsstuLaunchWslAndCaptureOutput(L"--cd /tmp --exec wslpath -u ..\\tmp\uf05clog").first);
+        VERIFY_ARE_EQUAL(L"/tmp\\log\n", LxsstuLaunchWslAndCaptureOutput(L"--cd /tmp --exec wslpath -au ..\\tmp\uf05clog").first);
+        VERIFY_ARE_EQUAL(L"log\n", LxsstuLaunchWslAndCaptureOutput(L"--cd /tmp --exec wslpath -u .\\log").first);
+
+        const auto [out, err] = LxsstuLaunchWslAndCaptureOutput(L"--exec wslpath --help", 0);
+        VERIFY_IS_FALSE(out.empty());
+        VERIFY_IS_TRUE(err.empty());
     }
 
     void DrvFsMountUnicodePath(DrvFsMode Mode)
@@ -515,14 +528,16 @@ public:
 
         struct TestCase
         {
-            std::wstring_view Options;
+            std::wstring_view Arguments;
             bool ReadOnly;
         };
 
         constexpr TestCase testCases[] = {
-            {L"ro,umask=222", true},
-            {L"ro,rw", false},
-            {L"rw,ro", true},
+            {L"-o ro,umask=222", true},
+            {L"-o ro,rw", false},
+            {L"-o rw,ro", true},
+            {L"-v -o ro,umask=222", true},
+            {L"-n -v -o ro,umask=222", true},
         };
 
         for (size_t index = 0; index < std::size(testCases); ++index)
@@ -544,7 +559,7 @@ public:
 
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"mkdir -p '{}'", mountPoint)), 0);
             VERIFY_ARE_EQUAL(
-                LxsstuLaunchWsl(std::format(L"mount -t drvfs -o '{}' '{}' '{}'", testCase.Options, sourceDir.string(), mountPoint)), 0);
+                LxsstuLaunchWsl(std::format(L"mount -t drvfs {} '{}' '{}'", testCase.Arguments, sourceDir.string(), mountPoint)), 0);
 
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"findmnt -rn -M '{}' -O {}", mountPoint, testCase.ReadOnly ? L"ro" : L"rw")), 0);
 
@@ -1110,6 +1125,27 @@ private:
 
         RemoveDirectoryA(MountPoint);
         DeleteFileA(VhdPath);
+    }
+
+    static void ValidateSystemDistroSharedMemoryMount()
+    {
+        auto getSharedMemoryMount = [](HANDLE token) {
+            const auto [output, warnings] = LxsstuLaunchWslAndCaptureOutput(L"--system --exec mount", 0, nullptr, token);
+            for (const auto& line : LxssSplitString(output, L"\n"))
+            {
+                if (line.starts_with(L"wslg on "))
+                {
+                    return line;
+                }
+            }
+
+            return std::wstring{};
+        };
+
+        const auto elevatedMount = getSharedMemoryMount(nullptr);
+        VERIFY_IS_FALSE(elevatedMount.empty());
+        const auto nonElevatedToken = GetNonElevatedToken();
+        VERIFY_ARE_EQUAL(elevatedMount, getSharedMemoryMount(nonElevatedToken.get()));
     }
 
     static void ValidateDrvfsMounts(DWORD CreateProcessFlags, DrvFsMode Mode)

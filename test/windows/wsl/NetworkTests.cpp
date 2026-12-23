@@ -18,9 +18,13 @@ Abstract:
 #include "LxssHttpProxy.h"
 #include "wslpolicies.h"
 #include "hns_schema.h"
+#include "NatNetworking.h"
 #include "WslCoreNetworkEndpointSettings.h"
 #include "WslCoreNetworkingSupport.h"
 #include "WslCoreTcpIpStateTracking.h"
+#include "DnsResolver.h"
+#include "SocketChannel.h"
+#include "message.h"
 
 #include <mstcpip.h>
 #include <winhttp.h>
@@ -97,6 +101,18 @@ bool DefaultSwitchExists()
     }
 
     return false;
+}
+
+GUID GetCurrentUserNatNetworkId()
+{
+    const auto user = wil::get_token_information<TOKEN_USER>();
+    const std::wstring sid{wsl::windows::common::wslutil::SidToString(user->User.Sid).get()};
+    const bool enableFirewall = AreExperimentalNetworkingFeaturesSupported() && IsHyperVFirewallSupported();
+    const auto machineKey = wsl::windows::common::registry::OpenLxssMachineKey(KEY_QUERY_VALUE);
+    const auto savedSid =
+        wsl::windows::common::registry::ReadOptionalString(machineKey.get(), nullptr, wsl::core::networking::c_defaultNatNetworkOwnerSid);
+    return savedSid && *savedSid == sid ? wsl::core::networking::GetNatNetworkId(enableFirewall)
+                                        : wsl::core::networking::GetUserNatNetworkId(enableFirewall, sid);
 }
 
 std::wstring GetMacAddress(const std::wstring& adapter = L"eth0")
@@ -418,12 +434,25 @@ class NetworkTests
 
     WSL2_TEST_METHOD(SetMtu)
     {
-        // Set MTU - must be 1280 bytes or above to meet IPv6 minimum MTU requirement
+        const auto output = LxsstuLaunchWslAndCaptureOutput(L"ip -j -d link show dev eth0", 0).first;
+        const auto device = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(output)).at(0);
+        const auto maxMtu = device.at("max_mtu").get<int>();
+
         wsl::shared::hns::NetworkInterface link;
         link.Connected = true;
+        auto restoreMtu = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
+            link.NlMtu = device.at("mtu").get<uint32_t>();
+            RunGns(link, ModifyRequestType::Update, GuestEndpointResourceType::Interface);
+        });
+
+        // Set MTU - must be 1280 bytes or above to meet IPv6 minimum MTU requirement
         link.NlMtu = 1280;
         RunGns(link, ModifyRequestType::Update, GuestEndpointResourceType::Interface);
         VERIFY_ARE_EQUAL(GetInterfaceState(L"eth0").Mtu, 1280);
+
+        link.NlMtu = maxMtu + 1;
+        RunGns(link, ModifyRequestType::Update, GuestEndpointResourceType::Interface);
+        VERIFY_ARE_EQUAL(GetInterfaceState(L"eth0").Mtu, maxMtu);
     }
 
     WSL2_TEST_METHOD(AddAndRemoveCustomRoute)
@@ -1092,6 +1121,62 @@ class NetworkTests
         VerifyDnsQueries();
     }
 
+    TEST_METHOD(ProcessDnsRequest_TcpFailureSendsCloseNotificationOverChannel)
+    {
+        using wsl::core::networking::DnsResolver;
+        using wsl::core::networking::DnsResolverFlags;
+
+        DNS_TUNNELING_TEST_ONLY();
+        VERIFY_SUCCEEDED(DnsResolver::LoadDnsResolverMethods());
+
+        const auto lxssKey = wsl::windows::common::registry::OpenLxssMachineKey(KEY_READ);
+        const auto constraintName = wsl::windows::common::registry::ReadString(
+            lxssKey.get(), nullptr, wsl::core::networking::c_interfaceConstraintKey, L"");
+        if (!constraintName.empty())
+        {
+            LogSkipped("ExternalInterfaceConstraint is configured on this host.");
+            return;
+        }
+
+        auto [peerSocket, resolverSocket] = MakeSocketPair();
+        DnsResolver resolver(std::move(resolverSocket), DnsResolverFlags::None);
+        wsl::shared::SocketChannel peerChannel(std::move(peerSocket), "NetworkTests");
+
+        auto sendQuery = [&](uint8_t protocol, uint32_t clientId, std::vector<gsl::byte> payload) {
+            wsl::shared::MessageWriter<LX_GNS_DNS_TUNNELING_MESSAGE> request(LxGnsMessageDnsTunneling);
+            request->DnsClientIdentifier.Protocol = protocol;
+            request->DnsClientIdentifier.DnsClientId = clientId;
+            request.WriteSpan(gsl::make_span(payload));
+            peerChannel.SendMessage<LX_GNS_DNS_TUNNELING_MESSAGE>(request.Span());
+        };
+
+        auto expectTcpCloseNotification = [&](uint32_t expectedClientId) {
+            auto [header, span] = peerChannel.ReceiveMessageOrClosed<MESSAGE_HEADER>(5000);
+            VERIFY_IS_NOT_NULL(header);
+            VERIFY_ARE_EQUAL(LxGnsMessageDnsTunneling, header->MessageType);
+            const auto* msg = gslhelpers::try_get_struct<LX_GNS_DNS_TUNNELING_MESSAGE>(span);
+            VERIFY_IS_NOT_NULL(msg);
+            VERIFY_ARE_EQUAL(static_cast<uint8_t>(IPPROTO_TCP), msg->DnsClientIdentifier.Protocol);
+            VERIFY_ARE_EQUAL(expectedClientId, msg->DnsClientIdentifier.DnsClientId);
+
+            const auto dnsReply = span.subspan(offsetof(LX_GNS_DNS_TUNNELING_MESSAGE, Buffer));
+            VERIFY_IS_TRUE(dnsReply.empty());
+        };
+
+        // 1. Failing UDP query must not send an empty close notification; the next message on the channel
+        // must be the close notification for the subsequent failing TCP query.
+        const auto zeroQuestionHeader = MakeBytes({0x42, 0x42, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
+        sendQuery(IPPROTO_UDP, 6, zeroQuestionHeader);
+        sendQuery(IPPROTO_TCP, 7, WrapTcpDnsMessage(zeroQuestionHeader));
+        expectTcpCloseNotification(7);
+
+        // 2. Malformed TCP payload must also trigger a close notification instead of hanging.
+        sendQuery(IPPROTO_TCP, 8, MakeBytes({0x00, 0x02, 0xDE, 0xAD}));
+        expectTcpCloseNotification(8);
+
+        resolver.Stop();
+    }
+
     WSL2_TEST_METHOD(NatDnsTunneling)
     {
         DNS_TUNNELING_TEST_ONLY();
@@ -1711,27 +1796,34 @@ class NetworkTests
     static void WriteNatConfiguration(const std::wstring& network, const std::wstring& gateway, const std::wstring& ipAddress)
     {
         using namespace wsl::windows::common;
-        const auto key = registry::OpenLxssMachineKey(KEY_SET_VALUE);
+        const auto user = wil::get_token_information<TOKEN_USER>();
+        const std::wstring sid{wslutil::SidToString(user->User.Sid).get()};
+        const auto machineKey = registry::OpenLxssMachineKey(KEY_READ | KEY_WRITE);
+        const auto settingsKey = registry::CreateKey(
+            machineKey.get(), std::format(L"{}\\{}", wsl::core::networking::c_natNetworkSettingsKey, sid).c_str(), KEY_READ | KEY_WRITE);
+        const auto userKey = registry::OpenLxssUserKey();
 
         if (gateway == L"delete")
         {
-            registry::DeleteValue(key.get(), L"NatGatewayIpAddress");
+            registry::DeleteValue(settingsKey.get(), L"NatGatewayIpAddress");
         }
         else if (!gateway.empty())
         {
-            registry::WriteString(key.get(), nullptr, L"NatGatewayIpAddress", gateway.c_str());
+            registry::WriteString(settingsKey.get(), nullptr, L"NatGatewayIpAddress", gateway.c_str());
         }
 
         if (network == L"delete")
         {
-            registry::DeleteValue(key.get(), L"NatNetwork");
+            registry::DeleteValue(settingsKey.get(), L"NatNetwork");
         }
         else if (!network.empty())
         {
-            registry::WriteString(key.get(), nullptr, L"NatNetwork", network.c_str());
+            registry::WriteString(settingsKey.get(), nullptr, L"NatNetwork", network.c_str());
         }
 
-        const auto userKey = registry::OpenLxssUserKey();
+        const auto ownerString = wsl::shared::string::GuidToString<wchar_t>(GetCurrentUserNatNetworkId());
+        registry::WriteString(settingsKey.get(), nullptr, L"NatNetworkOwnerId", ownerString.c_str());
+
         if (ipAddress == L"delete")
         {
             registry::DeleteValue(userKey.get(), L"NatIpAddress");
@@ -1752,38 +1844,136 @@ class NetworkTests
     static NatNetworkingConfiguration GetNatConfiguration()
     {
         using namespace wsl::windows::common;
-        const auto key = registry::OpenLxssMachineKey();
+        const auto user = wil::get_token_information<TOKEN_USER>();
+        const std::wstring sid{wslutil::SidToString(user->User.Sid).get()};
+        const auto machineKey = registry::OpenLxssMachineKey(KEY_READ);
+        auto [settingsKey, openResult] = registry::OpenKeyNoThrow(
+            machineKey.get(), std::format(L"{}\\{}", wsl::core::networking::c_natNetworkSettingsKey, sid).c_str(), KEY_QUERY_VALUE);
+        if (openResult == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || openResult == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND))
+        {
+            settingsKey.reset();
+        }
+        else
+        {
+            THROW_IF_FAILED(openResult);
+        }
 
         const auto userKey = registry::OpenLxssUserKey();
 
         return {
-            registry::ReadString(key.get(), nullptr, L"NatNetwork", L""),
-            registry::ReadString(key.get(), nullptr, L"NatGatewayIpAddress", L""),
+            settingsKey ? registry::ReadString(settingsKey.get(), nullptr, L"NatNetwork", L"") : L"",
+            settingsKey ? registry::ReadString(settingsKey.get(), nullptr, L"NatGatewayIpAddress", L"") : L"",
             registry::ReadString(userKey.get(), nullptr, L"NatIpAddress", L"")};
     }
 
     static void ResetWslNetwork()
     {
-        const auto natNetworkId =
-            wsl::core::networking::GetNatNetworkId(AreExperimentalNetworkingFeaturesSupported() && IsHyperVFirewallSupported());
         wil::unique_cotaskmem_string error;
-        const auto hr = HcnDeleteNetwork(natNetworkId, &error);
+        const auto hr = HcnDeleteNetwork(GetCurrentUserNatNetworkId(), &error);
         VERIFY_SUCCEEDED(hr, error.get());
+    }
+
+    TEST_METHOD(UserNatNetworkNames)
+    {
+        const GUID networkId{0x12345678, 0x9abc, 0xdef0, {0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0}};
+        auto otherNetworkId = networkId;
+        otherNetworkId.Data4[7] = 0xf1;
+
+        VERIFY_ARE_EQUAL(std::wstring{L"WSL-12345678-9abc-def0-1234-56789abcdef0"}, wsl::core::networking::GetUserNatNetworkName(false, networkId));
+        VERIFY_ARE_EQUAL(
+            std::wstring{L"WSL-Firewall-12345678-9abc-def0-1234-56789abcdef0"}, wsl::core::networking::GetUserNatNetworkName(true, networkId));
+        VERIFY_IS_TRUE(wsl::core::networking::GetUserNatNetworkName(false, networkId) != wsl::core::networking::GetUserNatNetworkName(false, otherNetworkId));
     }
 
     TEST_METHOD(AcceptableNatNetworkRanges)
     {
         for (const auto* range : {L"172.16.0.0/16", L"172.18.0.0/16", L"10.0.0.0/8"})
         {
-            VERIFY_IS_TRUE(wsl::core::networking::IsAcceptableNetworkRange(range));
+            VERIFY_IS_FALSE(wsl::core::networking::CheckDockerDefaultSubnetOverlap(range));
         }
 
         for (const auto* range : {L"172.17.0.0/16", L"172.17.16.0/20", L"172.16.0.0/12", L"0.0.0.0/0"})
         {
-            VERIFY_IS_FALSE(wsl::core::networking::IsAcceptableNetworkRange(range));
+            VERIFY_IS_TRUE(wsl::core::networking::CheckDockerDefaultSubnetOverlap(range));
         }
 
-        VERIFY_THROWS(wsl::core::networking::IsAcceptableNetworkRange(L"InvalidRange"), wil::ResultException);
+        VERIFY_THROWS(wsl::core::networking::CheckDockerDefaultSubnetOverlap(L"InvalidRange"), wil::ResultException);
+
+        VERIFY_IS_TRUE(wsl::core::networking::Ipv4NetworkPrefixesOverlap(L"172.20.0.0/16", L"172.20.16.0/20"));
+        VERIFY_IS_TRUE(wsl::core::networking::Ipv4NetworkPrefixesOverlap(L"10.0.0.0/8", L"10.0.0.0/8"));
+        VERIFY_IS_TRUE(wsl::core::networking::Ipv4NetworkPrefixesOverlap(L"192.168.16.0/20", L"192.168.0.0/16"));
+        VERIFY_IS_FALSE(wsl::core::networking::Ipv4NetworkPrefixesOverlap(L"172.20.0.0/20", L"172.20.16.0/20"));
+        VERIFY_IS_FALSE(wsl::core::networking::Ipv4NetworkPrefixesOverlap(L"10.0.0.0/8", L"172.16.0.0/12"));
+        VERIFY_THROWS(wsl::core::networking::Ipv4NetworkPrefixesOverlap(L"InvalidRange", L"172.16.0.0/12"), wil::ResultException);
+
+        VERIFY_IS_TRUE(wsl::core::networking::ValidateIpv4NatConfiguration(L"192.168.16.0/20", L"192.168.16.1"));
+        VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(L"192.168.16.42/20", L"192.168.16.1"));
+        VERIFY_IS_TRUE(wsl::core::networking::ValidateIpv4NatConfiguration(L"10.0.0.0/30", L"10.0.0.1"));
+
+        VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(std::nullopt, L"192.168.16.1"));
+        VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(L"192.168.16.0/20", std::nullopt));
+        VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(L"", L"192.168.16.1"));
+        VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(L"192.168.16.0/20", L""));
+
+        VERIFY_IS_TRUE(wsl::core::networking::IsIpv6NetworkRange(L"fd00::/64"));
+        VERIFY_IS_FALSE(wsl::core::networking::IsIpv6NetworkRange(L"192.168.16.0/20"));
+
+        for (const auto* range : {L"fd00::/64", L"192.168.16.0/20x", L"192.168.16.0/x/20", L"192.168.16.0/276"})
+        {
+            VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(range, L"192.168.16.1"));
+        }
+
+        for (const auto* gateway : {L"InvalidGateway", L"192.168.16.0", L"192.168.31.255", L"192.168.32.1"})
+        {
+            VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatConfiguration(L"192.168.16.0/20", gateway));
+        }
+
+        VERIFY_IS_TRUE(wsl::core::networking::ValidateIpv4NatIpAddress(L"192.168.16.0/20", L"192.168.16.1", L"192.168.31.254"));
+        for (const auto* address :
+             {L"",
+              L"InvalidAddress",
+              L"fd00::1",
+              L"192.168.15.255",
+              L"192.168.32.1",
+              L"192.168.16.0",
+              L"192.168.31.255",
+              L"192.168.16.1"})
+        {
+            VERIFY_IS_FALSE(wsl::core::networking::ValidateIpv4NatIpAddress(L"192.168.16.0/20", L"192.168.16.1", address));
+        }
+    }
+
+    WSL2_TEST_METHOD(DefaultNatNetworkOwnerEmptyMarker)
+    {
+        WslConfigChange config(LxssGenerateTestConfig());
+        auto restoreService = wil::scope_exit([] { RestartWslService(); });
+        RegistryKeyChange<std::wstring> owner(
+            HKEY_LOCAL_MACHINE, LXSS_REGISTRY_PATH, wsl::core::networking::c_defaultNatNetworkOwnerSid, L"temporary");
+        const auto key = owner.OpenKey();
+        const auto user = wil::get_token_information<TOKEN_USER>();
+        const std::wstring sid{wsl::windows::common::wslutil::SidToString(user->User.Sid).get()};
+        const auto defaultNetworkId =
+            wsl::core::networking::GetNatNetworkId(AreExperimentalNetworkingFeaturesSupported() && IsHyperVFirewallSupported());
+
+        for (const bool zeroBytes : {true, false})
+        {
+            if (zeroBytes)
+            {
+                THROW_IF_WIN32_ERROR(RegSetValueExW(key.get(), wsl::core::networking::c_defaultNatNetworkOwnerSid, 0, REG_SZ, nullptr, 0));
+            }
+            else
+            {
+                owner.Set(std::wstring{});
+            }
+
+            RestartWslService();
+            const auto state = GetInterfaceState(L"eth0");
+            VERIFY_IS_FALSE(state.V4Addresses.empty());
+            const auto network = wsl::core::networking::OpenNetwork(defaultNetworkId);
+            VERIFY_IS_NOT_NULL(network.get());
+            VERIFY_ARE_EQUAL(
+                wsl::windows::common::registry::ReadString(key.get(), nullptr, wsl::core::networking::c_defaultNatNetworkOwnerSid), sid);
+        }
     }
 
     WSL2_TEST_METHOD(NatInvalidRange)
@@ -1795,13 +1985,14 @@ class NetworkTests
 
         const auto state = GetInterfaceState(
             L"eth0",
-            L"wsl: Failed to create virtual network with address range: 'InvalidRange', created new network with range: "
-            L"'*.*.*.*/*', *.*");
+            L"wsl: Saved WSL NAT network settings (range: 'InvalidRange', gateway: '*') are invalid. WSL will try to select a "
+            L"new network range.*");
 
         VERIFY_IS_FALSE(state.V4Addresses.empty());
         VERIFY_IS_TRUE(state.Gateway.has_value());
 
         const auto networkConfiguration = GetNatConfiguration();
+        VERIFY_IS_TRUE(networkConfiguration.networkRange != L"InvalidRange");
         VERIFY_IS_FALSE(networkConfiguration.networkRange.empty());
         VERIFY_ARE_EQUAL(state.V4Addresses[0].Address, networkConfiguration.ipAddress);
         VERIFY_ARE_EQUAL(state.Gateway.value_or(L""), networkConfiguration.gatewayIpAddress);
@@ -1816,8 +2007,8 @@ class NetworkTests
 
         const auto state = GetInterfaceState(
             L"eth0",
-            L"wsl: Failed to create virtual network with address range: '*.*.*.*/*', created new network with range: "
-            L"'*.*.*.*/*', *.*");
+            L"wsl: Saved WSL NAT network settings (range: '*', gateway: 'InvalidGateway') are invalid. WSL will try to select a "
+            L"new network range.*");
 
         VERIFY_IS_FALSE(state.V4Addresses.empty());
         VERIFY_IS_TRUE(state.Gateway.has_value());
@@ -1838,7 +2029,9 @@ class NetworkTests
         RestartWslService();
 
         const auto state = GetInterfaceState(
-            L"eth0", L"wsl: Failed to create network endpoint with address: 'InvalidAddress', assigned new address: '*.*.*.*'*");
+            L"eth0",
+            L"wsl: Saved WSL NAT IP address 'InvalidAddress' is invalid for the saved network range '*'. WSL will try to assign "
+            L"a new address.*");
         VERIFY_IS_FALSE(state.V4Addresses.empty());
         VERIFY_IS_TRUE(state.Gateway.has_value());
 
@@ -1849,6 +2042,31 @@ class NetworkTests
         VERIFY_IS_FALSE(networkConfiguration.networkRange.empty());
         VERIFY_ARE_EQUAL(state.V4Addresses[0].Address, networkConfiguration.ipAddress);
         VERIFY_ARE_EQUAL(state.Gateway.value_or(L""), networkConfiguration.gatewayIpAddress);
+    }
+
+    WSL2_TEST_METHOD(NatUserNetworkConstraintsIgnored)
+    {
+        WslConfigChange config(LxssGenerateTestConfig());
+
+        constexpr auto ignoredNetwork = L"198.51.100.0/24";
+        constexpr auto ignoredGateway = L"198.51.100.1";
+        const auto userKey = wsl::windows::common::registry::OpenLxssUserKey();
+        const auto ownerString = wsl::shared::string::GuidToString<wchar_t>(GetCurrentUserNatNetworkId());
+        RegistryKeyChange<std::wstring> userNetwork(HKEY_CURRENT_USER, LXSS_REGISTRY_PATH, L"NatNetwork", ignoredNetwork);
+        RegistryKeyChange<std::wstring> userGateway(HKEY_CURRENT_USER, LXSS_REGISTRY_PATH, L"NatGatewayIpAddress", ignoredGateway);
+        RegistryKeyChange<std::wstring> userOwner(HKEY_CURRENT_USER, LXSS_REGISTRY_PATH, L"NatNetworkOwnerId", ownerString);
+
+        ResetWslNetwork();
+        RestartWslService();
+
+        // GetInterfaceState also rejects a constrained-create failure followed by an unconstrained retry.
+        const auto state = GetInterfaceState(L"eth0");
+        const auto networkConfiguration = GetNatConfiguration();
+        VERIFY_IS_TRUE(networkConfiguration.networkRange != ignoredNetwork);
+        VERIFY_IS_TRUE(networkConfiguration.gatewayIpAddress != ignoredGateway);
+        VERIFY_ARE_EQUAL(state.Gateway.value_or(L""), networkConfiguration.gatewayIpAddress);
+        VERIFY_ARE_EQUAL(
+            std::wstring{ignoredNetwork}, wsl::windows::common::registry::ReadString(userKey.get(), nullptr, L"NatNetwork", L""));
     }
 
     struct unique_kill_process
@@ -4319,6 +4537,29 @@ class NetworkTests
         VERIFY_ARE_EQUAL(expectedBypass, settings->ProxyBypassesComma);
         VERIFY_IS_TRUE(settings->UnsupportedProxyDropReason == UnsupportedProxyReason::Supported);
     }
+
+private:
+    static std::vector<gsl::byte> MakeBytes(std::initializer_list<uint8_t> values)
+    {
+        std::vector<gsl::byte> bytes;
+        bytes.reserve(values.size());
+        for (const uint8_t value : values)
+        {
+            bytes.push_back(static_cast<gsl::byte>(value));
+        }
+
+        return bytes;
+    }
+
+    static std::vector<gsl::byte> WrapTcpDnsMessage(const std::vector<gsl::byte>& dnsMessage)
+    {
+        std::vector<gsl::byte> framed;
+        framed.reserve(2 + dnsMessage.size());
+        framed.push_back(static_cast<gsl::byte>((dnsMessage.size() >> 8) & 0xFF));
+        framed.push_back(static_cast<gsl::byte>(dnsMessage.size() & 0xFF));
+        framed.insert(framed.end(), dnsMessage.begin(), dnsMessage.end());
+        return framed;
+    }
 };
 
 class GnsCallbackResultTests
@@ -5674,6 +5915,10 @@ class MirroredTests
 
         // Verify WSL is actually running in NAT mode.
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"wslinfo --networking-mode | grep -iF 'nat'"), 0u);
+
+        // The effective NAT mode must use the selected owner or per-user identity.
+        const auto network = wsl::core::networking::OpenNetwork(GetCurrentUserNatNetworkId());
+        VERIFY_IS_TRUE(network.get() != nullptr);
     }
 
     static std::vector<wil::unique_socket> FragmentHostPortRange(int Interval)

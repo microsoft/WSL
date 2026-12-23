@@ -41,6 +41,11 @@ void WSLCProcessLauncher::SetDetachKeys(std::string&& DetachKeys)
     m_detachKeys = std::move(DetachKeys);
 }
 
+void WSLCProcessLauncher::SetDetach(bool Detach)
+{
+    m_detach = Detach;
+}
+
 void WSLCProcessLauncher::SetUser(std::string&& User)
 {
     m_user = std::move(User);
@@ -201,6 +206,7 @@ std::tuple<HRESULT, std::optional<ClientRunningWSLCProcess>> WSLCProcessLauncher
     startOptions.TtyRows = m_rows;
     startOptions.TtyColumns = m_columns;
     startOptions.DetachKeys = m_detachKeys.has_value() ? m_detachKeys->c_str() : nullptr;
+    startOptions.Detach = m_detach;
 
     auto result = Container.Exec(&options, &startOptions, &process);
     if (FAILED(result))

@@ -39,6 +39,8 @@ Abstract:
 #include "retryshared.h"
 #include "RingBuffer.h"
 #include "socket.hpp"
+#include "HcsVirtualMachineBackend.h"
+#include "VirtualMachineBackendTestHelpers.h"
 
 #define LXSST_TEST_USERNAME L"kerneltest"
 
@@ -81,6 +83,73 @@ using wsl::windows::common::wslutil::GetSystemErrorString;
 extern std::wstring g_testDistroPath;
 
 namespace UnitTests {
+
+void GrantInheritedReadAccess(const std::filesystem::path& path)
+{
+    auto [everyoneSid, everyoneSidBuffer] = wsl::windows::common::security::CreateSid(SECURITY_WORLD_SID_AUTHORITY, SECURITY_WORLD_RID);
+    EXPLICIT_ACCESS access{};
+    access.grfAccessMode = GRANT_ACCESS;
+    access.grfAccessPermissions = FILE_GENERIC_READ;
+    access.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    BuildTrusteeWithSid(&access.Trustee, everyoneSid);
+
+    PACL originalAcl{};
+    wil::unique_hlocal descriptor;
+    THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
+        path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &originalAcl, nullptr, &descriptor));
+
+    wsl::windows::common::security::unique_acl acl;
+    THROW_IF_WIN32_ERROR(SetEntriesInAcl(1, &access, originalAcl, &acl));
+    THROW_IF_WIN32_ERROR(SetNamedSecurityInfoW(
+        const_cast<LPWSTR>(path.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, acl.get(), nullptr));
+}
+
+void ValidateVhdPermissions(const std::filesystem::path& path)
+{
+    const auto tokenUser = wil::get_token_information<TOKEN_USER>();
+    auto [administratorsSid, administratorsSidBuffer] =
+        wsl::windows::common::security::CreateSid(SECURITY_NT_AUTHORITY, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS);
+
+    PSID owner{};
+    PACL dacl{};
+    wil::unique_hlocal descriptor;
+    THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
+        path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &descriptor));
+
+    VERIFY_IS_TRUE(EqualSid(owner, tokenUser->User.Sid));
+    VERIFY_IS_NOT_NULL(dacl);
+    VERIFY_ARE_EQUAL(2, dacl->AceCount);
+
+    SECURITY_DESCRIPTOR_CONTROL control{};
+    DWORD revision{};
+    THROW_IF_WIN32_BOOL_FALSE(GetSecurityDescriptorControl(descriptor.get(), &control, &revision));
+    VERIFY_IS_TRUE(WI_IsFlagSet(control, SE_DACL_PROTECTED));
+
+    bool foundUser = false;
+    bool foundAdministrators = false;
+    for (DWORD index = 0; index < dacl->AceCount; ++index)
+    {
+        void* ace{};
+        THROW_IF_WIN32_BOOL_FALSE(GetAce(dacl, index, &ace));
+        auto* allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
+        VERIFY_ARE_EQUAL(ACCESS_ALLOWED_ACE_TYPE, allowed->Header.AceType);
+        VERIFY_ARE_EQUAL(0, allowed->Header.AceFlags);
+        VERIFY_ARE_EQUAL(FILE_ALL_ACCESS, allowed->Mask);
+        if (EqualSid(&allowed->SidStart, tokenUser->User.Sid))
+        {
+            foundUser = true;
+        }
+        else
+        {
+            VERIFY_IS_TRUE(EqualSid(&allowed->SidStart, administratorsSid));
+            foundAdministrators = true;
+        }
+    }
+
+    VERIFY_IS_TRUE(foundUser);
+    VERIFY_IS_TRUE(foundAdministrators);
+}
+
 class UnitTests
 {
     WSL_TEST_CLASS(UnitTests)
@@ -224,6 +293,10 @@ class UnitTests
 
         // Validate that console-getty.service is masked (tty devices are shared at VM level across distros).
         std::tie(out, err) = LxsstuLaunchWslAndCaptureOutput(L"systemctl show -p LoadState console-getty.service");
+        VERIFY_ARE_EQUAL(out, L"LoadState=masked\n");
+
+        // Validate that systemd-timesyncd.service is masked.
+        std::tie(out, err) = LxsstuLaunchWslAndCaptureOutput(L"systemctl show -p LoadState systemd-timesyncd.service");
         VERIFY_ARE_EQUAL(out, L"LoadState=masked\n");
     }
 
@@ -3542,7 +3615,12 @@ EOF
             auto unregisterDistro =
                 wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"--unregister {}", copyName)); });
 
+            VERIFY_IS_TRUE(std::filesystem::create_directory(destination));
+            GrantInheritedReadAccess(destination);
+
             WslShutdown();
+
+            const auto vhdSize = std::filesystem::file_size(exportPath / L"ext4.vhdx");
             wsl::windows::common::SubProcess process(
                 nullptr,
                 LxssGenerateWslCommandLine(std::format(L"--manage {} --move \"\\{}\"", copyName, destinationName).c_str()).c_str());
@@ -3550,6 +3628,43 @@ EOF
             VERIFY_ARE_EQUAL(process.Run(), 0L);
 
             VERIFY_IS_TRUE(std::filesystem::exists(destination / L"ext4.vhdx"));
+            VERIFY_IS_FALSE(std::filesystem::exists(exportPath / L"ext4.vhdx"));
+            ValidateVhdPermissions(destination / L"ext4.vhdx");
+            VERIFY_ARE_EQUAL(vhdSize, std::filesystem::file_size(destination / L"ext4.vhdx"));
+
+            const bool encrypted = EncryptFileW((destination / L"ext4.vhdx").c_str());
+            if (!encrypted)
+            {
+                const auto error = GetLastError();
+                if (error == ERROR_NOT_SUPPORTED || error == ERROR_EFS_DISABLED)
+                {
+                    LogSkipped("EFS is unavailable for the cross-volume move test: %lu", error);
+                }
+                else
+                {
+                    VERIFY_ARE_EQUAL(ERROR_SUCCESS, error);
+                }
+            }
+
+            GrantInheritedReadAccess(exportPath);
+            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--manage {} --move \"{}\"", copyName, exportPath.wstring())), 0L);
+            VERIFY_IS_FALSE(std::filesystem::exists(destination / L"ext4.vhdx"));
+            ValidateVhdPermissions(exportPath / L"ext4.vhdx");
+            VERIFY_ARE_EQUAL(vhdSize, std::filesystem::file_size(exportPath / L"ext4.vhdx"));
+            if (encrypted)
+            {
+                const auto attributes = GetFileAttributesW((exportPath / L"ext4.vhdx").c_str());
+                VERIFY_ARE_NOT_EQUAL(INVALID_FILE_ATTRIBUTES, attributes);
+                VERIFY_IS_TRUE(WI_IsFlagSet(attributes, FILE_ATTRIBUTE_ENCRYPTED));
+
+                // Decrypt the VHD because older Windows builds don't support mounting encrypted VHDs.
+                VERIFY_WIN32_BOOL_SUCCEEDED(DecryptFileW((exportPath / L"ext4.vhdx").c_str(), 0));
+
+                LogInfo("Validated that wsl --manage --move preserves EFS encryption across volumes.");
+            }
+
+            auto [output, error] = LxsstuLaunchWslAndCaptureOutput(std::format(L"-d {} echo ok", copyName));
+            VERIFY_ARE_EQUAL(output, L"ok\n");
         }
     }
 
@@ -3558,54 +3673,29 @@ EOF
         const auto path = std::filesystem::path(L"wsl-test-vhd-permissions.vhdx");
 
         const auto tokenUser = wil::get_token_information<TOKEN_USER>();
-        auto [administratorsSid, administratorsSidBuffer] =
-            wsl::windows::common::security::CreateSid(SECURITY_NT_AUTHORITY, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS);
 
         for (const auto fixed : {false, true})
         {
             auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove(path); });
             wsl::core::filesystem::CreateVhd(path.c_str(), 16 * _1MB, tokenUser->User.Sid, false, fixed);
 
-            PSID owner{};
-            PACL dacl{};
-            wil::unique_hlocal descriptor;
-            THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
-                path.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &dacl, nullptr, &descriptor));
-
-            VERIFY_IS_TRUE(EqualSid(owner, tokenUser->User.Sid));
-            VERIFY_IS_NOT_NULL(dacl);
-            VERIFY_ARE_EQUAL(2, dacl->AceCount);
-
-            SECURITY_DESCRIPTOR_CONTROL control{};
-            DWORD revision{};
-            THROW_IF_WIN32_BOOL_FALSE(GetSecurityDescriptorControl(descriptor.get(), &control, &revision));
-            VERIFY_IS_TRUE(WI_IsFlagSet(control, SE_DACL_PROTECTED));
-
-            bool foundUser = false;
-            bool foundAdministrators = false;
-            for (DWORD index = 0; index < dacl->AceCount; ++index)
-            {
-                void* ace{};
-                THROW_IF_WIN32_BOOL_FALSE(GetAce(dacl, index, &ace));
-                auto* allowed = static_cast<ACCESS_ALLOWED_ACE*>(ace);
-                VERIFY_ARE_EQUAL(ACCESS_ALLOWED_ACE_TYPE, allowed->Header.AceType);
-                VERIFY_ARE_EQUAL(0, allowed->Header.AceFlags);
-                VERIFY_ARE_EQUAL(FILE_ALL_ACCESS, allowed->Mask);
-                if (EqualSid(&allowed->SidStart, tokenUser->User.Sid))
-                {
-                    foundUser = true;
-                }
-                else
-                {
-                    VERIFY_IS_TRUE(EqualSid(&allowed->SidStart, administratorsSid));
-                    foundAdministrators = true;
-                }
-            }
-
-            VERIFY_IS_TRUE(foundUser);
-            VERIFY_IS_TRUE(foundAdministrators);
+            ValidateVhdPermissions(path);
             VERIFY_IS_TRUE(std::filesystem::remove(path));
         }
+    }
+
+    TEST_METHOD(CreateImportedVhdPermissions)
+    {
+        const std::filesystem::path directory = L"wsl-test-import-vhd-permissions";
+        VERIFY_IS_TRUE(std::filesystem::create_directory(directory));
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(directory); });
+        GrantInheritedReadAccess(directory);
+
+        const auto path = directory / L"ext4.vhdx";
+        const auto tokenUser = wil::get_token_information<TOKEN_USER>();
+        auto file = wsl::core::filesystem::CreateFile(
+            path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, tokenUser->User.Sid);
+        ValidateVhdPermissions(path);
     }
 
     WSL2_TEST_METHOD(SetSparseWithProtectedVhd)
@@ -7037,10 +7127,11 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
         // Validate that manifest distribution ordering is preserved.
         {
-            auto validateOrder = [](const std::vector<LPCWSTR>& expected) {
-                auto [out, _] = LxsstuLaunchWslAndCaptureOutput(L"--list --online");
+            auto validateOrder = [](const std::vector<LPCWSTR>& expected, LPCWSTR commandLine = L"--list --online") {
+                auto [out, _] = LxsstuLaunchWslAndCaptureOutput(commandLine);
 
                 auto lines = wsl::shared::string::Split<wchar_t>(out, '\n');
+                VERIFY_IS_GREATER_THAN_OR_EQUAL(lines.size(), expected.size() + 4);
 
                 for (size_t i = 0; i < expected.size(); i++)
                 {
@@ -7061,14 +7152,16 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             {
                 "Name": "distro1",
                 "FriendlyName": "distro1Name",
-                "Amd64Url": {"Url": "","Sha256": ""}
+                "Amd64Url": {"Url": "","Sha256": ""},
+                "Arm64Url": {"Url": "","Sha256": ""}
             }
         ],
         "distro2": [
             {
                 "Name": "distro2",
                 "FriendlyName": "distro2Name",
-                "Amd64Url": {"Url": "","Sha256": ""}
+                "Amd64Url": {"Url": "","Sha256": ""},
+                "Arm64Url": {"Url": "","Sha256": ""}
             }
         ]
     }
@@ -7086,14 +7179,16 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             {
                 "Name": "distro2",
                 "FriendlyName": "distro2Name",
-                "Amd64Url": {"Url": "","Sha256": ""}
+                "Amd64Url": {"Url": "","Sha256": ""},
+                "Arm64Url": {"Url": "","Sha256": ""}
             }
         ],
         "distro1": [
             {
                 "Name": "distro1",
                 "FriendlyName": "distro1Name",
-                "Amd64Url": {"Url": "","Sha256": ""}
+                "Amd64Url": {"Url": "","Sha256": ""},
+                "Arm64Url": {"Url": "","Sha256": ""}
             }
         ]
     }
@@ -7102,6 +7197,50 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
                 auto restore = SetManifest(manifest);
 
                 validateOrder({L"distro2", L"distro1"});
+            }
+
+            {
+                auto manifest =
+                    R"({
+    "ModernDistributions": {
+        "distro": [
+            {
+                "Name": "distro-5",
+                "FriendlyName": "Distro 5",
+                "Amd64Url": {"Url": "", "Sha256": ""},
+                "Arm64Url": {"Url": "", "Sha256": ""}
+            },
+            {
+                "Name": "distro-4",
+                "FriendlyName": "Distro 4",
+                "Amd64Url": {"Url": "", "Sha256": ""},
+                "Arm64Url": {"Url": "", "Sha256": ""}
+            },
+            {
+                "Name": "distro-3",
+                "FriendlyName": "Distro 3",
+                "Amd64Url": {"Url": "", "Sha256": ""},
+                "Arm64Url": {"Url": "", "Sha256": ""}
+            },
+            {
+                "Name": "distro-2",
+                "FriendlyName": "Distro 2",
+                "Amd64Url": {"Url": "", "Sha256": ""},
+                "Arm64Url": {"Url": "", "Sha256": ""}
+            },
+            {
+                "Name": "distro-1",
+                "FriendlyName": "Distro 1",
+                "Amd64Url": {"Url": "", "Sha256": ""},
+                "Arm64Url": {"Url": "", "Sha256": ""}
+            }
+        ]
+    }
+})";
+
+                auto restore = SetManifest(manifest);
+                validateOrder({L"distro-5", L"distro-4", L"distro-3", L"distro-2"});
+                validateOrder({L"distro-5", L"distro-4", L"distro-3", L"distro-2", L"distro-1"}, L"--list --online --all");
             }
         }
     }
@@ -8036,7 +8175,8 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         }
 
         // Validate that importing an empty VHDX fails.
-        if (LxsstuVmMode())
+        // N.B. This requires wsl --mount, which on ARM64 is only supported starting with Windows build 27653.
+        if (LxsstuVmMode() && (!wsl::shared::Arm64 || wsl::windows::common::helpers::GetWindowsVersion().BuildNumber >= 27653))
         {
             constexpr auto testVhd = L"EmptyVhd.vhdx";
             constexpr auto c_testVhdSize = 20 * _1MB;
@@ -8301,6 +8441,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             LOG_IF_WIN32_BOOL_FALSE(DeleteFile(vhdxPath));
             LOG_IF_WIN32_BOOL_FALSE(DeleteFile(exportedVhdPath));
             LxsstuLaunchWsl(std::format(L"--unregister {}", newDistroName));
+            std::filesystem::remove_all(newDistroName);
         });
 
         // Attempt to export the distribution to a .vhd (should fail).
@@ -8320,11 +8461,15 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         // Convert the .vhdx to .vhd.
         LxsstuLaunchPowershellAndCaptureOutput(std::format(L"Convert-VHD -Path '{}' -DestinationPath '{}'", vhdxPath, vhdPath));
 
-        // Import a new distribution from the .vhd file.
+        // Import a new distribution from the .vhd file and validate that the created VHD has the correct permissions.
+        VERIFY_IS_TRUE(std::filesystem::create_directory(newDistroName));
+        GrantInheritedReadAccess(newDistroName);
+
         std::tie(out, err) =
             LxsstuLaunchWslAndCaptureOutput(std::format(L"--import {} {} {} --vhd", newDistroName, newDistroName, vhdPath));
         VERIFY_ARE_EQUAL(out, L"The operation completed successfully. \r\n");
         VERIFY_ARE_EQUAL(err, L"");
+        ValidateVhdPermissions(std::filesystem::path(newDistroName) / vhdPath);
 
         // Export the newly imported distribution to another .vhd file.
         std::tie(out, err) = LxsstuLaunchWslAndCaptureOutput(std::format(L"--export {} {} --format vhd", newDistroName, exportedVhdPath));
@@ -9234,6 +9379,55 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_ARE_EQUAL(exists, std::wstring(L"no"));
     }
 
+    WSL2_TEST_METHOD(RegisterDeviceHostRejectsMismatchedPid)
+    {
+        SKIP_TEST_ARM64();
+
+        struct MockDeviceHost
+            : Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IVmDeviceHost, ICallingProcessInfo>
+        {
+            IFACEMETHOD(OpenCallerProcessHandle)(DWORD DesiredAccess, HANDLE* CallerProcessHandle) override
+            {
+                *CallerProcessHandle = OpenProcess(DesiredAccess, FALSE, GetCurrentProcessId());
+                RETURN_LAST_ERROR_IF(!*CallerProcessHandle);
+                m_callerProcessOpened = true;
+                return S_OK;
+            }
+
+            IFACEMETHOD(GetDeviceInstance)(REFGUID, REFGUID, IUnknown** DeviceInstance) override
+            {
+                *DeviceInstance = nullptr;
+                return E_NOTIMPL;
+            }
+
+            bool m_callerProcessOpened = false;
+        };
+
+        const auto request = VirtualMachineBackendTestHelpers::CreateRunnableRequest();
+        const auto backend = HcsVirtualMachineBackend::Create(request);
+        const auto vmId = wsl::shared::string::GuidToString<wchar_t>(request.Identity.VmId, wsl::shared::string::GuidToStringFlags::None);
+
+        const auto proxy =
+            wil::MakeOrThrow<DeviceHostProxy>(vmId, wsl::windows::common::hcs::GetRuntimeId(backend->GetComputeSystemHandle()));
+
+        const auto host = wil::MakeOrThrow<MockDeviceHost>();
+
+        // CoSwitchCallContext returns borrowed pointers without adding a reference.
+        IUnknown* previousContext = nullptr;
+        VERIFY_SUCCEEDED(CoSwitchCallContext(static_cast<ICallingProcessInfo*>(host.Get()), &previousContext));
+
+        auto restoreContext = wil::scope_exit([&]() {
+            IUnknown* context = nullptr;
+            LOG_IF_FAILED(CoSwitchCallContext(previousContext, &context));
+        });
+
+        // N.B. Using 0 because it cannot be the actual's caller's PID.
+        UINT64 ipcSectionHandle = 0;
+        VERIFY_ARE_EQUAL(E_ACCESSDENIED, proxy->RegisterDeviceHost(host.Get(), 0, &ipcSectionHandle));
+        VERIFY_IS_TRUE(host->m_callerProcessOpened);
+        VERIFY_ARE_EQUAL(UINT64{0}, ipcSectionHandle);
+    }
+
     TEST_METHOD(ConsoleState_SetOutputCodePageUtf8)
     {
         // 437 (OEM-US) and 850 (OEM Multilingual) are built-in Windows code pages that are always
@@ -9384,6 +9578,39 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             message->EntriesIndex = 0;
             verifyEntries("<empty>");
         }
+    }
+
+    TEST_METHOD(TokenIntegrityLevelElevation)
+    {
+        using wsl::windows::common::security::GetUserBasicIntegrityLevel;
+        using wsl::windows::common::security::IsIntegrityLevelElevated;
+        using wsl::windows::common::security::IsTokenElevated;
+
+        VERIFY_IS_FALSE(IsIntegrityLevelElevated(SECURITY_MANDATORY_UNTRUSTED_RID));
+        VERIFY_IS_FALSE(IsIntegrityLevelElevated(SECURITY_MANDATORY_LOW_RID));
+        VERIFY_IS_FALSE(IsIntegrityLevelElevated(SECURITY_MANDATORY_MEDIUM_RID));
+        VERIFY_IS_FALSE(IsIntegrityLevelElevated(SECURITY_MANDATORY_MEDIUM_PLUS_RID));
+        VERIFY_IS_TRUE(IsIntegrityLevelElevated(SECURITY_MANDATORY_HIGH_RID));
+        VERIFY_IS_TRUE(IsIntegrityLevelElevated(SECURITY_MANDATORY_SYSTEM_RID));
+        VERIFY_IS_TRUE(IsIntegrityLevelElevated(SECURITY_MANDATORY_PROTECTED_PROCESS_RID));
+
+        const auto token = wil::open_current_access_token(TOKEN_QUERY | TOKEN_DUPLICATE);
+        VERIFY_ARE_EQUAL(IsIntegrityLevelElevated(GetUserBasicIntegrityLevel(token.get())), IsTokenElevated(token.get()));
+
+        wil::unique_handle lowToken;
+        constexpr DWORD access = TOKEN_QUERY | TOKEN_ADJUST_DEFAULT;
+        const auto ok = ::DuplicateTokenEx(token.get(), access, nullptr, SecurityImpersonation, TokenImpersonation, &lowToken);
+        VERIFY_WIN32_BOOL_SUCCEEDED(ok);
+
+        auto [lowSid, lowSidBuffer] =
+            wsl::windows::common::security::CreateSid(SECURITY_MANDATORY_LABEL_AUTHORITY, SECURITY_MANDATORY_LOW_RID);
+        TOKEN_MANDATORY_LABEL label{};
+        label.Label.Attributes = SE_GROUP_INTEGRITY;
+        label.Label.Sid = lowSid;
+        VERIFY_WIN32_BOOL_SUCCEEDED(::SetTokenInformation(lowToken.get(), TokenIntegrityLevel, &label, sizeof(label)));
+
+        VERIFY_ARE_EQUAL(static_cast<DWORD>(SECURITY_MANDATORY_LOW_RID), GetUserBasicIntegrityLevel(lowToken.get()));
+        VERIFY_IS_FALSE(IsTokenElevated(lowToken.get()));
     }
 
     WSL2_TEST_METHOD(SystemdBootTimeout)
@@ -9743,6 +9970,52 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_THROWS_SPECIFIC(wslutil::GetDebugShellPipeName(tokenInfo->User.Sid), wil::ResultException, [](const wil::ResultException& error) {
             return error.GetErrorCode() == E_ACCESSDENIED;
         });
+    }
+
+    TEST_METHOD(LinuxMessageLocale)
+    {
+        const auto messageFor = [](std::wstring_view environment) {
+            // With no arguments, wslinfo prints localized usage to stderr, revealing which locale the guest selected.
+            const auto command = std::format(L"--exec env -u LC_ALL -u LC_MESSAGES -u LANGUAGE {} wslinfo", environment);
+            return LxsstuLaunchWslAndCaptureOutput(command, 1).second;
+        };
+
+        constexpr auto english =
+            L"Usage:\n"
+            L"    --networking-mode\n"
+            L"       Display current networking mode.\n\n"
+            L"    --msal-proxy-path\n"
+            L"        Display the path to the MSAL proxy application.\n\n"
+            L"    --vm-id\n"
+            L"        Display the WSL VM ID.\n\n"
+            L"    --version\n"
+            L"        Display the version of the WSL package.\n\n"
+            L"    -n\n"
+            L"        Do not print a newline.\n";
+        constexpr auto french =
+            L"Utilisation\u00a0: \n"
+            L"    --networking-mode\n"
+            L"       Afficher le mode r\u00e9seau actuel.\n\n"
+            L"    --msal-proxy-path\n"
+            L"        Affichez le chemin d\u2019acc\u00e8s \u00e0 l\u2019application proxy MSAL.\n\n"
+            L"    --vm-id\n"
+            L"        Afficher l\u2019ID de machine virtuelle WSL.\n\n"
+            L"    --version\n"
+            L"        Affichez la version du package WSL.\n\n"
+            L"    -n\n"
+            L"        N\u2019imprimez pas de saut de ligne.\n";
+
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=C"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=fr-FR"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=fr_FR.UTF-8"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=fr_FR.UTF-8@euro"));
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=fr_FR.UTF-8 LC_MESSAGES=en_US.UTF-8"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LC_MESSAGES=en_US.UTF-8 LC_ALL=fr_FR.UTF-8"));
+
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=fr_FR@euro:en_US"));
+        VERIFY_ARE_EQUAL(french, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=zz_ZZ:fr_FR:en_US"));
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=en_US.UTF-8 LANGUAGE=zz_ZZ:C:fr_FR:en_US"));
+        VERIFY_ARE_EQUAL(english, messageFor(L"LANG=C LANGUAGE=fr_FR"));
     }
 };
 

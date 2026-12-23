@@ -82,6 +82,8 @@ std::pair<PSID, std::vector<char>> CreateSid(SID_IDENTIFIER_AUTHORITY Authority,
     return std::make_pair(sid, std::move(buffer));
 }
 
+std::pair<PSID, std::vector<char>> GetWslServiceSid();
+
 /// <summary>
 /// Creates a restricted token from the provided token.
 /// </summary>
@@ -106,6 +108,14 @@ DWORD GetUserBasicIntegrityLevel(_In_ HANDLE token);
 /// Returns the user token for the current client.
 /// </summary>
 wil::unique_handle GetUserToken(_In_ TOKEN_TYPE tokenType, _In_ RPC_BINDING_HANDLE handle = nullptr);
+
+/// <summary>
+/// Returns true if the integrity level RID represents an elevated (high or higher, including SYSTEM) token.
+/// </summary>
+constexpr bool IsIntegrityLevelElevated(DWORD integrityLevel) noexcept
+{
+    return integrityLevel >= SECURITY_MANDATORY_HIGH_RID;
+}
 
 /// <summary>
 /// Queries if the provided token is elevated.
