@@ -47,9 +47,11 @@ else()
     set(COMPRESSION "none")
 endif()
 
+# WIX1149 concerns service recovery actions. We only set ServiceSid, which util:ServiceConfig doesn't support.
+# See: https://docs.firegiant.com/wix/schema/util/serviceconfig/
 add_custom_command(
     OUTPUT ${OUTPUT_PACKAGE}
-    COMMAND ${WIX_SOURCE_DIR}/wix.exe build ${PACKAGE_WIX} -o ${OUTPUT_PACKAGE} -arch ${TARGET_PLATFORM} -dcl ${COMPRESSION} -cc ${CAB_CACHE} -pdbtype none
+    COMMAND ${WIX_SOURCE_DIR}/wix.exe build ${PACKAGE_WIX} -o ${OUTPUT_PACKAGE} -arch ${TARGET_PLATFORM} -dcl ${COMPRESSION} -cc ${CAB_CACHE} -pdbtype none -sw1149
     COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/CmakeFiles/msipackage"
     VERBATIM
     DEPENDS ${PACKAGE_WIX} ${BINARIES_DEPENDENCIES} ${CMAKE_SOURCE_DIR}/NOTICE.txt # Make sure the package is rebuilt if any of the binaries or resources change
