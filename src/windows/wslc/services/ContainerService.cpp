@@ -332,6 +332,7 @@ int ContainerService::Attach(Terminal& terminal, Session& session, const std::st
     THROW_IF_FAILED(process->GetFlags(&processFlags));
 
     ClientRunningWSLCProcess runningProcess(std::move(process), processFlags);
+    ConsoleService::InterruptForwarder forwarder(runningProcess.Get());
 
     COMOutputHandle stdinLogs{};
     COMOutputHandle stdoutLogs{};

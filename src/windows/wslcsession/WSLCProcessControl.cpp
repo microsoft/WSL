@@ -115,10 +115,11 @@ void DockerContainerProcessControl::OnContainerReleased() noexcept
 }
 
 DockerExecProcessControl::DockerExecProcessControl(
-    WSLCContainerImpl& Container, const std::string& Id, DockerHTTPClient& DockerClient, DockerEventTracker& EventTracker) :
+    WSLCContainerImpl& Container, const std::string& Id, DockerHTTPClient& DockerClient, DockerEventTracker& EventTracker, WSLCVirtualMachine& VirtualMachine) :
     m_container(&Container),
     m_id(Id),
     m_client(DockerClient),
+    m_virtualMachine(VirtualMachine),
     m_eventTrackingReference(EventTracker.RegisterExecStateUpdates(
         Container.ID(),
         Id,
@@ -137,7 +138,12 @@ int DockerExecProcessControl::GetPid() const
 
 void DockerExecProcessControl::Signal(int Signal)
 {
-    THROW_WIN32(ERROR_NOT_SUPPORTED);
+    std::lock_guard lock{m_lock};
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_STATE), m_container == nullptr || !m_pid.has_value() || m_exitEvent.is_signaled());
+
+    // N.B. Docker has no API to signal an exec'd process, so signal the pid it reports, which is the one in the VM.
+    //      That pid can only be stale between the process's death and docker's exec_die event.
+    m_virtualMachine.Signal(m_pid.value(), Signal);
 }
 
 void DockerExecProcessControl::ResizeTty(ULONG Rows, ULONG Columns)
