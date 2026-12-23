@@ -405,6 +405,37 @@ class SecurityAuditTests
         VERIFY_IS_TRUE(formatted.Display.find(L"Ubuntu") != std::wstring::npos);
     }
 
+    TEST_METHOD(NetworkConnectionsRequireAnIpEndpoint)
+    {
+        using namespace wsl::windows::common::securityaudit;
+
+        constexpr uint32_t categories = LxSecurityAuditNetworkSuccess | LxSecurityAuditNetworkFailure;
+        for (const auto operation :
+             {LX_NETWORK_AUDIT_OPERATION::Connect, LX_NETWORK_AUDIT_OPERATION::Accept, LX_NETWORK_AUDIT_OPERATION::Accept4})
+        {
+            LX_INIT_NETWORK_AUDIT event{};
+            event.Operation = operation;
+            event.Fields = LxNetworkAuditResult;
+            VERIFY_IS_FALSE(ShouldReportNetworkAudit(categories, event));
+
+            event.Local.Family = 4;
+            VERIFY_IS_TRUE(ShouldReportNetworkAudit(categories, event));
+
+            event.Local = {};
+            event.Remote.Family = 6;
+            VERIFY_IS_TRUE(ShouldReportNetworkAudit(categories, event));
+        }
+
+        LX_INIT_NETWORK_AUDIT pending{};
+        pending.Operation = LX_NETWORK_AUDIT_OPERATION::Connect;
+        pending.Fields = LxNetworkAuditResult;
+        pending.Result = -115; // EINPROGRESS
+        VERIFY_IS_FALSE(ShouldReportNetworkAudit(LxSecurityAuditNetworkFailure, pending));
+        pending.Remote.Family = 4;
+        VERIFY_IS_TRUE(ShouldReportNetworkAudit(LxSecurityAuditNetworkFailure, pending));
+        VERIFY_IS_FALSE(ShouldReportNetworkAudit(LxSecurityAuditNetworkSuccess, pending));
+    }
+
     TEST_METHOD(CategoryPolicyOutcomeFiltering)
     {
         using namespace wsl::windows::common::securityaudit;
