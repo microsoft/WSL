@@ -23,6 +23,26 @@ using unique_credential_array = wil::unique_any<PCREDENTIALW*, decltype(&CredFre
 
 static constexpr auto WinCredPrefix = L"wslc-credential/";
 
+namespace {
+
+std::pair<std::string, std::string> ReadCredential(const CREDENTIALW& cred)
+{
+    if (cred.CredentialBlobSize == 0 || cred.CredentialBlob == nullptr)
+    {
+        return {};
+    }
+
+    std::string username;
+    if (cred.UserName)
+    {
+        username = wsl::shared::string::WideToMultiByte(cred.UserName);
+    }
+
+    return {std::move(username), {reinterpret_cast<const char*>(cred.CredentialBlob), cred.CredentialBlobSize}};
+}
+
+} // namespace
+
 namespace wsl::windows::wslc::services {
 
 std::wstring WinCredStorage::TargetName(const std::string& serverAddress)
@@ -61,18 +81,7 @@ std::pair<std::string, std::string> WinCredStorage::Get(const std::string& serve
         return {};
     }
 
-    if (cred.get()->CredentialBlobSize == 0 || cred.get()->CredentialBlob == nullptr)
-    {
-        return {};
-    }
-
-    std::string username;
-    if (cred.get()->UserName)
-    {
-        username = wsl::shared::string::WideToMultiByte(cred.get()->UserName);
-    }
-
-    return {std::move(username), {reinterpret_cast<const char*>(cred.get()->CredentialBlob), cred.get()->CredentialBlobSize}};
+    return ReadCredential(*cred.get());
 }
 
 void WinCredStorage::Erase(const std::string& serverAddress)
@@ -113,6 +122,33 @@ std::vector<std::wstring> WinCredStorage::List()
     {
         std::wstring_view name(creds.get()[i]->TargetName);
         result.emplace_back(name.substr(prefix.size()));
+    }
+
+    return result;
+}
+
+std::map<std::string, std::pair<std::string, std::string>> WinCredStorage::GetAll()
+{
+    auto prefix = std::wstring(WinCredPrefix);
+    auto filter = prefix + L"*";
+
+    DWORD count = 0;
+    unique_credential_array creds;
+    if (!CredEnumerateW(filter.c_str(), 0, &count, &creds))
+    {
+        auto error = GetLastError();
+
+        // Credential Manager is unavailable under network logon session (e.g. an SSH network logon),
+        // Treat it like "no credential found" so anonymous pull/push can proceed.
+        THROW_LAST_ERROR_IF(error != ERROR_NOT_FOUND && error != ERROR_NO_SUCH_LOGON_SESSION);
+        return {};
+    }
+
+    std::map<std::string, std::pair<std::string, std::string>> result;
+    for (DWORD i = 0; i < count; ++i)
+    {
+        const auto& cred = *creds.get()[i];
+        result.emplace(wsl::shared::string::WideToMultiByte(cred.TargetName + prefix.size()), ReadCredential(cred));
     }
 
     return result;

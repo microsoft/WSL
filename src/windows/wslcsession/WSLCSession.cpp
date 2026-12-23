@@ -1142,6 +1142,20 @@ try
         "Invalid flags: 0x%x",
         Options->Flags);
 
+    std::optional<wslc_schema::RegistryAuthConfigs> registryAuthConfigs;
+    if (Options->RegistryAuthConfigs != nullptr && Options->RegistryAuthConfigs[0] != '\0')
+    {
+        // Parser errors can quote the input, which holds registry secrets, so neither may reach logs or the caller.
+        try
+        {
+            registryAuthConfigs = nlohmann::json::parse(Options->RegistryAuthConfigs).get<wslc_schema::RegistryAuthConfigs>();
+        }
+        catch (const nlohmann::json::exception&)
+        {
+            THROW_HR_MSG(E_INVALIDARG, "RegistryAuthConfigs is not a valid registry auth config");
+        }
+    }
+
     auto stdinHandle = OpenUserHandle(streamContext ? Options->ContextHandle : Options->DockerfileHandle);
 
     std::optional<UserCOMCallback> comCall;
@@ -1403,6 +1417,29 @@ try
     }
 
     WSL_LOG("BuildImageStart", TraceLoggingValue(wsl::shared::string::Join(buildArgs, ' ').c_str(), "Command"));
+
+    // buildx authenticates image pulls with credentials from the docker CLI config file. Write the client's
+    // registry logins to a config on a private tmpfs, which is unmounted (discarding it) once the build ends.
+    std::optional<std::string> dockerConfigPath;
+    auto unmountDockerConfig = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+        if (dockerConfigPath.has_value())
+        {
+            runtime.Vm().Unmount(dockerConfigPath->c_str());
+        }
+    });
+
+    if (registryAuthConfigs.has_value())
+    {
+        GUID id{};
+        THROW_IF_FAILED(CoCreateGuid(&id));
+        auto configPath = std::format(
+            "/run/wslc-build-auth/{}", wsl::shared::string::GuidToString<char>(id, wsl::shared::string::GuidToStringFlags::None));
+        runtime.Vm().Mount("", configPath.c_str(), "tmpfs", "mode=0700", 0);
+        dockerConfigPath = configPath;
+
+        runtime.Vm().WriteGuestFile(configPath + "/config.json", wsl::shared::ToJson(*registryAuthConfigs), WSLCWriteFileFlagsNoCreateParents);
+        buildEnv.emplace_back("DOCKER_CONFIG=" + configPath);
+    }
 
     // The buildx auth provider fetches registry tokens in the client process, separately from dockerd.
     wsl::windows::wslc::AddProxyEnvironmentDefaults(buildEnv, GetProxyEnvironment());
