@@ -131,11 +131,6 @@ public:
     // N.B. The file system class takes ownership of the socket.
     FileSystem(int socket)
     {
-        if (!g_Watcher)
-        {
-            g_Watcher.Run();
-        }
-
         m_Server.Reset(socket);
         THROW_LAST_ERROR_IF(listen(socket, 1) < 0);
     }
@@ -216,6 +211,11 @@ private:
 
 std::unique_ptr<IPlan9FileSystem> CreateFileSystem(int socket)
 {
+    if (!g_Watcher)
+    {
+        g_Watcher.Run();
+    }
+
     return std::make_unique<FileSystem>(socket);
 }
 
