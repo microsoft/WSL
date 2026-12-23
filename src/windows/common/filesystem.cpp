@@ -538,7 +538,18 @@ wsl::windows::common::filesystem::TempFile wsl::windows::common::filesystem::Tem
     THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr));
 
     SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor.get(), FALSE};
-    wil::unique_hfile handle(CreateFileW(path.c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr));
+    const auto create = [&]() {
+        return CreateFileW(path.c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+    };
+
+    wil::unique_hfile handle(create());
+    if (!handle && GetLastError() == ERROR_FILE_EXISTS)
+    {
+        // Try again if the file already existed in case it was leaked by a previous install attempt.
+        THROW_LAST_ERROR_IF(!DeleteFileW(path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND);
+        handle.reset(create());
+    }
+
     THROW_LAST_ERROR_IF(!handle);
 
     return TempFile(std::move(path), std::move(handle));

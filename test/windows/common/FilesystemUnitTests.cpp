@@ -205,18 +205,37 @@ class FilesystemUnitTests
 {
     WSL_TEST_CLASS(FilesystemUnitTests)
 
-    TEST_METHOD(CreateProtected_RejectsExistingFile)
+    TEST_METHOD(CreateProtected_ReplacesExistingFile)
     {
         const StagingDirectory root(std::filesystem::temp_directory_path());
 
         const auto path = root.Path() / L"existing.msix";
         WriteFileContent(path, "original");
 
-        VERIFY_THROWS_SPECIFIC(TempFile::CreateProtected(path), wil::ResultException, [](const wil::ResultException& e) {
-            return e.GetErrorCode() == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
-        });
+        auto file = TempFile::CreateProtected(path);
+        VERIFY_IS_TRUE(WriteFile(file.Handle.get(), "new", 3, nullptr, nullptr));
 
-        VERIFY_ARE_EQUAL(std::string{"original"}, ReadFileContent(path));
+        wil::unique_hfile other(CreateFileW(
+            path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+
+        const auto error = GetLastError();
+        VERIFY_IS_FALSE(!!other);
+
+        VERIFY_ARE_EQUAL(ERROR_SHARING_VIOLATION, error);
+
+        file.Handle.reset();
+        VERIFY_ARE_EQUAL(std::string{"new"}, ReadFileContent(path));
+    }
+
+    TEST_METHOD(CreateProtected_RejectsInUseFile)
+    {
+        const StagingDirectory root(std::filesystem::temp_directory_path());
+        const auto path = root.Path() / L"inuse.msix";
+        auto file = TempFile::CreateProtected(path);
+
+        VERIFY_THROWS_SPECIFIC(TempFile::CreateProtected(path), wil::ResultException, [](const wil::ResultException& e) {
+            return e.GetErrorCode() == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION);
+        });
     }
 
     TEST_METHOD(CreateProtected_SetsPermissions)
