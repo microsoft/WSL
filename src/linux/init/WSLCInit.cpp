@@ -607,14 +607,16 @@ void HandleMessageImpl(
         pollDescriptors[0].fd = pendingStdin.empty() ? stdinSocket : -1;
         pollDescriptors[1].events = POLLIN | (pendingStdin.empty() ? 0 : POLLOUT);
 
-        auto result = poll(pollDescriptors, COUNT_OF(pollDescriptors), -1);
+        // POLLOUT is not guaranteed to wake poll when the terminal becomes writable, so use a timeout while stdin is pending.
+        auto result = poll(pollDescriptors, COUNT_OF(pollDescriptors), pendingStdin.empty() ? -1 : 100);
         if (result < 0)
         {
             LOG_ERROR("poll failed {}", errno);
             break;
         }
 
-        if ((pollDescriptors[1].revents & POLLOUT) && !(pollDescriptors[1].revents & (POLLHUP | POLLERR)))
+        // Retry on every wakeup, since steady terminal output can keep the timeout from expiring.
+        if (!pendingStdin.empty() && !(pollDescriptors[1].revents & (POLLHUP | POLLERR)))
         {
             bytesWritten = TEMP_FAILURE_RETRY(write(Message.TtyMaster, pendingStdin.data(), pendingStdin.size()));
             if (bytesWritten < 0)
