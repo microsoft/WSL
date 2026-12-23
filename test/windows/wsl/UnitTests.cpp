@@ -2157,10 +2157,10 @@ Arguments for managing distributions in Windows Subsystem for Linux:
         Changes the version of the specified distribution.
 
     --terminate, -t <Distro>
-        Terminates the specified distribution.
+        Stops the specified distribution.
 
     --unregister <Distro>
-        Unregisters the distribution and deletes the root filesystem.
+        Removes the distribution and permanently deletes all of its files.
 )""";
 
         const std::wstring WslConfigHelpMessage =
@@ -2178,10 +2178,10 @@ Usage:
         Sets the distribution as the default.
 
     /t, /terminate <DistributionName>
-        Terminates the distribution.
+        Stops the distribution.
 
     /u, /unregister <DistributionName>
-        Unregisters the distribution and deletes the root filesystem.
+        Removes the distribution and permanently deletes all of its files.
 )""";
 
         auto AddCrlf = [](const std::wstring& Input) {
