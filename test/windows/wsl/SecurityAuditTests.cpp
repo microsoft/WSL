@@ -134,7 +134,7 @@ namespace {
     }
 
     template <typename Callback>
-    void WithAuditPolicy(bool processCreation, bool applicationGenerated, bool networkAndPrivilege, Callback&& callback)
+    void WithAuditPolicy(bool processCreation, bool applicationGenerated, bool network, Callback&& callback)
     {
         wil::unique_handle processToken;
         THROW_IF_WIN32_BOOL_FALSE(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &processToken));
@@ -176,9 +176,10 @@ namespace {
         AUDIT_POLICY_INFORMATION policy[] = {original.get()[0], original.get()[1], original.get()[2], original.get()[3], original.get()[4]};
         policy[0].AuditingInformation = processCreation ? POLICY_AUDIT_EVENT_SUCCESS : POLICY_AUDIT_EVENT_NONE;
         policy[1].AuditingInformation = applicationGenerated ? POLICY_AUDIT_EVENT_SUCCESS : POLICY_AUDIT_EVENT_NONE;
-        policy[2].AuditingInformation = networkAndPrivilege ? POLICY_AUDIT_EVENT_SUCCESS : POLICY_AUDIT_EVENT_NONE;
-        policy[3].AuditingInformation = POLICY_AUDIT_EVENT_NONE;
-        policy[4].AuditingInformation = networkAndPrivilege ? POLICY_AUDIT_EVENT_SUCCESS : POLICY_AUDIT_EVENT_NONE;
+        policy[2].AuditingInformation = network ? POLICY_AUDIT_EVENT_SUCCESS : POLICY_AUDIT_EVENT_NONE;
+        // Paused categories must not start a collector or emit events even when their policies are enabled.
+        policy[3].AuditingInformation = POLICY_AUDIT_EVENT_SUCCESS;
+        policy[4].AuditingInformation = POLICY_AUDIT_EVENT_SUCCESS;
         THROW_LAST_ERROR_IF(!AuditSetSystemPolicy(policy, ARRAYSIZE(policy)));
 
         callback();
@@ -328,16 +329,13 @@ namespace {
             VERIFY_SUCCEEDED(container.Get().GetId(containerIdBuffer));
             const std::string containerId(containerIdBuffer);
             VERIFY_ARE_EQUAL(size_t{WSLC_CONTAINER_ID_LENGTH}, containerId.size());
-            const auto gid = 10000 + (id.Data1 % 50000);
             const std::string script =
                 "import os,socket,sys\n"
                 "sys.stdin.readline()\n"
                 "child=os.fork()\n"
                 "if child == 0: os._exit(0)\n"
                 "os.waitpid(child,0)\n"
-                "os.setgid(" +
-                std::to_string(gid) +
-                ")\n"
+                "os.setgid(10000)\n"
                 "server=socket.socket(socket.AF_INET,socket.SOCK_STREAM,socket.IPPROTO_TCP)\n"
                 "server.bind(('127.0.0.1',0))\n"
                 "server.listen(1)\n"
@@ -357,17 +355,13 @@ namespace {
             VERIFY_IS_TRUE(result.Output.at(1).find("audit-complete") != std::string::npos);
 
             for (DWORD eventId :
-                 {MSG_PROCESS_EXECUTED_DETAILS.Id,
-                  MSG_PROCESS_CREATED.Id,
-                  MSG_NETWORK_CONNECT.Id,
-                  MSG_NETWORK_ACCEPT.Id,
-                  MSG_PRIVILEGE_TRANSITION.Id})
+                 {MSG_PROCESS_EXECUTED_DETAILS.Id, MSG_PROCESS_CREATED.Id, MSG_NETWORK_CONNECT.Id, MSG_NETWORK_ACCEPT.Id})
             {
                 std::optional<AuditEvent> event;
                 const auto eventDeadline = std::chrono::steady_clock::now() + 15s;
                 do
                 {
-                    event = FindAuditEvent(containerAfter, [eventId, pid, gid, &containerId](const AuditEvent& candidate) {
+                    event = FindAuditEvent(containerAfter, [eventId, pid, &containerId](const AuditEvent& candidate) {
                         if (candidate.id != eventId || candidate.strings.size() != 5)
                         {
                             return false;
@@ -376,10 +370,6 @@ namespace {
                         if (!fields.contains("wslDeviceId") || fields.value("containerId", "") != containerId)
                         {
                             return false;
-                        }
-                        if (eventId == MSG_PRIVILEGE_TRANSITION.Id)
-                        {
-                            return fields.value("syscall", "") == "setgid" && fields.value("newGid", 0u) == gid;
                         }
                         return fields.at(eventId == MSG_PROCESS_CREATED.Id ? "parentPid" : "pid").get<int>() == pid;
                     });
@@ -394,7 +384,9 @@ namespace {
             }
 
             const auto unexpected = FindAuditEvent(containerAfter, [&containerId](const AuditEvent& candidate) {
-                if ((candidate.id != MSG_NETWORK_SOCKET.Id && candidate.id != MSG_NETWORK_BIND.Id) || candidate.strings.size() != 5)
+                if ((candidate.id != MSG_NETWORK_SOCKET.Id && candidate.id != MSG_NETWORK_BIND.Id &&
+                     candidate.id != MSG_KERNEL_MODULE_LOAD.Id && candidate.id != MSG_PRIVILEGE_TRANSITION.Id) ||
+                    candidate.strings.size() != 5)
                 {
                     return false;
                 }

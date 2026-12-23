@@ -24,11 +24,7 @@ namespace wsl::windows::common::securityaudit {
 uint32_t QueryEnabledCategories()
 {
     auto self = wil::run_as_self();
-    GUID categories[] = {
-        c_processCreationAuditSubcategory,
-        c_filteringPlatformConnectionAuditSubcategory,
-        c_securitySystemExtensionAuditSubcategory,
-        c_authorizationPolicyChangeAuditSubcategory};
+    GUID categories[] = {c_processCreationAuditSubcategory, c_filteringPlatformConnectionAuditSubcategory};
     wil::unique_any<PAUDIT_POLICY_INFORMATION, decltype(&AuditFree), AuditFree> policy;
     THROW_LAST_ERROR_IF(!AuditQuerySystemPolicy(categories, ARRAYSIZE(categories), &policy));
 
@@ -44,14 +40,6 @@ uint32_t QueryEnabledCategories()
     if ((policy.get()[1].AuditingInformation & POLICY_AUDIT_EVENT_FAILURE) != 0)
     {
         enabled |= LxSecurityAuditNetworkFailure;
-    }
-    if ((policy.get()[2].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
-    {
-        enabled |= LxSecurityAuditKernelModuleSuccess;
-    }
-    if ((policy.get()[3].AuditingInformation & POLICY_AUDIT_EVENT_SUCCESS) != 0)
-    {
-        enabled |= LxSecurityAuditPrivilegeSuccess;
     }
 
     const auto policiesKey = wsl::windows::policies::OpenPoliciesKey();
