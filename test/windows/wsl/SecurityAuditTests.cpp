@@ -359,8 +359,6 @@ namespace {
             for (DWORD eventId :
                  {MSG_PROCESS_EXECUTED_DETAILS.Id,
                   MSG_PROCESS_CREATED.Id,
-                  MSG_NETWORK_SOCKET.Id,
-                  MSG_NETWORK_BIND.Id,
                   MSG_NETWORK_CONNECT.Id,
                   MSG_NETWORK_ACCEPT.Id,
                   MSG_PRIVILEGE_TRANSITION.Id})
@@ -394,6 +392,16 @@ namespace {
                 LogInfo("WSLC audit event %lu for VM pid %d: %d", eventId, pid, event.has_value());
                 VERIFY_IS_TRUE(event.has_value());
             }
+
+            const auto unexpected = FindAuditEvent(containerAfter, [&containerId](const AuditEvent& candidate) {
+                if ((candidate.id != MSG_NETWORK_SOCKET.Id && candidate.id != MSG_NETWORK_BIND.Id) || candidate.strings.size() != 5)
+                {
+                    return false;
+                }
+                const auto fields = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(candidate.strings[2]));
+                return fields.value("containerId", "") == containerId;
+            });
+            VERIFY_IS_FALSE(unexpected.has_value());
         });
     }
 
