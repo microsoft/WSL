@@ -25,6 +25,8 @@ using namespace wsl::windows::common::vt;
 BuildImageCallback::~BuildImageCallback()
 try
 {
+    LOG_IF_FAILED(CoDisconnectObject(static_cast<IProgressCallback*>(this), 0));
+
     // Capture any partial line so it's included in the error replay below; otherwise
     // CollapseWindow() would discard it.
     if (!m_pendingLine.empty())
