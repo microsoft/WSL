@@ -502,44 +502,46 @@ void SetExtendedAttributes(_In_ PCWSTR Path, _In_ ULONG Mode, _In_ ULONG Uid, _I
 } // namespace
 
 wsl::windows::common::filesystem::TempFile::TempFile(
-    _In_ DWORD DesiredAccess, _In_ DWORD ShareMode, _In_ DWORD CreationDisposition, _In_ TempFileFlags Flags, _In_ std::optional<std::wstring_view> Extension) :
-    TempFile(GetTempFilename(Extension), DesiredAccess, ShareMode, CreationDisposition, Flags)
+    _In_ DWORD DesiredAccess, _In_ DWORD ShareMode, _In_ DWORD CreationDisposition, _In_ TempFileFlags Flags, _In_opt_ std::wstring_view Extension) :
+    Flags(Flags)
 {
-}
+    Path = GetTempFilename();
+    if (!Extension.empty())
+    {
+        Path.replace_extension(Extension);
+    }
 
-wsl::windows::common::filesystem::TempFile::TempFile(
-    std::filesystem::path path, DWORD desiredAccess, DWORD shareMode, DWORD creationDisposition, TempFileFlags flags, _In_opt_ PSECURITY_DESCRIPTOR securityDescriptor) :
-    Path(std::move(path)), Flags(flags)
-{
-    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), securityDescriptor, WI_IsFlagSet(Flags, TempFileFlags::InheritHandle)};
+    LPSECURITY_ATTRIBUTES SecurityAttributes{};
+    SECURITY_ATTRIBUTES Attributes = {sizeof(SECURITY_ATTRIBUTES), nullptr, true};
+    if (WI_IsFlagSet(Flags, TempFileFlags::InheritHandle))
+    {
+        SecurityAttributes = &Attributes;
+    }
 
-    DWORD FlagsAndAttributes = FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_OPEN_REPARSE_POINT;
+    DWORD FlagsAndAttributes = FILE_ATTRIBUTE_TEMPORARY;
     WI_SetFlagIf(FlagsAndAttributes, FILE_FLAG_DELETE_ON_CLOSE, WI_IsFlagSet(Flags, TempFileFlags::DeleteOnClose));
-    Handle.reset(CreateFileW(Path.c_str(), desiredAccess, shareMode, &attributes, creationDisposition, FlagsAndAttributes, nullptr));
+    Handle.reset(CreateFileW(Path.c_str(), DesiredAccess, ShareMode, SecurityAttributes, CreationDisposition, FlagsAndAttributes, nullptr));
     THROW_LAST_ERROR_IF(!Handle);
 }
 
-wsl::windows::common::filesystem::TempFile wsl::windows::common::filesystem::TempFile::CreateProtected(const std::filesystem::path& path)
+wsl::windows::common::filesystem::TempFile wsl::windows::common::filesystem::TempFile::CreateProtected(std::filesystem::path path)
 {
     const auto tokenUser = wil::get_token_information<TOKEN_USER>(GetCurrentThreadEffectiveToken());
 
     wil::unique_hlocal_string userSid;
     THROW_IF_WIN32_BOOL_FALSE(ConvertSidToStringSidW(tokenUser->User.Sid, &userSid));
 
+    // Block inherited permissions, give the current user ownership and full control, and grant SYSTEM read access.
     const auto sddl = std::format(L"O:{0}D:P(A;;FA;;;{0})(A;;FR;;;SY)", userSid.get());
 
     wil::unique_hlocal_security_descriptor descriptor;
     THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr));
 
-    TempFile file(path, GENERIC_WRITE | WRITE_DAC | WRITE_OWNER, 0, CREATE_ALWAYS, TempFileFlags::None, descriptor.get());
+    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor.get(), FALSE};
+    wil::unique_hfile handle(CreateFileW(path.c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr));
+    THROW_LAST_ERROR_IF(!handle);
 
-    // CREATE_ALWAYS ignores the supplied security descriptor when reopening an existing file.
-    THROW_IF_WIN32_BOOL_FALSE(SetKernelObjectSecurity(
-        file.Handle.get(),
-        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-        descriptor.get()));
-
-    return file;
+    return TempFile(std::move(path), std::move(handle));
 }
 
 wsl::windows::common::filesystem::TempFile::~TempFile()
@@ -936,20 +938,14 @@ std::filesystem::path wsl::windows::common::filesystem::GetKnownFolderPath(const
     return std::filesystem::path(path.get());
 }
 
-std::filesystem::path wsl::windows::common::filesystem::GetTempFilename(std::optional<std::wstring_view> extension)
+std::filesystem::path wsl::windows::common::filesystem::GetTempFilename()
 {
     WCHAR Path[MAX_PATH + 1];
     std::wstring File(MAX_PATH + 1, L'\0');
     THROW_LAST_ERROR_IF(GetTempPathW(ARRAYSIZE(Path), Path) == 0);
     THROW_LAST_ERROR_IF(GetTempFileNameW(Path, L"lx", 0, File.data()) == 0);
     File.resize(wcsnlen(File.c_str(), File.size()));
-    std::filesystem::path result(std::move(File));
-    if (extension && !extension->empty())
-    {
-        result.replace_extension(*extension);
-    }
-
-    return result;
+    return std::filesystem::path(std::move(File));
 }
 
 std::filesystem::path wsl::windows::common::filesystem::GetTempFolderPath(_In_ HANDLE userToken)

@@ -205,19 +205,24 @@ class FilesystemUnitTests
 {
     WSL_TEST_CLASS(FilesystemUnitTests)
 
-    TEST_METHOD(CreateProtected_ReplacesExistingPermissions)
+    TEST_METHOD(CreateProtected_RejectsExistingFile)
     {
         const StagingDirectory root(std::filesystem::temp_directory_path());
 
         const auto path = root.Path() / L"existing.msix";
-        wil::unique_hlocal_security_descriptor initial;
-        VERIFY_IS_TRUE(!!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;WD)", SDDL_REVISION_1, &initial, nullptr));
+        WriteFileContent(path, "original");
 
-        SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), initial.get(), FALSE};
-        wil::unique_hfile existing(CreateFileW(path.c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
-        VERIFY_IS_TRUE(!!existing);
+        VERIFY_THROWS_SPECIFIC(TempFile::CreateProtected(path), wil::ResultException, [](const wil::ResultException& e) {
+            return e.GetErrorCode() == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+        });
 
-        existing.reset();
+        VERIFY_ARE_EQUAL(std::string{"original"}, ReadFileContent(path));
+    }
+
+    TEST_METHOD(CreateProtected_SetsPermissions)
+    {
+        const StagingDirectory root(std::filesystem::temp_directory_path());
+        const auto path = root.Path() / L"protected.msix";
 
         auto file = TempFile::CreateProtected(path);
         VERIFY_ARE_EQUAL(path.wstring(), file.Path.wstring());
@@ -269,18 +274,10 @@ class FilesystemUnitTests
     {
         const StagingDirectory root(std::filesystem::temp_directory_path());
         const auto path = root.Path() / L"exclusive.msix";
+        auto file = TempFile::CreateProtected(path);
 
         for (const auto access : std::array<DWORD, 3>{GENERIC_READ, GENERIC_WRITE, DELETE})
         {
-            wil::unique_hfile existing(CreateFileW(
-                path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
-            VERIFY_IS_TRUE(!!existing);
-            VERIFY_THROWS_SPECIFIC(TempFile::CreateProtected(path), wil::ResultException, [](const wil::ResultException& e) {
-                return e.GetErrorCode() == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION);
-            });
-            existing.reset();
-
-            auto file = TempFile::CreateProtected(path);
             wil::unique_hfile other(CreateFileW(
                 path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
             const auto error = GetLastError();

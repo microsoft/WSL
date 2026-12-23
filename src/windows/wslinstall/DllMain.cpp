@@ -651,8 +651,8 @@ wsl::windows::common::filesystem::TempFile ExtractMsix(MSIHANDLE install)
     unique_msi_handle record;
     THROW_IF_WIN32_ERROR(MsiViewFetch(view.get(), &record));
 
-    auto file =
-        wsl::windows::common::filesystem::TempFile::CreateProtected(wsl::windows::common::filesystem::GetTempFilename(L"msix"));
+    auto file = wsl::windows::common::filesystem::TempFile::CreateProtected(
+        std::filesystem::temp_directory_path() / L"wsl-" TEXT(WSL_PACKAGE_VERSION) L".msix");
 
     std::vector<char> buffer(1024 * 1024);
     while (true)
