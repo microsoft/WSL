@@ -270,7 +270,7 @@ private:
         wsl::shared::SocketChannel& Channel, enum WSLC_FORK::ForkType Type, ULONG TtyRows = 0, ULONG TtyColumns = 0);
     int32_t ExpectClosedChannelOrError(wsl::shared::SocketChannel& Channel);
 
-    ConnectedSocket ConnectSocket(wsl::shared::SocketChannel& Channel, int32_t Fd);
+    ConnectedSocket ConnectSocket(wsl::shared::SocketChannel& Channel, int32_t Fd, bool CloseOnExec = false);
     std::string GetVhdDevicePath(ULONG Lun);
     void LaunchPortRelay();
 
