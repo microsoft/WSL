@@ -1764,6 +1764,26 @@ class UnitTests
             L"There is no distribution with the supplied name.",
             L"Wsl/Service/WSL_E_DISTRO_NOT_FOUND");
 
+        // Exporting to a directory should report that the target is a directory.
+        {
+            const std::filesystem::path exportDirectory = std::filesystem::absolute(L"export-target-directory");
+            std::filesystem::create_directory(exportDirectory);
+            auto removeDirectory = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(exportDirectory); });
+
+            ValidateErrorMessage(
+                std::format(L"--export {} \"{}\"", LXSS_DISTRO_NAME_TEST_L, exportDirectory.wstring()),
+                std::format(L"Cannot export to '{}' because it is a directory.", exportDirectory.wstring()),
+                L"Wsl/E_INVALIDARG");
+
+            // A trailing backslash makes CreateFileW() fail with a different error. It is doubled to not escape the closing quote.
+            ValidateErrorMessage(
+                std::format(L"--export {} \"{}\\\\\"", LXSS_DISTRO_NAME_TEST_L, exportDirectory.wstring()),
+                std::format(L"Cannot export to '{}\\' because it is a directory.", exportDirectory.wstring()),
+                L"Wsl/E_INVALIDARG");
+
+            VERIFY_IS_TRUE(std::filesystem::is_empty(exportDirectory));
+        }
+
         ValidateErrorMessage(
             L"--import-in-place DoesNotExist FileName",
             GetSystemErrorString(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)),
