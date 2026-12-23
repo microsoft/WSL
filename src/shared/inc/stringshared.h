@@ -336,6 +336,15 @@ inline std::basic_string<T> JoinCsvFields(const std::vector<std::basic_string<T>
     return Record;
 }
 
+inline std::string_view FromSpan(gsl::span<gsl::byte> Span, size_t Offset, size_t Length)
+{
+    THROW_INVALID_ARG_IF(Offset > Span.size());
+    THROW_INVALID_ARG_IF(Length > Span.size() - Offset);
+
+    const auto stringSpan = Span.subspan(Offset, Length);
+    return {reinterpret_cast<const char*>(stringSpan.data()), stringSpan.size()};
+}
+
 inline const char* FromSpan(gsl::span<gsl::byte> Span, size_t Offset = 0)
 {
     THROW_INVALID_ARG_IF(Span.size() < Offset);

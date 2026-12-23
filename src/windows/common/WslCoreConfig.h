@@ -31,9 +31,9 @@ Abstract:
         T_VALUE(c, KernelBootTimeout), T_SET(c, KernelCommandLine), T_VALUE(c, KernelDebugPort), T_STRING(c, KernelModulesList), \
         T_SET(c, KernelModulesPath), T_SET(c, KernelPath), T_VALUE(c, LoadDefaultKernelModules), \
         T_PRESENT(c, LoadKernelModulesPresence), T_VALUE(c, MaximumMemorySizeBytes), T_VALUE(c, MaximumProcessorCount), \
-        T_ENUM(c, MemoryReclaim), T_VALUE(c, MemorySizeBytes), T_VALUE(c, MountDeviceTimeout), T_ENUM(c, NetworkingMode), \
-        T_VALUE(c, ProcessorCount), T_SET(c, SwapFilePath), T_VALUE(c, SwapSizeBytes), T_VALUE(c, SwiotlbSizeBytes), \
-        T_SET(c, SystemDistroPath), T_VALUE(c, VhdSizeBytes), T_VALUE(c, VmIdleTimeout), T_SET(c, VmSwitch)
+        T_ENUM(c, MemoryPageSize), T_ENUM(c, MemoryReclaim), T_VALUE(c, MemorySizeBytes), T_VALUE(c, MountDeviceTimeout), \
+        T_ENUM(c, NetworkingMode), T_VALUE(c, ProcessorCount), T_SET(c, SwapFilePath), T_VALUE(c, SwapSizeBytes), \
+        T_VALUE(c, SwiotlbSizeBytes), T_SET(c, SystemDistroPath), T_VALUE(c, VhdSizeBytes), T_VALUE(c, VmIdleTimeout), T_SET(c, VmSwitch)
 
 namespace wsl::core {
 constexpr auto ToString(ConfigKeyPresence key)
@@ -80,6 +80,28 @@ const std::map<std::string, MemoryReclaimMode, shared::string::CaseInsensitiveCo
     {ToString(MemoryReclaimMode::Gradual), MemoryReclaimMode::Gradual},
     {ToString(MemoryReclaimMode::DropCache), MemoryReclaimMode::DropCache},
     {ToString(MemoryReclaimMode::Disabled), MemoryReclaimMode::Disabled}};
+
+enum class MemoryPageSize
+{
+    Small,
+    Medium
+};
+
+constexpr auto ToString(MemoryPageSize size)
+{
+    switch (size)
+    {
+    case MemoryPageSize::Small:
+        return "small";
+    case MemoryPageSize::Medium:
+        return "medium";
+    default:
+        return "Invalid";
+    }
+}
+
+const std::map<std::string, MemoryPageSize, shared::string::CaseInsensitiveCompare> MemoryPageSizes = {
+    {ToString(MemoryPageSize::Small), MemoryPageSize::Small}, {ToString(MemoryPageSize::Medium), MemoryPageSize::Medium}};
 
 // N.B. These enum values are also used in InTune ADMX templates, if entries are added or removed ensure that existing
 //      values are not changed.
@@ -283,6 +305,7 @@ namespace ConfigSetting {
     namespace Experimental {
         static constexpr auto NetworkingMode = "experimental.networkingMode";
         static constexpr auto AutoMemoryReclaim = "experimental.autoMemoryReclaim";
+        static constexpr auto MemoryPageSize = "experimental.memoryPageSize";
         static constexpr auto SparseVhd = "experimental.sparseVhd";
         static constexpr auto DnsTunneling = "experimental.dnsTunneling";
         static constexpr auto BestEffortDnsParsing = "experimental.bestEffortDnsParsing";
@@ -368,6 +391,8 @@ struct Config
     bool EnableAutoProxy = true;
     int InitialAutoProxyTimeout = 1000;
     MemoryReclaimMode MemoryReclaim = MemoryReclaimMode::DropCache;
+    MemoryPageSize MemoryPageSize = MemoryPageSize::Small;
+    ConfigKeyPresence MemoryPageSizePresence = ConfigKeyPresence::Absent;
     bool EnableSparseVhd = false;
     UINT64 VhdSizeBytes = 0x10000000000; // 1TB
 

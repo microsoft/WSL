@@ -23,6 +23,7 @@ Abstract:
 #include "INetworkingEngine.h"
 #include "RuntimeClass.h"
 #include "WslCoreConfig.h"
+#include "ServiceBusyToken.h"
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -75,6 +76,7 @@ private:
     ULONG AllocateLun();
     void FreeLun(ULONG Lun);
 
+    ServiceBusyToken m_busyToken;
     std::recursive_mutex m_lock;
 
     wsl::windows::common::hcs::unique_hcs_system m_computeSystem;
