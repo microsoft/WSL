@@ -536,9 +536,13 @@ Return Value:
     //
 
     auto* Options = "";
-    if (Argc > 4)
+    for (int index = 3; index + 1 < Argc; ++index)
     {
-        Options = Argv[4];
+        if (strcmp(Argv[index], MOUNT_OPTIONS_ARG) == 0)
+        {
+            Options = Argv[index + 1];
+            break;
+        }
     }
 
     int ExitCode = c_exitCodeMountFail;

@@ -74,6 +74,7 @@ struct ContainerOptions
     RestartPolicy Restart{};
     bool TTY = false;
     bool PublishAll = false;
+    bool Init = false;
     WSLCSignal StopSignal = WSLCSignalNone;
     std::optional<int> StopTimeout{};
     std::optional<int64_t> ShmSize{};

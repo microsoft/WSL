@@ -682,9 +682,16 @@ docker_schema::CreateExecResponse DockerHTTPClient::CreateExec(const std::string
 
 wil::unique_socket DockerHTTPClient::StartExec(const std::string& Id, const common::docker_schema::StartExec& Request)
 {
-    std::map<std::string, std::string> headers{{"Upgrade", "tcp"}, {"Connection", "upgrade"}};
-
     auto url = URL::Create("/exec/{}/start", Id);
+
+    // A detached exec has no stream to upgrade the connection to.
+    if (Request.Detach)
+    {
+        Transaction(verb::post, url, Request);
+        return {};
+    }
+
+    std::map<std::string, std::string> headers{{"Upgrade", "tcp"}, {"Connection", "upgrade"}};
 
     auto body = wsl::shared::ToJson(Request);
     auto [response, socket] = SendRequest(verb::post, url, body, headers);
@@ -811,29 +818,16 @@ DockerHTTPClient::DockerHttpResponseHandle::~DockerHttpResponseHandle()
 void DockerHTTPClient::DockerHttpResponseHandle::OnRead(const gsl::span<char>& Content)
 {
     // If the HTTP parser is done, then these bytes are part of the response body
-    if (Parser.is_header_done())
+    if (Parser.IsDone())
     {
         OnResponseBytes(Content);
     }
     else
     {
-        // Otherwise keep parsing the HTTP response header.
-        size_t i{};
-        for (i = 0; i < Content.size() && !HeaderEnd.IsDone(); i++)
+        const auto consumed = Parser.Consume({Content.data(), Content.size()});
+        if (Parser.IsDone())
         {
-            HeaderEnd.Consume(Content[i]);
-        }
-
-        // Feed the parser up to the end of the header.
-        boost::beast::error_code error;
-        Parser.put(boost::asio::buffer(Content.data(), i), error);
-
-        THROW_HR_IF_MSG(
-            E_UNEXPECTED, error && error != boost::beast::http::error::need_more, "Error parsing HTTP response: %hs", error.what().c_str());
-
-        if (Parser.is_header_done())
-        {
-            const auto& response = Parser.get();
+            const auto& response = Parser.Get();
             OnResponseHeader(response);
 
             // If the response is chunked, then create a chunked reader.
@@ -861,10 +855,10 @@ void DockerHTTPClient::DockerHttpResponseHandle::OnRead(const gsl::span<char>& C
         }
 
         // If any buffer remains, then it's part of the response body.
-        auto remaining = Content.subspan(i);
+        auto remaining = Content.subspan(consumed);
         if (!remaining.empty())
         {
-            WI_ASSERT(Parser.is_header_done());
+            WI_ASSERT(Parser.IsDone());
             OnResponseBytes(remaining);
         }
     }
@@ -944,73 +938,44 @@ std::pair<DockerHTTPClient::HTTPResponse, wil::unique_socket> DockerHTTPClient::
     // Write the request
     auto context = SendRequestImpl(Method, Url, Body, Headers);
 
-    // Parse the response header
-    constexpr auto bufferSize = 16 * 1024;
-    // Docker response header max size.
-    constexpr size_t maxHeaderSize = _1MB;
-    size_t Offset = 0;
-    std::vector<char> buffer;
-    http::response_parser<http::buffer_body> parser;
-    parser.eager(false);
-    parser.skip(false);
-
-    HttpHeaderEndDetector headerEnd;
-    // Consume the socket until the header end is reached
-    while (!parser.is_header_done())
-    {
-        THROW_HR_IF_MSG(
-            HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW), Offset >= maxHeaderSize, "HTTP response header exceeded %zu bytes", maxHeaderSize);
-
-        buffer.resize(Offset + bufferSize);
-
-        // Peek for the end of the HTTP header '\r\n'
-        auto bytesRead = common::socket::Receive(
-            context->stream.native_handle(), gsl::span(reinterpret_cast<gsl::byte*>(buffer.data() + Offset), bufferSize), m_cancelEvents, MSG_PEEK);
-
-        THROW_HR_IF(E_ABORT, bytesRead == 0);
-
-        // Scan only the newly peeked bytes [Offset, Offset + bytesRead)
-        size_t i = 0;
-        for (i = Offset; i < bytesRead + Offset && !headerEnd.IsDone(); i++)
-        {
-            headerEnd.Consume(buffer[i]);
-        }
-
-        WI_ASSERT(i >= Offset);
-        const size_t toConsume = i - Offset;
-
-        // Consume the scanned header bytes from the socket
-        bytesRead = common::socket::Receive(
-            context->stream.native_handle(), gsl::span(reinterpret_cast<gsl::byte*>(buffer.data() + Offset), toConsume), m_cancelEvents, 0);
-        THROW_HR_IF(E_ABORT, bytesRead == 0); // E_ABORT case after peek but before consume
-        THROW_HR_IF_MSG(
-            E_UNEXPECTED, static_cast<size_t>(bytesRead) != toConsume, "Short read consuming HTTP header: got %d, expected %zu", bytesRead, toConsume);
-
-        Offset += bytesRead;
-        buffer.resize(Offset);
-
-        if (headerEnd.IsDone()) // Header is complete, feed it to the parser.
-        {
+    constexpr size_t c_maxHeaderSize = _1MB;
+    size_t headerSize = 0;
+    std::vector<gsl::byte> buffer(16 * 1024);
+    HttpResponseHeaderParser parser;
 
 #ifdef WSLC_HTTP_DEBUG
-
-            buffer.push_back('\0');
-            WSL_LOG(
-                "HTTPResponseDebug", TraceLoggingValue(Url.Get().c_str(), "Url"), TraceLoggingValue(buffer.data(), "Response"));
-            buffer.pop_back();
-
+    std::string header;
 #endif
 
-            boost::beast::error_code error;
-            parser.put(boost::asio::buffer(buffer.data(), buffer.size()), error);
+    // Peek so any body bytes remain on the socket for the caller.
+    while (!parser.IsDone())
+    {
+        THROW_HR_IF_MSG(
+            HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW), headerSize >= c_maxHeaderSize, "HTTP response header exceeded %zu bytes", c_maxHeaderSize);
 
-            THROW_HR_IF_MSG(
-                E_UNEXPECTED,
-                error && error != boost::beast::http::error::need_more,
-                "Error parsing HTTP response: %hs",
-                error.what().c_str());
+        const auto bytesRead = common::socket::Receive(context->stream.native_handle(), gsl::make_span(buffer), m_cancelEvents, MSG_PEEK);
+        THROW_HR_IF(E_ABORT, bytesRead == 0);
+
+        const auto toConsume = parser.Consume({reinterpret_cast<const char*>(buffer.data()), static_cast<size_t>(bytesRead)});
+        auto remaining = gsl::make_span(buffer).first(toConsume);
+
+        while (!remaining.empty())
+        {
+            const auto consumed = common::socket::Receive(context->stream.native_handle(), remaining, m_cancelEvents, 0);
+            THROW_HR_IF(E_ABORT, consumed == 0);
+            remaining = remaining.subspan(consumed);
         }
+
+        headerSize += toConsume;
+
+#ifdef WSLC_HTTP_DEBUG
+        header.append(reinterpret_cast<const char*>(buffer.data()), toConsume);
+#endif
     }
 
-    return {parser.get(), wil::unique_socket{context->stream.release()}};
+#ifdef WSLC_HTTP_DEBUG
+    WSL_LOG("HTTPResponseDebug", TraceLoggingValue(Url.Get().c_str(), "Url"), TraceLoggingValue(header.c_str(), "Response"));
+#endif
+
+    return {parser.Get(), wil::unique_socket{context->stream.release()}};
 }

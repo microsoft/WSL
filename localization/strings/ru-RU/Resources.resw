@@ -3458,6 +3458,9 @@
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Файл или -, чтобы читать из stdin</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Запустите процесс init внутри контейнера, чтобы он перенаправлял сигналы и собирал завершившиеся дочерние процессы</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Указывает путь к tar-архиву с образом</value>
   </data>

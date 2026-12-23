@@ -18,9 +18,10 @@ fi
 declare -a pids_to_dump
 
 for proc in /proc/[0-9]*; do
-  read -a stats < "$proc/stat" # Skip kernel threads to make the output easier to read
-  flags=${stats[8]}
+  IFS= read -r stat < "$proc/stat" || continue
+  read -r _ parent _ _ _ _ flags _ <<< "${stat##*) }"
 
+  # Skip kernel threads to make the output easier to read
   if (( ("$flags" & 0x00200000) == 0x00200000 )); then
     continue
   fi
@@ -31,13 +32,11 @@ for proc in /proc/[0-9]*; do
     pids_to_dump+=("$pid")
   fi
 
-  parent=$(ps -o ppid= -p "$pid")
-
   echo -e "\nProcess: $pid (parent: $parent) "
   echo -en "cmd: "
   cat "/proc/$pid/cmdline" || true
   echo -e "\nstat: "
-  cat "/proc/$pid/stat" || true
+  printf '%s\n' "$stat"
 
   for tid in $(ls "/proc/$pid/task" || true); do
     echo -n "tid: $tid - "
@@ -50,20 +49,20 @@ for proc in /proc/[0-9]*; do
 done
 
 for pid in "${pids_to_dump[@]}" ; do
-   name=$(ps -p "$pid" -o comm=)
-   if [[ "$name" =~ ^(bash|login)$ ]]; then
-     echo "Skipping dump for process: $name"
-     continue
-   fi
+  name=$(ps -p "$pid" -o comm=) || continue
+  if [[ "$name" =~ ^(bash|login)$ ]]; then
+    echo "Skipping dump for process: $name"
+    continue
+  fi
 
-   echo "Dumping process: $name ($pid) "
-   if gcore -a -o core "$pid" ; then
-     if ! /wsl-capture-crash 0 "$name" "$pid" 0 < "core.$pid" ; then
-         echo "Failed to dump process $pid"
-     fi
+  echo "Dumping process: $name ($pid) "
+  if gcore -a -o core "$pid" ; then
+    if ! /wsl-capture-crash 0 "$name" "$pid" 0 < "core.$pid" ; then
+      echo "Failed to dump process $pid"
+    fi
 
-     rm "core.$pid"
-   fi
+    rm "core.$pid"
+  fi
 done
 
 echo "hvsockets: "

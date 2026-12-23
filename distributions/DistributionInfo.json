@@ -149,12 +149,12 @@
                 "FriendlyName": "Kali Linux Rolling",
                 "Default": true,
                 "Amd64Url": {
-                    "Url": "https://kali.download/wsl-images/kali-2026.2/kali-linux-2026.2-wsl-rootfs-amd64.wsl",
-                    "Sha256": "1b172389e9109e9bb0c3d1fa18eda078271484dbcef8dbee4aab8b1f369466c6"
+                    "Url": "https://kali.download/wsl-images/kali-2026.3/kali-linux-2026.3-wsl-rootfs-amd64.wsl",
+                    "Sha256": "894b95fd3de5589388479cce8d7a609380b994b873c25e5687e418295ca4f098"
                 },
                 "Arm64Url": {
-                    "Url": "https://kali.download/wsl-images/kali-2026.2/kali-linux-2026.2-wsl-rootfs-arm64.wsl",
-                    "Sha256": "0ebc7b7ed93b20ed787b27e217e408179f6b816be505e56dd0db65ce5e73f5f0"
+                    "Url": "https://kali.download/wsl-images/kali-2026.3/kali-linux-2026.3-wsl-rootfs-arm64.wsl",
+                    "Sha256": "404eca5747986740b0c17958b5ed1d688cbbe2f3a0c6e6f29e0377c01ca67c59"
                 }
             }
         ],

@@ -89,10 +89,9 @@ $folder = "WslLogs-" + (Get-Date -Format "yyyy-MM-dd_HH-mm-ss")
 mkdir -p $folder | Out-Null
 
 # Check if LogProfile is a custom file path or a profile name
-if ($LogProfile -ne $null -And [System.IO.File]::Exists($LogProfile))
+if ($LogProfile -ne $null -And (Test-Path -LiteralPath $LogProfile -PathType Leaf -ErrorAction Ignore))
 {
-    # User provided a custom .wprp file path - use it directly
-    $wprpFile = $LogProfile
+    $wprpFile = (Resolve-Path -LiteralPath $LogProfile).ProviderPath
     $wprpProfile = $null  # Use default profile in the file
 }
 else
@@ -200,12 +199,6 @@ get-appxpackage MicrosoftCorporationII.WindowsSubsystemforLinux -ErrorAction Ign
 get-acl "C:\ProgramData\Microsoft\Windows\WindowsApps" -ErrorAction Ignore | Format-List > $folder/acl.txt
 Get-WindowsOptionalFeature -Online > $folder/optional-components.txt
 bcdedit.exe > $folder/bcdedit.txt
-
-$uninstallLogs = "$env:TEMP/wsl-uninstall-logs.txt"
-if (Test-Path $uninstallLogs)
-{
-    Copy-Item $uninstallLogs $folder | Out-Null
-}
 
 $wprOutputLog = "$folder/wpr.txt"
 
@@ -366,14 +359,11 @@ $wslgJob = Start-Job -ScriptBlock {
     $destWsl = "$(& wsl.exe --system --user root -e wslpath -u "$DestFull" 2>$null)".Trim()
     if ([string]::IsNullOrWhiteSpace($destWsl)) { return }
 
-    # Destination is passed as $1 so paths containing a single quote are handled safely. In
-    # `sh -c '<script>' sh <arg>`, the token after the script becomes $0 (here "sh") and the
-    # next becomes $1 (the destination path).
-    & wsl.exe --system --user root -e sh -c 'cp /mnt/wslg/pulseaudio.log /mnt/wslg/weston.log /mnt/wslg/wlog.log /mnt/wslg/stderr.log /mnt/wslg/versions.txt "$1/" 2>/dev/null; exit 0' sh "$destWsl"
+    & wsl.exe --system --user root -e cp /mnt/wslg/pulseaudio.log /mnt/wslg/weston.log /mnt/wslg/wlog.log /mnt/wslg/stderr.log /mnt/wslg/versions.txt "$destWsl/" 2>$null
 
     if ($CollectDumps)
     {
-        & wsl.exe --system --user root -e sh -c '[ -d /mnt/wslg/dumps ] && cp -r /mnt/wslg/dumps "$1/dumps"; exit 0' sh "$destWsl"
+        & wsl.exe --system --user root -e cp -r /mnt/wslg/dumps/ "$destWsl/" 2>$null
     }
 } -ArgumentList (Resolve-Path $wslgFolder).Path, ([bool]$Dump)
 
@@ -406,7 +396,7 @@ if ($Dump)
     $dumpFolder = Join-Path (Resolve-Path "$folder") dumps
     New-Item -ItemType "directory" -Path "$dumpFolder"
 
-    $executables = "wsl", "wslservice", "wslhost", "wslcsession", "wslrelay", "wslg", "msrdc", "dllhost"
+    $executables = "wsl", "wslservice", "wslhost", "wslc", "container", "wslcsession", "wslrelay", "wslg", "msrdc", "dllhost"
     foreach($process in Get-Process | Where-Object { $executables -contains $_.ProcessName})
     {
         $dumpFile =  "$dumpFolder/$($process.ProcessName).$($process.Id).dmp"
@@ -438,6 +428,7 @@ Copy-Item "C:\Windows\temp\wsl-install-log.txt" $folder -ErrorAction ignore
 
 # Collect MSI verbose install log (preserved on failure by wsl --update or WslInstaller service).
 Copy-Item "$env:TEMP\wsl-install-logs.txt" $folder -ErrorAction ignore
+Copy-Item "$env:TEMP\wsl-uninstall-logs.txt" $folder -ErrorAction ignore
 
 $logArchive = "$(Resolve-Path $folder).tar.gz"
 $archiveCreated = $false

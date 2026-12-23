@@ -3451,6 +3451,9 @@ Bij de eerste uitvoering wordt het bestand aangemaakt met alle instellingen geco
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Bestand of - om te lezen van stdin</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Voer in de container een init-proces uit dat signalen doorstuurt en beëindigde processen opruimt</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Geeft het pad naar het tar-archiefbestand met de afbeelding</value>
   </data>

@@ -24,7 +24,7 @@ Abstract:
 #include "hcs.hpp"
 #include "ContainerNameGenerator.h"
 #include "WSLCE2EHelpers.h"
-#include "HttpHeaderEndDetector.h"
+#include "HttpResponseHeaderParser.h"
 #include "WSLCSessionDefaults.h"
 #include <nlohmann/json.hpp>
 #include <TlHelp32.h>
@@ -13443,9 +13443,8 @@ sys.exit(1 if queries else 0)
                 {
                     if (expectedType == "bind")
                     {
-                        const std::filesystem::path actualSource(it->Source);
-                        VERIFY_IS_TRUE(actualSource.is_absolute());
-                        VERIFY_IS_TRUE(std::filesystem::equivalent(actualSource, expectedSource.value()));
+                        const auto actualSource = wsl::shared::string::MultiByteToWide(it->Source);
+                        VERIFY_ARE_EQUAL(std::filesystem::canonical(*expectedSource).wstring(), actualSource);
                     }
                     else
                     {
@@ -13462,7 +13461,8 @@ sys.exit(1 if queries else 0)
 
         // Test a running container with port mappings and volumes.
         {
-            auto testFolder = std::filesystem::current_path() / "test-inspect-volume";
+            auto testFolder = std::filesystem::current_path() / L"test-inspect-volume-caf\u00e9";
+            const auto testFile = testFolder / L"input.txt";
             auto testFolderReadOnly = std::filesystem::current_path() / "test-inspect-volume-ro";
             const std::string guestVolumeName = "test-container-inspect-guest-volume";
 
@@ -13476,6 +13476,7 @@ sys.exit(1 if queries else 0)
                 LOG_IF_FAILED(m_defaultSession->DeleteVolume(guestVolumeName.c_str()));
             });
 
+            VERIFY_IS_TRUE(std::ofstream(testFile).is_open());
             CreateNamedVolume(guestVolumeName, "guest");
 
             WSLCContainerLauncher launcher("debian:latest", "test-container-inspect", {"sleep", "99999"}, {}, "bridge");
@@ -13484,6 +13485,7 @@ sys.exit(1 if queries else 0)
             launcher.AddPort(1235, 8000, AF_INET);
             launcher.AddPort(1236, 8001, AF_INET);
             launcher.AddVolume(testFolder.wstring(), "/test-volume", false);
+            launcher.AddVolume(testFile.wstring(), "/test-file", false);
             launcher.AddVolume(testFolderReadOnly.wstring(), "/test-volume-ro", true);
             launcher.AddNamedVolume(guestVolumeName, "/test-guest-volume", false);
             launcher.AddTmpfs("/mnt/wslc-tmpfs-inspect", "");
@@ -13515,6 +13517,7 @@ sys.exit(1 if queries else 0)
             expectMounts(
                 details.Mounts,
                 {{"/test-volume", "bind", testFolder, true},
+                 {"/test-file", "bind", testFile, true},
                  {"/test-volume-ro", "bind", testFolderReadOnly, false},
                  {"/test-guest-volume", "volume", std::filesystem::path{guestVolumeName}, true},
                  {"/mnt/wslc-tmpfs-inspect", "tmpfs", std::nullopt, true}});
@@ -13754,6 +13757,41 @@ sys.exit(1 if queries else 0)
 
             auto [result, process] = execLauncher.LaunchNoThrow(container.Get());
             VERIFY_ARE_EQUAL(result, E_INVALIDARG);
+        }
+    }
+
+    WSLC_TEST_METHOD(ExecDetach)
+    {
+        WSLCContainerLauncher launcher("debian:latest", "test-container-exec-detach", {"sleep", "99999"}, {}, "none");
+
+        auto container = launcher.Launch(*m_defaultSession);
+
+        // A detached exec returns a running process with no IO attached.
+        {
+            WSLCProcessLauncher execLauncher({}, {"sleep", "99999"});
+            execLauncher.SetDetach(true);
+
+            auto process = execLauncher.Launch(container.Get());
+            VERIFY_ARE_EQUAL(process.State(), WslcProcessStateRunning);
+
+            COMOutputHandle handle;
+            VERIFY_ARE_EQUAL(process.Get().GetStdHandle(WSLCFDStdout, &handle), HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
+        }
+
+        // Stdin can't be attached to a detached exec.
+        {
+            WSLCProcessLauncher execLauncher({}, {"true"}, {}, WSLCProcessFlagsStdin);
+            execLauncher.SetDetach(true);
+
+            auto [result, process] = execLauncher.LaunchNoThrow(container.Get());
+            VERIFY_ARE_EQUAL(result, E_INVALIDARG);
+        }
+
+        // Detach is only valid for exec.
+        {
+            WSLCProcessStartOptions startOptions{};
+            startOptions.Detach = TRUE;
+            VERIFY_ARE_EQUAL(container.Get().Start(WSLCContainerStartFlagsNone, &startOptions, nullptr), E_INVALIDARG);
         }
     }
 
@@ -15344,37 +15382,51 @@ sys.exit(1 if queries else 0)
         VERIFY_IS_TRUE(payload == output);
     }
 
-    TEST_METHOD(HttpHeaderEndDetector)
+    TEST_METHOD(HttpResponseHeaderSplitReads)
     {
-        // Returns the index of the byte of header end, or -1 if the header never ends.
-        const auto headerEndIndex = [](std::string_view input) {
-            wsl::windows::common::HttpHeaderEndDetector detector;
-            for (size_t i = 0; i < input.size(); i++)
+        constexpr std::string_view response = "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nX-Test: value\r\n\r\nbody";
+        const auto verify = [&](size_t firstRead, size_t nextRead) {
+            wsl::windows::common::HttpResponseHeaderParser parser;
+            std::string body;
+            auto remaining = response;
+            for (auto size = firstRead; !remaining.empty(); size = nextRead)
             {
-                if (detector.Consume(input[i]))
-                {
-                    return static_cast<int>(i);
-                }
+                const auto chunk = remaining.substr(0, size);
+                body.append(chunk.substr(parser.Consume(chunk)));
+                remaining.remove_prefix(chunk.size());
             }
 
-            return -1;
+            VERIFY_IS_TRUE(parser.IsDone());
+            VERIFY_ARE_EQUAL(200u, parser.Get().result_int());
+            VERIFY_IS_TRUE(parser.Get()["Content-Length"] == "4");
+            VERIFY_IS_TRUE(parser.Get()["X-Test"] == "value");
+            VERIFY_IS_TRUE(body == "body");
         };
 
-        VERIFY_ARE_EQUAL(3, headerEndIndex("\r\n\r\n"));
-        VERIFY_ARE_EQUAL(4, headerEndIndex("a\r\n\r\n"));
-        VERIFY_ARE_EQUAL(7, headerEndIndex("a\r\nb\r\n\r\n"));
-        VERIFY_ARE_EQUAL(4, headerEndIndex("\r\r\n\r\n"));
-        VERIFY_ARE_EQUAL(3, headerEndIndex("\r\n\r\nbody"));
+        for (size_t split = 1; split <= response.size(); ++split)
+        {
+            verify(split, response.size());
+        }
+        verify(1, 1);
 
-        VERIFY_ARE_EQUAL(-1, headerEndIndex(""));
-        VERIFY_ARE_EQUAL(-1, headerEndIndex("Header: value\r\n"));
-        VERIFY_ARE_EQUAL(-1, headerEndIndex("HTTP/1.1 200 OK\r\n"));
-        VERIFY_ARE_EQUAL(-1, headerEndIndex("\r\n\r"));
+        for (std::string_view input : {"", "HTTP/1.1 200 OK\r\n", "HTTP/1.1 200 OK\r\nX-Test: value\r\n", "HTTP/1.1 200 OK\r\n\r"})
+        {
+            wsl::windows::common::HttpResponseHeaderParser parser;
+            VERIFY_ARE_EQUAL(input.size(), parser.Consume(input));
+            VERIFY_IS_FALSE(parser.IsDone());
+        }
 
-        // Detection is strict.
-        VERIFY_ARE_EQUAL(-1, headerEndIndex("\n\n"));
-        VERIFY_ARE_EQUAL(-1, headerEndIndex("\r\n\n"));
-        VERIFY_ARE_EQUAL(-1, headerEndIndex("\n\r\n"));
+        for (std::string_view field :
+             {"X-Test: value\n\nbody", "X-Test: value\r\n\nbody", "X-Test: value\n\r\nbody", "MissingColon\r\n\r\n"})
+        {
+            wsl::windows::common::HttpResponseHeaderParser parser;
+            parser.Consume("HTTP/1.1 200 OK\r\n");
+            VERIFY_ARE_EQUAL(E_UNEXPECTED, wil::ResultFromException([&] { parser.Consume(field); }));
+        }
+
+        wsl::windows::common::HttpResponseHeaderParser parser;
+        parser.Consume("HTTP/1.1 200 OK\r\nContent-");
+        VERIFY_ARE_EQUAL(E_UNEXPECTED, wil::ResultFromException([&] { parser.Consume("Length: invalid\r\n\r\n"); }));
     }
 
     WSLC_TEST_METHOD(ContainerRecoveryFromStorage)
