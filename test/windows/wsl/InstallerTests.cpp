@@ -283,7 +283,10 @@ class InstallerTests
 
     void WaitForMsiPackageInstall()
     {
-        auto pred = [this]() { THROW_HR_IF(E_FAIL, !IsMsiPackageInstalled()); };
+        auto pred = [this]() {
+            THROW_HR_IF(E_FAIL, !IsMsiPackageInstalled());
+            THROW_HR_IF(E_FAIL, IsMsixInstallerInstalled() && GetWslInstallerServiceState() == SERVICE_START_PENDING);
+        };
 
         try
         {
