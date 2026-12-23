@@ -117,6 +117,30 @@ class UsbTests
         VERIFY_ARE_EQUAL(numberB, rootNumber(restored, rootB));
     }
 
+    TEST_METHOD(EnumerateDevices)
+    {
+        namespace fixture = wsl::test::usbip;
+        WSL_GET_USBIP_CLI_OR_SKIP(cli);
+
+        const fixture::Server server;
+        const fixture::ScopedImport serial(*cli, server, fixture::Device::Serial);
+        const fixture::ScopedImport audio(*cli, server, fixture::Device::Audio);
+
+        const auto inventory = usb::Inventory::Enumerate();
+        const auto getPortId = [&](fixture::Device device) {
+            const auto instanceId = server.InstanceId(device);
+            auto matches = inventory.Devices | std::views::filter([&](const auto& entry) {
+                               return wsl::shared::string::IsEqual(entry.InstanceId, instanceId, true);
+                           });
+            VERIFY_ARE_EQUAL(1, std::ranges::distance(matches), instanceId.c_str());
+            return inventory.GetPortId(matches.front());
+        };
+
+        const auto serialPort = getPortId(fixture::Device::Serial);
+        const auto audioPort = getPortId(fixture::Device::Audio);
+        VERIFY_IS_FALSE(serialPort == audioPort);
+    }
+
     WSL2_TEST_METHOD(RedirectAndReleasePort)
     {
         namespace fixture = wsl::test::usbip;
