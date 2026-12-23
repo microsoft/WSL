@@ -50,6 +50,7 @@ namespace {
     }
 
     std::wstring GetDevicePropertyString(DEVINST Node, const DEVPROPKEY& Key, DEVPROPTYPE Expected = DEVPROP_TYPE_STRING)
+    try
     {
         std::wstring text;
         DEVPROPTYPE type{};
@@ -75,6 +76,21 @@ namespace {
             text.pop_back();
         }
         return text;
+    }
+    catch (...)
+    {
+        const auto hr = wil::ResultFromCaughtException();
+        wchar_t instanceId[MAX_DEVICE_ID_LEN]{};
+        const auto result = CM_Get_Device_IDW(Node, instanceId, ARRAYSIZE(instanceId), 0);
+
+        WSL_LOG(
+            "GetDevicePropertyStringFailed",
+            TraceLoggingHResult(hr, "result"),
+            TraceLoggingGuid(Key.fmtid, "PropertySet"),
+            TraceLoggingUInt32(Key.pid, "PropertyId"),
+            TraceLoggingWideString(result == CR_SUCCESS ? instanceId : L"", "InstanceId"));
+
+        throw;
     }
 
     std::vector<std::wstring> GetDevicePropertyStrings(DEVINST Node, const DEVPROPKEY& Key)
