@@ -42,9 +42,10 @@ std::vector<syscall_config> BuildSyscallConfig(uint32_t categories)
     if ((categories & (LxSecurityAuditNetworkSuccess | LxSecurityAuditNetworkFailure)) != 0)
     {
         const bool requireSuccess = (categories & LxSecurityAuditNetworkFailure) == 0;
-        syscalls.push_back({__NR_socket, requireSuccess});
+        // Temporarily limit network auditing to connection attempts and accepts.
+        // syscalls.push_back({__NR_socket, requireSuccess});
+        // syscalls.push_back({__NR_bind, requireSuccess});
         syscalls.push_back({__NR_connect, requireSuccess});
-        syscalls.push_back({__NR_bind, requireSuccess});
         syscalls.push_back({__NR_accept, requireSuccess});
         syscalls.push_back({__NR_accept4, requireSuccess});
     }
