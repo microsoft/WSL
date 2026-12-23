@@ -67,7 +67,7 @@ class EpollWatcher
 {
 public:
     void Run();
-    uint64_t Add(int fd, int events, EpollDispatcher& dispatcher);
+    uint64_t Add(int fd, int events, std::function<void(int)> notify);
     void Remove(int fd, uint64_t registrationId);
 
     explicit operator bool() const noexcept
@@ -81,7 +81,7 @@ private:
     int m_EpollFileDescriptor{-1};
     std::mutex m_Lock;
     uint64_t m_NextRegistrationId{1};
-    std::map<uint64_t, EpollDispatcher*> m_Dispatchers;
+    std::map<uint64_t, std::function<void(int)>> m_Notifications;
 };
 
 extern EpollWatcher g_Watcher;
@@ -196,7 +196,7 @@ public:
         // Add the new file descriptor to epoll.
         if (fd >= 0)
         {
-            m_RegistrationId = m_Watcher.Add(fd, EPOLLIN | EPOLLOUT | EPOLLET, m_Dispatcher);
+            m_RegistrationId = m_Watcher.Add(fd, EPOLLIN | EPOLLOUT | EPOLLET, [this](int events) { m_Dispatcher.Notify(events); });
             m_FileDescriptor = fd;
         }
     }

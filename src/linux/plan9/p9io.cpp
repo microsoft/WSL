@@ -1,6 +1,8 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 #include "precomp.h"
+#include <liburing.h>
 #include <linux/vm_sockets.h>
+#include <utility>
 #include "p9io.h"
 
 #ifndef TEMP_FAILURE_RETRY
@@ -95,11 +97,6 @@ private:
     static void PostIssue(Operation& operation, CancelToken& token, IoResult result);
 };
 
-std::unique_ptr<IFileIo> CreateFileIo()
-{
-    return std::make_unique<PosixFileIo>();
-}
-
 void PosixFileIo::Callback(sigval value)
 {
     const auto operation = static_cast<Operation*>(value.sival_ptr);
@@ -188,6 +185,163 @@ Task<IoResult> PosixFileIo::WriteAsync(int fd, std::uint64_t offset, gsl::span<c
 
         return {};
     });
+}
+
+class UringFileIo final : public IFileIo
+{
+public:
+    int Initialize()
+    {
+        const int result = io_uring_queue_init(c_queueDepth, &m_ring, 0);
+        if (result < 0)
+        {
+            return result;
+        }
+
+        auto cleanup = wil::scope_exit([&]() { io_uring_queue_exit(&m_ring); });
+        m_registrationId = g_Watcher.Add(m_ring.ring_fd, EPOLLIN, [this](int) {
+            std::lock_guard lock{m_lock};
+            DrainCompletions();
+        });
+        cleanup.release();
+        return 0;
+    }
+
+    ~UringFileIo() override
+    {
+        if (m_registrationId != 0)
+        {
+            g_Watcher.Remove(m_ring.ring_fd, m_registrationId);
+            io_uring_queue_exit(&m_ring);
+        }
+    }
+
+    Task<IoResult> ReadAsync(int fd, std::uint64_t offset, gsl::span<gsl::byte> buffer, CancelToken& token) override
+    {
+        return Issue(fd, offset, buffer, token, io_uring_prep_read);
+    }
+
+    Task<IoResult> WriteAsync(int fd, std::uint64_t offset, gsl::span<const gsl::byte> buffer, CancelToken& token) override
+    {
+        return Issue(fd, offset, buffer, token, io_uring_prep_write);
+    }
+
+private:
+    struct Operation final : public ICancellable
+    {
+        explicit Operation(io_uring& ring) : Ring{ring}
+        {
+        }
+
+        void Cancel() override
+        {
+            io_uring_sync_cancel_reg cancel{.addr = reinterpret_cast<uintptr_t>(this), .timeout = {}};
+            io_uring_register_sync_cancel(&Ring, &cancel);
+        }
+
+        io_uring& Ring;
+        AsyncEvent Completed;
+        int Result{};
+    };
+
+    template <typename Byte, typename Prepare>
+    Task<IoResult> Issue(int fd, std::uint64_t offset, gsl::span<Byte> buffer, CancelToken& token, Prepare prepare)
+    {
+        if (!std::in_range<off_t>(offset) || !std::in_range<unsigned>(buffer.size()))
+        {
+            co_return IoResult{-EINVAL, 0};
+        }
+
+        Operation operation{m_ring};
+        {
+            std::lock_guard lock{m_lock};
+            if (token.Cancelled())
+            {
+                co_return IoResult{-ECANCELED, 0};
+            }
+
+            auto* entry = m_unsubmitted ? m_unsubmitted : io_uring_get_sqe(&m_ring);
+            if (!entry)
+            {
+                co_return IoResult{-EAGAIN, 0};
+            }
+
+            prepare(entry, fd, buffer.data(), static_cast<unsigned>(buffer.size()), offset);
+            io_uring_sqe_set_data(entry, &operation);
+
+            int submitted;
+            do
+            {
+                submitted = io_uring_submit(&m_ring);
+            } while (submitted == -EINTR);
+
+            if (submitted <= 0 && io_uring_sq_ready(&m_ring) != 0)
+            {
+                *entry = {};
+                m_unsubmitted = entry;
+                co_return IoResult{submitted < 0 ? submitted : -EIO, 0};
+            }
+
+            m_unsubmitted = nullptr;
+            DrainCompletions();
+        }
+
+        if (!operation.Completed.IsSet())
+        {
+            if (!token.Register(operation))
+            {
+                operation.Cancel();
+            }
+
+            co_await operation.Completed;
+            token.Unregister();
+        }
+
+        if (operation.Result < 0)
+        {
+            co_return IoResult{operation.Result, 0};
+        }
+
+        co_return IoResult{0, static_cast<size_t>(operation.Result)};
+    }
+
+    void DrainCompletions() noexcept
+    {
+        io_uring_cqe* completions[c_queueDepth];
+        while (const auto count = io_uring_peek_batch_cqe(&m_ring, completions, c_queueDepth))
+        {
+            for (unsigned index = 0; index < count; ++index)
+            {
+                const auto* completion = completions[index];
+                auto* operation = static_cast<Operation*>(io_uring_cqe_get_data(completion));
+                operation->Result = completion->res;
+                operation->Completed.Set();
+            }
+
+            io_uring_cq_advance(&m_ring, count);
+        }
+    }
+
+    static constexpr unsigned c_queueDepth = 128;
+    io_uring m_ring{};
+    uint64_t m_registrationId{};
+    std::mutex m_lock;
+    io_uring_sqe* m_unsubmitted{};
+};
+
+std::unique_ptr<IFileIo> CreateFileIo()
+{
+    auto fileIo = std::make_unique<UringFileIo>();
+    const int result = fileIo->Initialize();
+    if (result == -ENOSYS || result == -EPERM || result == -EACCES || result == -EOPNOTSUPP)
+    {
+        Plan9TraceLoggingProvider::LogMessage("Using POSIX AIO for file I/O.", TRACE_LEVEL_INFORMATION);
+        return std::make_unique<PosixFileIo>();
+    }
+
+    THROW_ERRNO_IF(-result, result < 0);
+    Plan9TraceLoggingProvider::LogMessage("Using io_uring for file I/O.", TRACE_LEVEL_INFORMATION);
+    return fileIo;
 }
 
 // Register an epoll operation for either an in or an out event.
@@ -292,14 +446,14 @@ void EpollWatcher::Run()
     std::thread(WatchThread, this).detach();
 }
 
-uint64_t EpollWatcher::Add(int fd, int events, EpollDispatcher& dispatcher)
+uint64_t EpollWatcher::Add(int fd, int events, std::function<void(int)> notify)
 {
     std::scoped_lock<std::mutex> lock{m_Lock};
 
     FAIL_FAST_IF(m_NextRegistrationId == 0);
     const auto registrationId = m_NextRegistrationId++;
-    m_Dispatchers.emplace(registrationId, &dispatcher);
-    auto cleanup = wil::scope_exit([&]() { m_Dispatchers.erase(registrationId); });
+    m_Notifications.emplace(registrationId, std::move(notify));
+    auto cleanup = wil::scope_exit([&]() { m_Notifications.erase(registrationId); });
 
     epoll_event event{};
     event.events = events;
@@ -314,7 +468,7 @@ void EpollWatcher::Remove(int fd, uint64_t registrationId)
 {
     std::scoped_lock<std::mutex> lock{m_Lock};
     THROW_LAST_ERROR_IF(epoll_ctl(m_EpollFileDescriptor, EPOLL_CTL_DEL, fd, nullptr) < 0);
-    m_Dispatchers.erase(registrationId);
+    m_Notifications.erase(registrationId);
 }
 
 void EpollWatcher::WatchThread(EpollWatcher* watcher)
@@ -328,11 +482,11 @@ void EpollWatcher::WatchThread(EpollWatcher* watcher)
         for (int i = 0; i < result; ++i)
         {
             std::scoped_lock<std::mutex> lock{watcher->m_Lock};
-            const auto dispatcher = watcher->m_Dispatchers.find(events[i].data.u64);
+            const auto notify = watcher->m_Notifications.find(events[i].data.u64);
 
-            if (dispatcher != watcher->m_Dispatchers.end())
+            if (notify != watcher->m_Notifications.end())
             {
-                dispatcher->second->Notify(events[i].events);
+                notify->second(events[i].events);
             }
         }
     }
