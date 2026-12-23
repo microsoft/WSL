@@ -1777,6 +1777,13 @@ inline bool ShouldAuditOutcome(bool allowSuccess, bool allowFailure, bool hasRes
 
 inline bool ShouldAuditNetworkEvent(uint32_t categories, const LX_INIT_NETWORK_AUDIT& event)
 {
+    if ((event.Operation == LX_NETWORK_AUDIT_OPERATION::Connect || event.Operation == LX_NETWORK_AUDIT_OPERATION::Accept ||
+         event.Operation == LX_NETWORK_AUDIT_OPERATION::Accept4) &&
+        event.Local.Family == 0 && event.Remote.Family == 0)
+    {
+        return false;
+    }
+
     return ShouldAuditOutcome(
         (categories & LxSecurityAuditNetworkSuccess) != 0,
         (categories & LxSecurityAuditNetworkFailure) != 0,
