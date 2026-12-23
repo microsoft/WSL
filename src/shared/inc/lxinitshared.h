@@ -430,6 +430,7 @@ typedef enum _LX_MESSAGE_TYPE
     LxMessageWSLCMountModules,
     LxMessageWSLCReadFile,
     LxMessageWSLCReadFileResult,
+    LxMessageWSLCReplayChanges,
 } LX_MESSAGE_TYPE,
     *PLX_MESSAGE_TYPE;
 
@@ -551,6 +552,7 @@ inline auto ToString(LX_MESSAGE_TYPE messageType)
         X(LxMessageWSLCMountModules)
         X(LxMessageWSLCReadFile)
         X(LxMessageWSLCReadFileResult)
+        X(LxMessageWSLCReplayChanges)
 
     default:
         return "<unexpected LX_MESSAGE_TYPE>";
@@ -2076,6 +2078,23 @@ struct WSLC_READ_FILE
     char Buffer[];
 
     PRETTY_PRINT(FIELD(Header), STRING_FIELD(PathIndex), FIELD(MaxSize));
+};
+
+// Passes changes made on Windows to a Windows-folder mount on to the guest's inotify watchers, which only hear of changes
+// made through the guest kernel: each path (relative to the mount point; "" for the mount point itself) is chmod-ed to the
+// mode it already has, which changes nothing but is reported to them (IN_ATTRIB).
+struct WSLC_REPLAY_CHANGES
+{
+    static inline auto Type = LxMessageWSLCReplayChanges;
+    using TResponse = RESULT_MESSAGE<int32_t>;
+
+    DECLARE_MESSAGE_CTOR(WSLC_REPLAY_CHANGES);
+    MESSAGE_HEADER Header;
+    unsigned int MountPointIndex;
+    unsigned int PathsIndex;
+    char Buffer[];
+
+    PRETTY_PRINT(FIELD(Header), STRING_FIELD(MountPointIndex));
 };
 
 typedef struct _LX_MINI_INIT_IMPORT_RESULT

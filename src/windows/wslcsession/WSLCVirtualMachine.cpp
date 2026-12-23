@@ -400,6 +400,15 @@ WSLCVirtualMachine::~WSLCVirtualMachine()
 
     m_vmTerminatingEvent.SetEvent();
 
+    // Stop the folder watchers first: they use the init channel.
+    {
+        decltype(m_folderWatchers) watchers;
+        {
+            std::lock_guard lock{m_lock};
+            watchers.swap(m_folderWatchers);
+        }
+    }
+
     if (m_processExitThread.joinable())
     {
         m_processExitThread.join();
@@ -1371,6 +1380,24 @@ try
 
     deleteOnFailure.release();
 
+    // Pass changes made on Windows on to the guest's inotify watchers (see WSLC_REPLAY_CHANGES). The mount works without it.
+    if (!readOnly)
+    {
+        try
+        {
+            auto watcher = std::make_unique<FolderChangeWatcher>(
+                path, [this, mountPoint = std::string{LinuxPath}](const std::vector<std::string>& Paths) {
+                    ReplayFolderChanges(mountPoint, Paths);
+                });
+
+            // Released before the watcher is destroyed on failure: its thread may be waiting for the lock.
+            lock.lock();
+            auto unlock = wil::scope_exit([&]() { lock.unlock(); });
+            m_folderWatchers.emplace(LinuxPath, std::move(watcher));
+        }
+        CATCH_LOG_MSG("Failed to watch '%ls' for changes", WindowsPath);
+    }
+
     return S_OK;
 }
 CATCH_RETURN();
@@ -1378,11 +1405,20 @@ CATCH_RETURN();
 HRESULT WSLCVirtualMachine::UnmountWindowsFolder(_In_ LPCSTR LinuxPath)
 try
 {
+    // Stopped once the lock is released: its thread may be waiting for it.
+    std::unique_ptr<FolderChangeWatcher> watcher;
+
     std::lock_guard lock(m_lock);
 
     // Verify that this folder is mounted.
     auto it = m_mountedWindowsFolders.find(LinuxPath);
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), it == m_mountedWindowsFolders.end());
+
+    if (auto watcherIt = m_folderWatchers.find(LinuxPath); watcherIt != m_folderWatchers.end())
+    {
+        watcher = std::move(watcherIt->second);
+        m_folderWatchers.erase(watcherIt);
+    }
 
     // Unmount the folder from the guest.
     auto result = wil::ResultFromException([&]() { Unmount(LinuxPath); });
@@ -1398,6 +1434,27 @@ try
     return S_OK;
 }
 CATCH_RETURN();
+
+void WSLCVirtualMachine::ReplayFolderChanges(_In_ const std::string& LinuxPath, _In_ const std::vector<std::string>& Paths)
+try
+{
+    wsl::shared::MessageWriter<WSLC_REPLAY_CHANGES> message;
+    message.WriteString(message->MountPointIndex, LinuxPath);
+    const auto pointers = wsl::shared::string::StringPointersFromArray(Paths, false);
+    message.WriteStringArray(message->PathsIndex, pointers.data(), pointers.size());
+
+    // Held throughout, so that the folder isn't unmounted meanwhile.
+    std::lock_guard lock{m_lock};
+    if (m_vmTerminatingEvent.is_signaled() || !m_mountedWindowsFolders.contains(LinuxPath))
+    {
+        return;
+    }
+
+    auto [_, __, channel] = Fork(WSLC_FORK::Thread);
+    const auto& response = channel.Transaction<WSLC_REPLAY_CHANGES>(message.Span(), nullptr, m_initChannelTimeout);
+    LOG_HR_IF_MSG(E_FAIL, response.Result != 0, "Failed to replay changes in '%hs': %d", LinuxPath.c_str(), response.Result);
+}
+CATCH_LOG();
 
 void WSLCVirtualMachine::MountGpuLibraries(_In_ LPCSTR LibrariesMountPoint, _In_ LPCSTR DriversMountpoint)
 {

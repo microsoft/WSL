@@ -1091,6 +1091,62 @@ void HandleMessageImpl(wsl::shared::SocketChannel& Channel, wsl::shared::Transac
     Transaction.SendResultMessage<int32_t>(result);
 }
 
+// See WSLC_REPLAY_CHANGES. A path that is gone, or is a symlink (which chmod would follow), is replayed on its nearest
+// existing directory, so a deletion or a rename is seen too.
+void HandleMessageImpl(
+    wsl::shared::SocketChannel& Channel, wsl::shared::Transaction& Transaction, const WSLC_REPLAY_CHANGES& Message, const gsl::span<gsl::byte>& Buffer)
+{
+    int32_t result = 0;
+
+    try
+    {
+        const auto* mountPoint = wsl::shared::string::FromSpan(Buffer, Message.MountPointIndex);
+        const auto paths = wsl::shared::string::ArrayFromSpan(Buffer, Message.PathsIndex);
+
+        wil::unique_fd root{open(mountPoint, O_PATH | O_DIRECTORY | O_CLOEXEC)};
+        THROW_LAST_ERROR_IF(!root);
+
+        const std::filesystem::path parent{".."};
+        for (const auto& path : paths)
+        {
+            std::filesystem::path target{path.empty() ? "." : path};
+
+            // Never look outside the mount.
+            if (target.is_absolute() || std::find(target.begin(), target.end(), parent) != target.end())
+            {
+                continue;
+            }
+
+            while (true)
+            {
+                struct stat status{};
+                if (fstatat(root.get(), target.c_str(), &status, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISLNK(status.st_mode))
+                {
+                    if (fchmodat(root.get(), target.c_str(), status.st_mode & 07777, 0) < 0)
+                    {
+                        LOG_ERROR("fchmodat({}/{}) failed {}", mountPoint, target.c_str(), errno);
+                    }
+
+                    break;
+                }
+
+                if (target == ".")
+                {
+                    break;
+                }
+
+                target = target.has_parent_path() ? target.parent_path() : std::filesystem::path{"."};
+            }
+        }
+    }
+    catch (...)
+    {
+        result = wil::ResultFromCaughtException();
+    }
+
+    Transaction.SendResultMessage<int32_t>(result);
+}
+
 int WriteFileAtomic(const std::filesystem::path& Path, const gsl::span<gsl::byte>& Content, int Permissions)
 {
     // Every step goes through the same directory fd so the staging file and the rename target can't diverge.
@@ -1408,7 +1464,7 @@ void ProcessMessage(wsl::shared::SocketChannel& Channel, wsl::shared::Transactio
 {
     try
     {
-        HandleMessage<WSLC_GET_DISK, WSLC_MOUNT, WSLC_MOUNT_VIRTIOFS, WSLC_MOUNT_MODULES, WSLC_EXEC, WSLC_FORK, WSLC_CONNECT, WSLC_SIGNAL, WSLC_TTY_RELAY, WSLC_PORT_RELAY, WSLC_UNMOUNT, WSLC_DETACH, WSLC_ACCEPT, WSLC_WATCH_PROCESSES, WSLC_UNIX_CONNECT, WSLC_GET_GUEST_CAPABILITIES, WSLC_LISTDIR, WSLC_WRITE_FILE, WSLC_READ_FILE>(
+        HandleMessage<WSLC_GET_DISK, WSLC_MOUNT, WSLC_MOUNT_VIRTIOFS, WSLC_MOUNT_MODULES, WSLC_EXEC, WSLC_FORK, WSLC_CONNECT, WSLC_SIGNAL, WSLC_TTY_RELAY, WSLC_PORT_RELAY, WSLC_UNMOUNT, WSLC_DETACH, WSLC_ACCEPT, WSLC_WATCH_PROCESSES, WSLC_UNIX_CONNECT, WSLC_GET_GUEST_CAPABILITIES, WSLC_LISTDIR, WSLC_WRITE_FILE, WSLC_READ_FILE, WSLC_REPLAY_CHANGES>(
             Channel, Transaction, Type, Buffer);
     }
     catch (...)

@@ -20,6 +20,7 @@ Abstract:
 #include "hcs.hpp"
 #include "WSLCProcess.h"
 #include "WSLCContainerMetadata.h"
+#include "FolderChangeWatcher.h"
 #include <thread>
 #include <filesystem>
 #include <optional>
@@ -276,6 +277,9 @@ private:
 
     HRESULT MountWindowsFolderImpl(_In_ LPCWSTR WindowsPath, _In_ LPCSTR LinuxPath, _In_ WSLCMountFlags Flags = WSLCMountFlagsNone);
 
+    // Passes changes made on Windows to a mounted folder on to the guest's inotify watchers (see WSLC_REPLAY_CHANGES).
+    void ReplayFolderChanges(_In_ const std::string& LinuxPath, _In_ const std::vector<std::string>& Paths);
+
     void WatchForExitedProcesses(wsl::shared::SocketChannel& Channel);
 
     void CollectCrashDumps(wil::unique_socket&& listenSocket);
@@ -331,6 +335,9 @@ private:
 
     std::map<ULONG, AttachedDisk> m_attachedDisks;
     std::map<std::string, GUID> m_mountedWindowsFolders;
+
+    // Watchers of the read-write Windows folders, by mount point. Never stopped under m_lock: their threads take it.
+    std::map<std::string, std::unique_ptr<FolderChangeWatcher>> m_folderWatchers;
 
     std::recursive_mutex m_lock;
     std::mutex m_portRelaylock;

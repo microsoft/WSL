@@ -1328,6 +1328,58 @@ finally:
         result.Verify({.Stdout = L"", .Stderr = L"", .ExitCode = 0});
     }
 
+    // Validates that a change made on Windows to a read-write bind mount reaches inotify watchers in the container (#42613).
+    WSLC_TEST_METHOD(WSLCE2E_Container_Run_Volume_Bind_WindowsChange_NotifiesWatchers)
+    {
+        const auto hostDirectory = std::filesystem::current_path() / L"wslc-bind-notify";
+        std::filesystem::create_directories(hostDirectory);
+        auto cleanupDirectory = wil::scope_exit([&] { std::filesystem::remove_all(hostDirectory); });
+
+        const auto file = hostDirectory / L"watched.txt";
+        WriteTestFileContent(file, "v0");
+
+        // Prints the name of the first file an inotify watch on /data hears about.
+        constexpr auto watchScript =
+            LR"PY(
+import ctypes
+import os
+import select
+import struct
+
+libc = ctypes.CDLL(None, use_errno=True)
+fd = libc.inotify_init1(os.O_CLOEXEC)
+if fd < 0 or libc.inotify_add_watch(fd, b'/data', 0xFFF) < 0:
+    raise OSError(ctypes.get_errno(), 'inotify')
+
+ready, _, _ = select.select([fd], [], [], 120)
+if not ready:
+    raise RuntimeError('no inotify event on /data')
+
+event = os.read(fd, 4096)
+length = struct.unpack_from('iIII', event)[3]
+print(event[16:16 + length].rstrip(b'\0').decode(), end='')
+)PY";
+
+        // Keep editing the file from Windows until the container is done: it may take a while to start watching.
+        std::atomic<bool> done{false};
+        std::thread writer([&]() {
+            for (int i = 1; !done && i <= 120; i++)
+            {
+                WriteTestFileContent(file, std::format("v{}", i));
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+            }
+        });
+
+        auto stopWriter = wil::scope_exit([&] {
+            done = true;
+            writer.join();
+        });
+
+        auto result = RunWslc(std::format(
+            L"container run --rm --volume \"{}:/data\" {} python3 -c \"{}\"", hostDirectory.wstring(), PythonImage.NameAndTag(), watchScript));
+        result.Verify({.Stdout = L"watched.txt", .Stderr = L"", .ExitCode = 0});
+    }
+
     WSLC_TEST_METHOD(WSLCE2E_Container_Run_Mount_Volume_Success)
     {
         auto result = RunWslc(std::format(

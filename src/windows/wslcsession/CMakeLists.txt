@@ -26,6 +26,7 @@ set(SOURCES
 
     # Supporting classes
     DockerEventTracker.cpp
+    FolderChangeWatcher.cpp
     DockerHTTPClient.cpp
     IORelay.cpp
     OptionParser.cpp
@@ -36,6 +37,7 @@ set(SOURCES
 set(HEADERS
     DockerEventTracker.h
     DockerHTTPClient.h
+    FolderChangeWatcher.h
     IORelay.h
     OptionParser.h
     ServiceProcessLauncher.h
