@@ -18,13 +18,91 @@ namespace p9fs {
 
 EpollWatcher g_Watcher;
 
-CoroutineIoIssuer::CoroutineIoIssuer(int fd) : m_FileDescriptor(fd)
+class PosixFileIo final : public IFileIo
 {
+public:
+    Task<IoResult> ReadAsync(int fd, std::uint64_t offset, gsl::span<gsl::byte> buffer, CancelToken& token) override;
+    Task<IoResult> WriteAsync(int fd, std::uint64_t offset, gsl::span<const gsl::byte> buffer, CancelToken& token) override;
+
+private:
+    struct Operation final : public ICancellable
+    {
+        aiocb ControlBlock;
+        IoResult Result;
+        std::coroutine_handle<> Coroutine{};
+        std::atomic<bool> DoneOrCoroutine{false};
+
+        void Cancel() override
+        {
+            aio_cancel(ControlBlock.aio_fildes, &ControlBlock);
+        }
+    };
+
+    struct Awaiter
+    {
+        Operation& m_Operation;
+        CancelToken& m_Token;
+
+        bool await_ready() const
+        {
+            return m_Operation.DoneOrCoroutine;
+        }
+
+        bool await_suspend(std::coroutine_handle<> handle)
+        {
+            WI_ASSERT(m_Operation.Coroutine == nullptr);
+
+            m_Operation.Coroutine = handle;
+            if (m_Operation.DoneOrCoroutine.exchange(true))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        IoResult await_resume() const
+        {
+            m_Token.Unregister();
+            return m_Operation.Result;
+        }
+    };
+
+    template <class T>
+    static Awaiter Issue(int fd, Operation& operation, CancelToken& token, T&& func)
+    {
+        if (PreIssue(fd, operation, token))
+        {
+            IoResult result;
+            try
+            {
+                result = func(operation.ControlBlock);
+            }
+            catch (...)
+            {
+                token.Unregister();
+                throw;
+            }
+
+            PostIssue(operation, token, result);
+        }
+
+        return Awaiter{operation, token};
+    }
+
+    static void Callback(sigval value);
+    static bool PreIssue(int fd, Operation& operation, CancelToken& token);
+    static void PostIssue(Operation& operation, CancelToken& token, IoResult result);
+};
+
+std::unique_ptr<IFileIo> CreateFileIo()
+{
+    return std::make_unique<PosixFileIo>();
 }
 
-void CoroutineIoIssuer::Callback(sigval value)
+void PosixFileIo::Callback(sigval value)
 {
-    const auto operation = static_cast<CoroutineIoOperation*>(value.sival_ptr);
+    const auto operation = static_cast<Operation*>(value.sival_ptr);
     auto error = aio_error(&operation->ControlBlock);
     if (error == EINPROGRESS)
     {
@@ -42,11 +120,11 @@ void CoroutineIoIssuer::Callback(sigval value)
     g_Scheduler.Schedule(operation->Coroutine);
 }
 
-bool CoroutineIoIssuer::PreIssue(CoroutineIoOperation& operation, CancelToken& token)
+bool PosixFileIo::PreIssue(int fd, Operation& operation, CancelToken& token)
 {
     // Register the IO for cancellation.
     operation.ControlBlock = {};
-    operation.ControlBlock.aio_fildes = m_FileDescriptor;
+    operation.ControlBlock.aio_fildes = fd;
     operation.ControlBlock.aio_sigevent.sigev_notify = SIGEV_THREAD;
     operation.ControlBlock.aio_sigevent.sigev_notify_function = Callback;
     operation.ControlBlock.aio_sigevent.sigev_value.sival_ptr = &operation;
@@ -61,13 +139,7 @@ bool CoroutineIoIssuer::PreIssue(CoroutineIoOperation& operation, CancelToken& t
     return false;
 }
 
-void CoroutineIoIssuer::IssueFailed(CancelToken& token)
-{
-    // Unwind the work done in PreIssue.
-    token.Unregister();
-}
-
-void CoroutineIoIssuer::PostIssue(CoroutineIoOperation& operation, CancelToken& token, IoResult result)
+void PosixFileIo::PostIssue(Operation& operation, CancelToken& token, IoResult result)
 {
     if (result.Error != 0)
     {
@@ -84,6 +156,38 @@ void CoroutineIoIssuer::PostIssue(CoroutineIoOperation& operation, CancelToken& 
         // been cancelled, so cancel it now.
         aio_cancel(operation.ControlBlock.aio_fildes, &operation.ControlBlock);
     }
+}
+
+Task<IoResult> PosixFileIo::ReadAsync(int fd, std::uint64_t offset, gsl::span<gsl::byte> buffer, CancelToken& token)
+{
+    Operation operation;
+    co_return co_await Issue(fd, operation, token, [&](aiocb& cb) -> IoResult {
+        cb.aio_buf = buffer.data();
+        cb.aio_nbytes = buffer.size();
+        cb.aio_offset = offset;
+        if (aio_read(&cb) < 0)
+        {
+            return {-errno, 0};
+        }
+
+        return {};
+    });
+}
+
+Task<IoResult> PosixFileIo::WriteAsync(int fd, std::uint64_t offset, gsl::span<const gsl::byte> buffer, CancelToken& token)
+{
+    Operation operation;
+    co_return co_await Issue(fd, operation, token, [&](aiocb& cb) -> IoResult {
+        cb.aio_buf = (volatile void*)buffer.data();
+        cb.aio_nbytes = buffer.size();
+        cb.aio_offset = offset;
+        if (aio_write(&cb) < 0)
+        {
+            return {-errno, 0};
+        }
+
+        return {};
+    });
 }
 
 // Register an epoll operation for either an in or an out event.
@@ -293,38 +397,6 @@ Task<int> AcceptAsync(CoroutineEpollIssuer& listen, CancelToken& token)
 
         co_return client.release();
     }
-}
-
-Task<IoResult> ReadAsync(CoroutineIoIssuer& file, std::uint64_t offset, gsl::span<gsl::byte> buffer, CancelToken& token)
-{
-    CoroutineIoOperation operation;
-    co_return co_await file.Issue(operation, token, [&](aiocb& cb) -> IoResult {
-        cb.aio_buf = buffer.data();
-        cb.aio_nbytes = buffer.size();
-        cb.aio_offset = offset;
-        if (aio_read(&cb) < 0)
-        {
-            return {-errno, 0};
-        }
-
-        return {};
-    });
-}
-
-Task<IoResult> WriteAsync(CoroutineIoIssuer& file, std::uint64_t offset, gsl::span<const gsl::byte> buffer, CancelToken& token)
-{
-    CoroutineIoOperation operation;
-    co_return co_await file.Issue(operation, token, [&](aiocb& cb) -> IoResult {
-        cb.aio_buf = (volatile void*)buffer.data();
-        cb.aio_nbytes = buffer.size();
-        cb.aio_offset = offset;
-        if (aio_write(&cb) < 0)
-        {
-            return {-errno, 0};
-        }
-
-        return {};
-    });
 }
 
 } // namespace p9fs

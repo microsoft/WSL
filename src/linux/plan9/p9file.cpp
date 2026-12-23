@@ -497,7 +497,6 @@ Expected<Qid> File::Open(OpenFlags flags)
         return file.Unexpected();
     }
 
-    m_Io = CoroutineIoIssuer(file->get());
     m_File = std::move(file.Get());
     return m_Qid;
 }
@@ -536,7 +535,6 @@ Expected<Qid> File::Create(std::string_view name, OpenFlags flags, UINT32 mode, 
     }
 
     m_FileName = std::move(newFileName);
-    m_Io = CoroutineIoIssuer(file->get());
     m_File = std::move(file.Get());
     m_Qid = StatToQid(st);
     m_Device = st.st_dev;
@@ -659,7 +657,7 @@ Task<Expected<UINT32>> File::Read(UINT64 offset, gsl::span<gsl::byte> buffer)
     }
 
     CancelToken token;
-    auto result = co_await ReadAsync(m_Io, offset, buffer, token);
+    auto result = co_await m_Root->FileIo.ReadAsync(m_File.get(), offset, buffer, token);
     if (result.Error != 0 && result.Error != LX_EOVERFLOW)
     {
         co_return LxError{result.Error};
@@ -682,7 +680,7 @@ Task<Expected<UINT32>> File::Write(UINT64 offset, gsl::span<const gsl::byte> buf
     }
 
     CancelToken token;
-    auto result = co_await WriteAsync(m_Io, offset, buffer, token);
+    auto result = co_await m_Root->FileIo.WriteAsync(m_File.get(), offset, buffer, token);
     if (result.Error != 0)
     {
         co_return LxError{result.Error};

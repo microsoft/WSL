@@ -12,18 +12,16 @@ struct IoResult
     size_t BytesTransferred;
 };
 
-struct CoroutineIoOperation final : public ICancellable
+class IFileIo
 {
-    aiocb ControlBlock;
-    IoResult Result;
-    std::coroutine_handle<> Coroutine{};
-    std::atomic<bool> DoneOrCoroutine{false};
+public:
+    virtual ~IFileIo() = default;
 
-    void Cancel() override
-    {
-        aio_cancel(ControlBlock.aio_fildes, &ControlBlock);
-    }
+    virtual Task<IoResult> ReadAsync(int fd, std::uint64_t offset, gsl::span<gsl::byte> buffer, CancelToken& token) = 0;
+    virtual Task<IoResult> WriteAsync(int fd, std::uint64_t offset, gsl::span<const gsl::byte> buffer, CancelToken& token) = 0;
 };
+
+std::unique_ptr<IFileIo> CreateFileIo();
 
 struct CoroutineEpollOperation final : public ICancellable
 {
@@ -48,80 +46,6 @@ struct CoroutineEpollOperation final : public ICancellable
     {
         Resume(ECANCELED);
     }
-};
-
-struct CoroutineIoIssuer
-{
-private:
-    struct Awaiter
-    {
-        CoroutineIoOperation& m_Operation;
-        CancelToken& m_Token;
-
-        bool await_ready() const
-        {
-            return m_Operation.DoneOrCoroutine;
-        }
-
-        bool await_suspend(std::coroutine_handle<> handle)
-        {
-            WI_ASSERT(m_Operation.Coroutine == nullptr);
-
-            m_Operation.Coroutine = handle;
-            if (m_Operation.DoneOrCoroutine.exchange(true))
-            {
-                return false;
-            }
-
-            return true;
-        }
-
-        IoResult await_resume() const
-        {
-            m_Token.Unregister();
-            return m_Operation.Result;
-        }
-    };
-
-public:
-    CoroutineIoIssuer() = default;
-    CoroutineIoIssuer(int fd);
-
-    explicit operator bool() const
-    {
-        return m_FileDescriptor >= 0;
-    }
-
-    template <class T>
-    Awaiter Issue(CoroutineIoOperation& operation, CancelToken& token, T&& func)
-    {
-        if (PreIssue(operation, token))
-        {
-            IoResult result;
-            try
-            {
-                result = func(operation.ControlBlock);
-            }
-            catch (...)
-            {
-                IssueFailed(token);
-                throw;
-            }
-
-            PostIssue(operation, token, result);
-        }
-
-        return Awaiter{operation, token};
-    }
-
-private:
-    static void Callback(sigval value);
-
-    bool PreIssue(CoroutineIoOperation& operation, CancelToken& token);
-    static void IssueFailed(CancelToken& token);
-    void PostIssue(CoroutineIoOperation& operation, CancelToken& token, IoResult result);
-
-    int m_FileDescriptor{-1};
 };
 
 // Class that handles suspending and resuming operations based on EPOLLIN and EPOLLOUT events.
@@ -287,7 +211,5 @@ private:
 Task<int> AcceptAsync(CoroutineEpollIssuer& listen, CancelToken& token);
 Task<size_t> RecvAsync(CoroutineEpollIssuer& socket, gsl::span<gsl::byte> buffer, CancelToken& token);
 Task<size_t> SendAsync(CoroutineEpollIssuer& socket, gsl::span<const gsl::byte> buffer, CancelToken& token);
-Task<IoResult> ReadAsync(CoroutineIoIssuer& file, std::uint64_t offset, gsl::span<gsl::byte> buffer, CancelToken& token);
-Task<IoResult> WriteAsync(CoroutineIoIssuer& file, std::uint64_t offset, gsl::span<const gsl::byte> buffer, CancelToken& token);
 
 } // namespace p9fs
