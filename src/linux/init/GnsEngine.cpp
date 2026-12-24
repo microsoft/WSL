@@ -1,21 +1,11 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
 #include <iostream>
+#include <algorithm>
 #include <locale>
 #include <regex>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <algorithm>
-#include <cctype>
-#include <set>
-#include <unordered_set>
-#include <utility>
-#include <fcntl.h>
-#include <sched.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
 #include "address.h"
 #include "common.h"
 #include "GnsEngine.h"
@@ -32,124 +22,6 @@ extern void SetDockerDaemonMtu(unsigned int NetworkMtu);
 
 namespace
 {
-
-std::optional<int> ReadSysfsInt(const std::filesystem::path& Path)
-{
-    std::ifstream file(Path);
-    int value = 0;
-    if (file >> value)
-    {
-        return value;
-    }
-
-    return std::nullopt;
-}
-
-// Update MTU on peer interfaces (veth pairs) in container network namespaces.
-// This ensures that when docker0 bridge MTU changes, all container networks
-// have consistent MTU settings. The function is scoped to Docker containers
-// by iterating through all network namespaces and safely updating only
-// interfaces that exist in each namespace.
-//
-// Key design decisions:
-// 1. Iterates through all network namespaces in /proc to find Docker container namespaces
-// 2. For each namespace, enters it via setns and updates all peer interfaces
-// 3. Uses exception handling to skip interfaces that don't exist in a particular namespace
-// 4. This ensures:
-//    - Existing containers get the updated MTU (no stale MTU inheritance)
-//    - New containers will have correct MTU from the beginning
-//    - Only Docker container namespaces are affected (not host or other namespaces)
-// 5. The visitedNamespaces set avoids reprocessing the same namespace twice
-void UpdateContainerPeerMtus(const std::unordered_set<int>& PeerIfindices, int Mtu)
-{
-    if (PeerIfindices.empty())
-    {
-        return;
-    }
-
-    // Get the namespace of the current process to avoid reprocessing
-    struct stat selfNsStat{};
-    if (stat("/proc/self/ns/net", &selfNsStat) < 0)
-    {
-        return;
-    }
-
-    // Use a set to track visited namespaces to avoid reprocessing
-    std::set<std::pair<dev_t, ino_t>> visitedNamespaces;
-    visitedNamespaces.emplace(selfNsStat.st_dev, selfNsStat.st_ino);
-
-    std::error_code ec;
-
-    // Iterate through all network namespaces in /proc
-    for (const auto& procEntry : std::filesystem::directory_iterator("/proc", ec))
-    {
-        const auto pidName = procEntry.path().filename().string();
-        
-        // Skip if not a valid PID
-        if (pidName.empty() || !std::all_of(pidName.begin(), pidName.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; }))
-        {
-            continue;
-        }
-
-        const auto nsPath = procEntry.path() / "ns" / "net";
-        wil::unique_fd nsFd{open(nsPath.c_str(), O_RDONLY | O_CLOEXEC)};
-        if (!nsFd)
-        {
-            continue;
-        }
-
-        struct stat nsStat{};
-        if (fstat(nsFd.get(), &nsStat) < 0)
-        {
-            continue;
-        }
-
-        const auto [namespaceIt, inserted] = visitedNamespaces.emplace(nsStat.st_dev, nsStat.st_ino);
-        if (!inserted)
-        {
-            // Already visited this namespace
-            continue;
-        }
-
-        const pid_t child = fork();
-        if (child == 0)
-        {
-            // Child process: enter the network namespace
-            if (setns(nsFd.get(), CLONE_NEWNET) == 0)
-            {
-                // Only update peer interfaces that exist in this namespace
-                // The Interface constructor will fail gracefully if the interface doesn't exist
-                for (int peerIfindex : PeerIfindices)
-                {
-                    try
-                    {
-                        Interface peerInterface(peerIfindex, "");
-                        peerInterface.SetMtu(Mtu);
-                        
-                        // Log successful MTU update for debugging
-                        GNS_LOG_INFO("Updated MTU to {} on peer interface {}", Mtu, peerIfindex);
-                    }
-                    catch (...)
-                    {
-                        // Interface doesn't exist in this namespace - skip it
-                        GNS_LOG_INFO("Peer interface {} does not exist in namespace - skipping MTU update", peerIfindex);
-                    }
-                }
-            }
-
-            _exit(0);
-        }
-        else if (child > 0)
-        {
-            // Parent process: wait for child to complete
-            int status = 0;
-            while (waitpid(child, &status, 0) < 0 && errno == EINTR)
-            {
-            }
-        }
-    }
-}
-
 void UpdateDockerBridgeMtu(unsigned int NetworkMtu)
 try
 {
@@ -166,8 +38,6 @@ try
         return;
     }
 
-    std::unordered_set<int> peerIfindices;
-
     // Update attached bridge port MTUs first so increasing the bridge MTU is not clamped by stale port MTUs.
     const auto brifPath = bridgeSysfsPath / "brif";
     if (std::filesystem::exists(brifPath, ec))
@@ -175,12 +45,6 @@ try
         for (const auto& entry : std::filesystem::directory_iterator(brifPath, ec))
         {
             const auto portName = entry.path().filename().string();
-            const auto peerIfindex = ReadSysfsInt(std::filesystem::path("/sys/class/net") / portName / "iflink");
-            if (peerIfindex.has_value() && peerIfindex.value() > 0)
-            {
-                peerIfindices.insert(peerIfindex.value());
-            }
-
             try
             {
                 auto portInterface = Interface::Open(portName);
@@ -193,8 +57,6 @@ try
     GNS_LOG_INFO("Setting MTU to {} on interfaceName {}", NetworkMtu, c_dockerBridgeName);
     auto bridgeInterface = Interface::Open(c_dockerBridgeName);
     bridgeInterface.SetMtu(static_cast<int>(NetworkMtu));
-
-    UpdateContainerPeerMtus(peerIfindices, static_cast<int>(NetworkMtu));
 }
 CATCH_LOG()
 
@@ -212,8 +74,9 @@ GnsEngine::GnsEngine(
     const StatusRoutine& statusRoutine,
     NetworkManager& manager,
     std::optional<int> dnsTunnelingFd,
-    const std::string& dnsTunnelingIpAddress) :
-    channel(channel), notificationRoutine(notificationRoutine), statusRoutine(statusRoutine), manager(manager)
+    const std::string& dnsTunnelingIpAddress,
+    bool wslc) :
+    m_wslc(wslc), channel(channel), notificationRoutine(notificationRoutine), statusRoutine(statusRoutine), manager(manager)
 {
     if (dnsTunnelingFd.has_value())
     {
@@ -531,14 +394,23 @@ void GnsEngine::ProcessLinkChange(Interface& interface, const wsl::shared::hns::
 
     if (link.Connected && link.NlMtu != 0)
     {
-        GNS_LOG_INFO("Setting MTU to {} on interfaceName {} ", link.NlMtu, interface.Name().c_str());
-        interface.SetMtu(link.NlMtu);
+        const auto maxMtu = interface.GetMaxMtu();
+        const auto mtu = std::min(link.NlMtu, maxMtu.value_or(link.NlMtu));
+        if (mtu < link.NlMtu)
+        {
+            LOG_WARNING("Clamping MTU on {} from {} to {}", interface.Name().c_str(), link.NlMtu, mtu);
+        }
 
-        // Update Windows-side Docker daemon MTU
-        SetDockerDaemonMtu(link.NlMtu);
+        GNS_LOG_INFO("Setting MTU to {} on interfaceName {}", mtu, interface.Name().c_str());
+        interface.SetMtu(mtu);
 
-        // Update Linux-side docker0 bridge and attached ports MTUs
-        UpdateDockerBridgeMtu(link.NlMtu);
+        if (m_wslc && interface.Name() == "eth0")
+        {
+            // The file supplies Docker's MTU at startup. A running daemon retains its
+            // network defaults, so the live bridge update cannot reconfigure containers.
+            SetDockerDaemonMtu(mtu);
+            UpdateDockerBridgeMtu(mtu);
+        }
     }
 
     if (link.Connected && link.Metric != 0)
