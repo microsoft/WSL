@@ -21,6 +21,7 @@ set(SOURCES
     helpers.cpp
     hvsocket.cpp
     wslc/services/ICredentialStorage.cpp
+    wslc/services/RegistryAuthFile.cpp
     wslc/services/FileCredStorage.cpp
     wslc/services/WinCredStorage.cpp
     wslc/cli/InputChannel.cpp
@@ -76,6 +77,7 @@ set(SOURCES
     notifications.cpp)
 
 set(HEADERS
+    wslc/services/RegistryAuthFile.h
     ../../../generated/Localization.h
     APICompat.h
     AsyncExecution.h
