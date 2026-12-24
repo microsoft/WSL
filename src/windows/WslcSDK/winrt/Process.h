@@ -51,12 +51,15 @@ struct Process : ProcessT<Process>
     WslcProcessCallbacks GetEventCallbacks() const noexcept;
 
 private:
+    friend struct ProcessExitWaitTestAccess;
+
     void EnsureStarted() const;
     void EnsureNotStarted() const;
     void EnsureCanStart() const;
 
     void StartWaitingForExit();
-    winrt::Windows::Foundation::IAsyncAction StartWaitingForExitAsync();
+    void ReleaseHandle();
+    static void CALLBACK OnExitSignaled(PTP_CALLBACK_INSTANCE instance, void* context, PTP_WAIT wait, TP_WAIT_RESULT result) noexcept;
 
     static void CALLBACK OutputCallback(
         WslcProcessIOHandle ioHandle, _In_reads_bytes_(dataBytes) const BYTE* data, _In_ uint32_t dataBytes, _In_opt_ PVOID context) noexcept;
@@ -68,7 +71,10 @@ private:
 
     winrt::Microsoft::WSL::Containers::ProcessOutputMode m_outputMode{winrt::Microsoft::WSL::Containers::ProcessOutputMode::Discard};
 
-    winrt::Windows::Foundation::IAsyncAction m_waitForExitAction{nullptr};
+    wil::srwlock m_exitCloseLock;
+    winrt::weak_ref<Process> m_exitWaitTarget;
+    wil::unique_handle m_exitEvent;
+    wil::unique_threadpool_wait m_exitWait;
 
     // For output mode Event
     winrt::event<winrt::Microsoft::WSL::Containers::ProcessOutputHandler> m_outputReceivedEvent;

@@ -54,27 +54,44 @@ void Process::StartWaitingForExit()
         return;
     }
 
-    m_waitForExitAction = StartWaitingForExitAsync();
+    winrt::check_hresult(WslcGetProcessExitEvent(ToHandle(), m_exitEvent.put()));
+    m_exitWaitTarget = get_weak();
+    m_exitWait.reset(CreateThreadpoolWait(OnExitSignaled, &m_exitWaitTarget, nullptr));
+    THROW_LAST_ERROR_IF_NULL(m_exitWait);
+    SetThreadpoolWait(m_exitWait.get(), m_exitEvent.get(), nullptr);
 }
 
-winrt::Windows::Foundation::IAsyncAction Process::StartWaitingForExitAsync()
+void CALLBACK Process::OnExitSignaled(PTP_CALLBACK_INSTANCE instance, void* context, PTP_WAIT, TP_WAIT_RESULT) noexcept
 {
-    wil::unique_handle exitEventHandle;
-    winrt::check_hresult(WslcGetProcessExitEvent(ToHandle(), exitEventHandle.put()));
+    auto process = static_cast<winrt::weak_ref<Process>*>(context)->get();
+    if (!process)
+    {
+        return;
+    }
 
-    // Allow the wait to be cancelled even if suspended for resume_on_signal.
-    auto cancellation = co_await winrt::get_cancellation_token();
-    cancellation.enable_propagation();
+    // The strong reference protects the wrapper. The loader reference protects the callback's return
+    // path if destroying that wrapper makes the DLL eligible for unload.
+    wil::unique_hmodule module;
+    FAIL_FAST_IF_WIN32_BOOL_FALSE(
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<PCWSTR>(&Process::OnExitSignaled), module.put()));
+    FreeLibraryWhenCallbackReturns(instance, module.release());
 
-    auto weak_this = get_weak();
-    co_await winrt::resume_on_signal(exitEventHandle.get());
+    int32_t exitCode{};
+    const HRESULT result = WslcGetProcessExitCode(process->m_process.get(), &exitCode);
+
+    // WinRT IClosable.Close guidance calls for prompt release without waiting for asynchronous work:
+    // https://learn.microsoft.com/en-us/uwp/api/windows.foundation.iclosable.close
+    // Close drains the wait through the native handle read. After disassociation, handlers use the captured
+    // exit code and can finish independently of Close, including a Close called from inside a handler.
+    DisassociateCurrentThreadFromCallback(instance);
+    if (FAILED_LOG(result))
+    {
+        return;
+    }
 
     try
     {
-        if (auto strong_this = weak_this.get())
-        {
-            strong_this->m_exitedEvent(strong_this->ExitCode());
-        }
+        process->m_exitedEvent(exitCode);
     }
     CATCH_LOG();
 }
@@ -275,19 +292,26 @@ WslcProcess Process::ToHandle()
 
 void Process::Close()
 {
-    if (m_waitForExitAction)
+    if (m_outputMode == ProcessOutputMode::Event)
     {
-        m_waitForExitAction.Cancel();
+        ReleaseHandle();
+        return;
     }
 
+    auto lock = m_exitCloseLock.lock_exclusive();
+    m_exitWait.reset();
+    m_exitEvent.reset();
+    ReleaseHandle();
+}
+
+void Process::ReleaseHandle()
+{
     // EnsureStarted() rejects native operations after a successful release clears the process handle.
     if (m_process)
     {
         winrt::check_hresult(WslcReleaseProcess(m_process.get()));
         std::ignore = m_process.release();
     }
-
-    m_waitForExitAction = nullptr;
 }
 
 void Process::final_release(std::unique_ptr<Process> self) noexcept
