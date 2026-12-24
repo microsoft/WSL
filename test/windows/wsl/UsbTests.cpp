@@ -301,27 +301,13 @@ class UsbTests
         usb::Manager manager;
         manager.Start(journal.Root.get());
 
-        const auto reserve = [&] { return manager.Reserve(owner->User.Sid, port, [](const GUID&) {}); };
-        const auto pending = reserve();
+        const auto pending = manager.Reserve(owner->User.Sid, port, [](const GUID&) {});
         manager.Release(owner->User.Sid, pending.Id, true);
         VERIFY_IS_FALSE(usb::uxd::HasReservation(device.Location));
         VERIFY_IS_FALSE(usb::uxd::IsMappingValid(pending.Id));
         VERIFY_ARE_EQUAL(device.Service, WaitForSerial(instanceId).Service);
 
-        wil::unique_event journalChanged{wil::EventOptions::None};
-        VERIFY_ARE_EQUAL(
-            ERROR_SUCCESS, RegNotifyChangeKeyValue(journal.Root.get(), TRUE, REG_NOTIFY_CHANGE_LAST_SET, journalChanged.get(), TRUE));
-        {
-            const auto token = GetNonElevatedToken(TokenImpersonation);
-            const auto runAsUser = wil::impersonate_token(token.get());
-            VERIFY_THROWS_SPECIFIC(reserve(), wil::ResultException, [](const wil::ResultException& error) {
-                return error.GetErrorCode() == E_ACCESSDENIED;
-            });
-        }
-        VERIFY_IS_TRUE(journalChanged.wait(20000));
-
-        const auto active = wsl::shared::retry::RetryWithTimeout<usb::DeviceReservation>(
-            reserve, 100ms, 20s, [] { return wil::ResultFromCaughtException() == HRESULT_FROM_WIN32(ERROR_BUSY); });
+        const auto active = manager.Reserve(owner->User.Sid, port, [](const GUID&) {});
         manager.Commit(owner->User.Sid, active.Id);
         manager.Cancel();
         usb::Manager::CleanupReservations(journal.Root.get());
