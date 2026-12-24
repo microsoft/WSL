@@ -51,7 +51,7 @@ extern int DetachScsiDisk(unsigned int Lun);
 
 extern std::string GetLunDeviceName(unsigned int Lun);
 
-void ProcessMessages(wsl::shared::SocketChannel& Channel);
+void ProcessMessages(wsl::shared::SocketChannel& Channel, bool AllowAuditBootstrap = false);
 int MountInit(const char* Target);
 
 extern int EnableInterface(int Socket, const char* Name);
@@ -1285,7 +1285,7 @@ void ProcessMessage(wsl::shared::SocketChannel& Channel, wsl::shared::Transactio
     }
 }
 
-void ProcessMessages(wsl::shared::SocketChannel& Channel)
+void ProcessMessages(wsl::shared::SocketChannel& Channel, bool AllowAuditBootstrap)
 {
     while (Channel.Connected())
     {
@@ -1296,7 +1296,34 @@ void ProcessMessages(wsl::shared::SocketChannel& Channel)
             break;
         }
 
-        ProcessMessage(Channel, transaction, Message->MessageType, Range);
+        if (AllowAuditBootstrap && Message->MessageType == LxInitMessageSecurityAuditConfig)
+        {
+            int32_t result = 0;
+            try
+            {
+                THROW_ERRNO_IF(EINVAL, Range.size() != sizeof(LX_INIT_SECURITY_AUDIT_CONFIG));
+                const auto* config = gslhelpers::try_get_struct<LX_INIT_SECURITY_AUDIT_CONFIG>(Range);
+                THROW_ERRNO_IF(EINVAL, !config);
+                if (config->Categories != LxSecurityAuditNone)
+                {
+                    auto socket = UtilConnectVsock(LX_INIT_UTILITY_VM_INIT_PORT, true);
+                    THROW_LAST_ERROR_IF(!socket);
+                    StartSecurityAudit(socket.get(), config->Categories, config->IncludeCommandLine, true);
+                }
+            }
+            catch (...)
+            {
+                LOG_CAUGHT_EXCEPTION();
+                result = -EIO;
+            }
+            transaction.SendResultMessage(result);
+        }
+        else
+        {
+            ProcessMessage(Channel, transaction, Message->MessageType, Range);
+        }
+        // Fork the audit worker before WSLC creates threads or changes the root filesystem.
+        AllowAuditBootstrap = false;
     }
 
     LOG_INFO("Process {} exiting", getpid());
@@ -1505,7 +1532,7 @@ int WSLCEntryPoint(int Argc, char* Argv[])
     }
     try
     {
-        ProcessMessages(channel);
+        ProcessMessages(channel, true);
     }
     CATCH_LOG();
 

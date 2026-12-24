@@ -9,23 +9,186 @@
 #include "securityaudit/SystemAuditDecoder.h"
 #include <arpa/inet.h>
 #include <atomic>
+#include <cctype>
+#include <dirent.h>
+#include <fstream>
 #include <netpacket/packet.h>
 #include <poll.h>
+#include <string>
+#include <string_view>
 #include <sys/mount.h>
+#include <sys/stat.h>
 #include <sys/vfs.h>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <linux/types.h>
 #include "ebpf_plugin_loader.h"
 #include "ebpf_arch_macros.h"
 
 namespace {
+constexpr size_t c_containerIdLength = 64;
+constexpr size_t c_maxCachedContainers = 4096;
+
 struct AuditContext
 {
     wsl::shared::SocketChannel channel;
     std::atomic<bool> failed{};
     uint32_t categories = LxSecurityAuditNone;
     bool includeCommandLine = false;
+    bool wslc = false;
+    std::unordered_map<uint64_t, std::string> containerIds;
+    std::unordered_set<uint64_t> nonContainerCgroups;
 };
+
+bool IsLowerHex64(std::string_view value)
+{
+    if (value.size() != c_containerIdLength)
+    {
+        return false;
+    }
+    for (const char ch : value)
+    {
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::optional<std::string> ExtractContainerIdFromCgroupPath(std::string_view path)
+{
+    // Match 64-hex container IDs bounded by '/', '-', '.', or path ends (e.g. /docker/<id> or docker-<id>.scope).
+    size_t index = 0;
+    while (index < path.size())
+    {
+        const auto separator = path.find_first_of("/-.", index);
+        const auto tokenEnd = separator == std::string_view::npos ? path.size() : separator;
+        const auto token = path.substr(index, tokenEnd - index);
+        if (IsLowerHex64(token))
+        {
+            return std::string(token);
+        }
+        if (separator == std::string_view::npos)
+        {
+            break;
+        }
+        index = separator + 1;
+    }
+    return {};
+}
+
+std::optional<std::string> ReadContainerIdFromProcCgroup(uint32_t pid, bool& fileOpened)
+{
+    fileOpened = false;
+    if (pid == 0)
+    {
+        return {};
+    }
+    std::ifstream stream(std::format("/proc/{}/cgroup", pid));
+    if (!stream.is_open())
+    {
+        return {};
+    }
+    fileOpened = true;
+    std::string line;
+    while (std::getline(stream, line))
+    {
+        const auto firstColon = line.find(':');
+        if (firstColon == std::string::npos)
+        {
+            continue;
+        }
+        const auto secondColon = line.find(':', firstColon + 1);
+        if (secondColon == std::string::npos)
+        {
+            continue;
+        }
+        if (auto id = ExtractContainerIdFromCgroupPath(std::string_view(line).substr(secondColon + 1)))
+        {
+            return id;
+        }
+    }
+    return {};
+}
+
+std::optional<std::string> FindContainerIdByCgroupInode(uint64_t cgroupId)
+{
+    constexpr const char* c_cgroupDockerDirs[] = {"/proc/1/root/sys/fs/cgroup/docker", "/sys/fs/cgroup/docker"};
+    for (const char* baseDir : c_cgroupDockerDirs)
+    {
+        wil::unique_dir dir{opendir(baseDir)};
+        if (!dir)
+        {
+            continue;
+        }
+        while (const auto* entry = readdir(dir.get()))
+        {
+            const std::string_view name{entry->d_name};
+            auto candidate = ExtractContainerIdFromCgroupPath(name);
+            if (!candidate)
+            {
+                continue;
+            }
+            struct stat st{};
+            const auto fullPath = std::format("{}/{}", baseDir, name);
+            if (stat(fullPath.c_str(), &st) == 0 && static_cast<uint64_t>(st.st_ino) == cgroupId)
+            {
+                return candidate;
+            }
+        }
+    }
+    return {};
+}
+
+void PublishWslcContainerIfNeeded(AuditContext& audit, uint64_t cgroupId, uint32_t pid)
+{
+    if (!audit.wslc || cgroupId == 0)
+    {
+        return;
+    }
+    if (audit.containerIds.contains(cgroupId) || audit.nonContainerCgroups.contains(cgroupId))
+    {
+        return;
+    }
+
+    bool procOpened = false;
+    auto containerId = ReadContainerIdFromProcCgroup(pid, procOpened);
+    if (!containerId && !procOpened)
+    {
+        containerId = FindContainerIdByCgroupInode(cgroupId);
+    }
+
+    if (containerId)
+    {
+        if (audit.containerIds.size() >= c_maxCachedContainers)
+        {
+            audit.containerIds.clear();
+            LX_INIT_AUDIT_CONTAINER_INFO reset{};
+            reset.Header.MessageType = reset.Type;
+            reset.Header.MessageSize = sizeof(reset);
+            audit.channel.SendMessage(reset);
+        }
+
+        audit.containerIds.emplace(cgroupId, *containerId);
+        LX_INIT_AUDIT_CONTAINER_INFO info{};
+        info.Header.MessageType = info.Type;
+        info.Header.MessageSize = sizeof(info);
+        info.CgroupId = cgroupId;
+        memcpy(info.ContainerId, containerId->data(), containerId->size());
+        audit.channel.SendMessage(info);
+    }
+    else if (procOpened)
+    {
+        // Cache confirmed non-container VM cgroups locally to avoid repeated /proc reads.
+        if (audit.nonContainerCgroups.size() >= c_maxCachedContainers)
+        {
+            audit.nonContainerCgroups.clear();
+        }
+        audit.nonContainerCgroups.insert(cgroupId);
+    }
+}
 
 std::vector<syscall_config> BuildSyscallConfig(uint32_t categories)
 {
@@ -142,6 +305,7 @@ void ProcessEvent(void* context, int, void* data, unsigned int size)
             auto message = decode(wsl::linux::securityaudit::DecodeProcessCreation);
             if (message)
             {
+                PublishWslcContainerIfNeeded(audit, message->CgroupId, message->ChildPid != 0 ? message->ChildPid : message->ParentPid);
                 audit.channel.SendMessage(*message);
             }
             return;
@@ -152,6 +316,7 @@ void ProcessEvent(void* context, int, void* data, unsigned int size)
             {
                 if (ShouldAuditNetworkEvent(audit.categories, *message))
                 {
+                    PublishWslcContainerIfNeeded(audit, message->CgroupId, message->Pid);
                     audit.channel.SendMessage(*message);
                 }
             }
@@ -159,6 +324,7 @@ void ProcessEvent(void* context, int, void* data, unsigned int size)
             {
                 if (ShouldAuditSystemEvent(audit.categories, *message))
                 {
+                    PublishWslcContainerIfNeeded(audit, message->CgroupId, message->Pid);
                     audit.channel.SendMessage(*message);
                 }
             }
@@ -171,6 +337,11 @@ void ProcessEvent(void* context, int, void* data, unsigned int size)
         auto message = decode(wsl::linux::securityaudit::DecodeProcessExecution, audit.includeCommandLine);
         if (message)
         {
+            const auto* details = gslhelpers::try_get_struct<LX_INIT_PROCESS_EXECUTED_DETAILS>(message->Span());
+            if (details)
+            {
+                PublishWslcContainerIfNeeded(audit, details->CgroupId, details->Pid);
+            }
             audit.channel.SendMessage<LX_INIT_PROCESS_EXECUTED_DETAILS>(message->Span());
         }
     }
@@ -193,7 +364,7 @@ void PollError(void* context, int error)
 }
 } // namespace
 
-int RunSecurityAudit(int socket, uint32_t categories, bool includeCommandLine)
+int RunSecurityAudit(wil::unique_fd socket, uint32_t categories, bool includeCommandLine, bool wslc)
 {
     const auto syscalls = BuildSyscallConfig(categories);
     if (syscalls.empty())
@@ -201,14 +372,21 @@ int RunSecurityAudit(int socket, uint32_t categories, bool includeCommandLine)
         return 0;
     }
 
-    AuditContext audit{wsl::shared::SocketChannel{wil::unique_fd{socket}, "SecurityAudit"}};
-    audit.categories = categories;
-    audit.includeCommandLine = includeCommandLine;
     THROW_LAST_ERROR_IF(signal(SIGPIPE, SIG_IGN) == SIG_ERR);
 
     // Keep mount changes local to this worker, independent of mini-init and distributions.
     THROW_LAST_ERROR_IF(unshare(CLONE_NEWNS) < 0);
     THROW_LAST_ERROR_IF(mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) < 0);
+
+    AuditContext audit{wsl::shared::SocketChannel{std::move(socket), "SecurityAudit"}};
+    audit.categories = categories;
+    audit.includeCommandLine = includeCommandLine;
+    audit.wslc = wslc;
+    if (wslc)
+    {
+        // WSLC may move the mounts now. Do not hold up the workload for eBPF initialization.
+        audit.channel.SendResultMessage<int32_t>(0);
+    }
 
     struct statfs filesystem{};
     THROW_LAST_ERROR_IF(statfs("/sys/kernel/tracing", &filesystem) < 0);
@@ -221,7 +399,7 @@ int RunSecurityAudit(int socket, uint32_t categories, bool includeCommandLine)
 
     auto cleanup = wil::scope_exit([&] {
         // Sends remain blocking to tolerate backpressure. Unblock callbacks before the SDK joins its polling thread.
-        if (shutdown(socket, SHUT_RDWR) < 0 && errno != ENOTCONN)
+        if (shutdown(audit.channel.Socket(), SHUT_RDWR) < 0 && errno != ENOTCONN)
         {
             LOG_ERROR("Security audit socket shutdown failed: {}", errno);
         }
@@ -265,7 +443,7 @@ int RunSecurityAudit(int socket, uint32_t categories, bool includeCommandLine)
     // Terminal failures stop this collector, not mini-init or the distributions.
     while (!audit.failed)
     {
-        pollfd descriptor{socket, POLLIN, 0};
+        pollfd descriptor{audit.channel.Socket(), POLLIN, 0};
         const auto ready = TEMP_FAILURE_RETRY(poll(&descriptor, 1, 250));
         THROW_LAST_ERROR_IF(ready < 0);
         if (ready != 0)

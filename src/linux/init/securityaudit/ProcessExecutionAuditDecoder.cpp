@@ -79,6 +79,7 @@ std::optional<wsl::shared::MessageWriter<LX_INIT_PROCESS_EXECUTED_DETAILS>> Deco
     message->Tid = event.base.tid;
     message->Ppid = event.parent_pid;
     message->TimestampNs = event.operation_time;
+    message->CgroupId = event.base.cgroup_id;
     message->PidNamespace = event.base.pid_ns_id;
     message->MountNamespace = event.base.mnt_ns_id;
     message->NetworkNamespace = event.base.net_ns_id;

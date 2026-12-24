@@ -9,6 +9,8 @@
 #include "securityaudit/ProcessExecutionAuditFormatter.h"
 #include "securityaudit/SystemAuditFormatter.h"
 #include "WslSecurity.h"
+#include "WSLCContainerLauncher.h"
+#include "WSLCProcessLauncher.h"
 #include "registry.hpp"
 #include "wslpolicies.h"
 #include "wslsecurityaudit.h"
@@ -131,7 +133,8 @@ namespace {
         VERIFY_IS_TRUE(rendered.starts_with(event.strings[1] + L"\r\n\r\n" + event.strings[3]));
     }
 
-    void VerifyAuditPolicy(bool processCreation, bool applicationGenerated)
+    template <typename Callback>
+    void WithAuditPolicy(bool processCreation, bool applicationGenerated, bool network, Callback&& callback)
     {
         wil::unique_handle processToken;
         THROW_IF_WIN32_BOOL_FALSE(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &processToken));
@@ -173,82 +176,227 @@ namespace {
         AUDIT_POLICY_INFORMATION policy[] = {original.get()[0], original.get()[1], original.get()[2], original.get()[3], original.get()[4]};
         policy[0].AuditingInformation = processCreation ? POLICY_AUDIT_EVENT_SUCCESS : POLICY_AUDIT_EVENT_NONE;
         policy[1].AuditingInformation = applicationGenerated ? POLICY_AUDIT_EVENT_SUCCESS : POLICY_AUDIT_EVENT_NONE;
-        policy[2].AuditingInformation = POLICY_AUDIT_EVENT_NONE;
-        policy[3].AuditingInformation = POLICY_AUDIT_EVENT_NONE;
-        policy[4].AuditingInformation = POLICY_AUDIT_EVENT_NONE;
+        policy[2].AuditingInformation = network ? POLICY_AUDIT_EVENT_SUCCESS : POLICY_AUDIT_EVENT_NONE;
+        // Paused categories must not start a collector or emit events even when their policies are enabled.
+        policy[3].AuditingInformation = POLICY_AUDIT_EVENT_SUCCESS;
+        policy[4].AuditingInformation = POLICY_AUDIT_EVENT_SUCCESS;
         THROW_LAST_ERROR_IF(!AuditSetSystemPolicy(policy, ARRAYSIZE(policy)));
 
-        const bool enabled = processCreation;
-        const size_t probeCount = enabled ? 120 : 12;
-        const auto command = std::format(
-            L"set -eu\n"
-            L"i=0\n"
-            L"while [ \"$i\" -lt {} ]; do\n"
-            L"  sh -c 'printf \"AUDIT_PID=%s\\n\" \"$$\"; exec /bin/true'\n"
-            L"  if pgrep -f '^wsl-audit-collector ' >/dev/null; then printf 'AUDIT_COLLECTING\\n'; fi\n"
-            L"  i=$((i + 1))\n"
-            L"  sleep 0.25\n"
-            L"done\n"
-            L"printf 'AUDIT_DONE\\n'\n",
-            probeCount);
+        callback();
+    }
 
-        GUID id{};
-        THROW_IF_FAILED(CoCreateGuid(&id));
-        const auto logFile =
-            std::filesystem::temp_directory_path() / std::format(L"wsl-audit-{}.log", wsl::shared::string::GuidToString<wchar_t>(id));
-        auto deleteLog = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { std::filesystem::remove(logFile); });
-        const auto plugin = std::filesystem::path(wil::GetModuleFileNameW(wil::GetModuleInstanceHandle()).get()).parent_path() /
-                            L"testplugin.dll";
-        VERIFY_IS_TRUE(std::filesystem::exists(plugin));
+    void VerifyAuditPolicy(bool processCreation, bool applicationGenerated)
+    {
+        WithAuditPolicy(processCreation, applicationGenerated, false, [&] {
+            const bool enabled = processCreation;
+            const size_t probeCount = enabled ? 120 : 12;
+            const auto command = std::format(
+                L"set -eu\n"
+                L"i=0\n"
+                L"while [ \"$i\" -lt {} ]; do\n"
+                L"  sh -c 'printf \"AUDIT_PID=%s\\n\" \"$$\"; exec /bin/true'\n"
+                L"  if pgrep -f '^wsl-audit-collector ' >/dev/null; then printf 'AUDIT_COLLECTING\\n'; fi\n"
+                L"  i=$((i + 1))\n"
+                L"  sleep 0.25\n"
+                L"done\n"
+                L"printf 'AUDIT_DONE\\n'\n",
+                probeCount);
 
-        RegistryKeyChange pluginRegistration(
-            HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\Plugins", L"TestPlugin", plugin.wstring());
-        RegistryKeyChange testType(HKEY_LOCAL_MACHINE, c_configKey, c_testType, static_cast<DWORD>(PluginTestType::RunVmCommand));
-        RegistryKeyChange pluginLog(HKEY_LOCAL_MACHINE, c_configKey, c_logFile, logFile.wstring());
-        RegistryKeyChange vmCommand(HKEY_LOCAL_MACHINE, c_configKey, c_vmCommand, command);
-        auto stop = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [] { StopWslService(); });
+            GUID id{};
+            THROW_IF_FAILED(CoCreateGuid(&id));
+            const auto logFile = std::filesystem::temp_directory_path() /
+                                 std::format(L"wsl-audit-{}.log", wsl::shared::string::GuidToString<wchar_t>(id));
+            auto deleteLog = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { std::filesystem::remove(logFile); });
+            const auto plugin = std::filesystem::path(wil::GetModuleFileNameW(wil::GetModuleInstanceHandle()).get()).parent_path() /
+                                L"testplugin.dll";
+            VERIFY_IS_TRUE(std::filesystem::exists(plugin));
 
-        const auto securityAfter = LatestRecord(L"Security");
-        const auto after = LatestRecord();
-        RestartWslService();
-        {
-            // The plugin probes the root PID namespace without occupying the watchdog's debug console.
-            WslKeepAlive keepAlive;
-        }
-        StopWslService();
-        stop.release();
+            RegistryKeyChange pluginRegistration(
+                HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\Plugins", L"TestPlugin", plugin.wstring());
+            RegistryKeyChange testType(HKEY_LOCAL_MACHINE, c_configKey, c_testType, static_cast<DWORD>(PluginTestType::RunVmCommand));
+            RegistryKeyChange pluginLog(HKEY_LOCAL_MACHINE, c_configKey, c_logFile, logFile.wstring());
+            RegistryKeyChange vmCommand(HKEY_LOCAL_MACHINE, c_configKey, c_vmCommand, command);
+            auto stop = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [] { StopWslService(); });
 
-        const auto filter = std::format(L"*[System[Provider[@Name='{}'] and EventRecordID > {}]]", c_source, securityAfter);
-        auto security = QueryEvents(L"Security", filter.c_str());
-        VERIFY_IS_FALSE(!!NextEvent(security.get()));
-
-        const auto output = wsl::shared::string::ReadFile<char>(logFile.c_str());
-        LogInfo("Audit plugin output: %hs", output.c_str());
-        VERIFY_IS_TRUE(output.find("AUDIT_DONE") != std::string::npos);
-        VERIFY_ARE_EQUAL(enabled, output.find("AUDIT_COLLECTING") != std::string::npos);
-
-        const std::regex pattern("AUDIT_PID=([0-9]+)");
-        std::vector<uint32_t> pids;
-        for (auto match = std::sregex_iterator(output.begin(), output.end(), pattern); match != std::sregex_iterator(); ++match)
-        {
-            const auto pid = std::stoull((*match)[1].str());
-            VERIFY_IS_TRUE(pid != 0 && pid <= UINT32_MAX);
-            pids.push_back(static_cast<uint32_t>(pid));
-        }
-        VERIFY_ARE_EQUAL(probeCount, pids.size());
-
-        for (const auto pid : pids)
-        {
-            const auto event = FindAuditEvent(after, pid);
-            if (enabled && event)
+            const auto securityAfter = LatestRecord(L"Security");
+            const auto after = LatestRecord();
+            RestartWslService();
             {
-                VerifyRenderedEvent(*event, pid);
+                // The plugin probes the root PID namespace without occupying the watchdog's debug console.
+                WslKeepAlive keepAlive;
+            }
+            StopWslService();
+            stop.release();
+
+            const auto filter = std::format(L"*[System[Provider[@Name='{}'] and EventRecordID > {}]]", c_source, securityAfter);
+            auto security = QueryEvents(L"Security", filter.c_str());
+            VERIFY_IS_FALSE(!!NextEvent(security.get()));
+
+            const auto output = wsl::shared::string::ReadFile<char>(logFile.c_str());
+            LogInfo("Audit plugin output: %hs", output.c_str());
+            VERIFY_IS_TRUE(output.find("AUDIT_DONE") != std::string::npos);
+            VERIFY_ARE_EQUAL(enabled, output.find("AUDIT_COLLECTING") != std::string::npos);
+
+            const std::regex pattern("AUDIT_PID=([0-9]+)");
+            std::vector<uint32_t> pids;
+            for (auto match = std::sregex_iterator(output.begin(), output.end(), pattern); match != std::sregex_iterator(); ++match)
+            {
+                const auto pid = std::stoull((*match)[1].str());
+                VERIFY_IS_TRUE(pid != 0 && pid <= UINT32_MAX);
+                pids.push_back(static_cast<uint32_t>(pid));
+            }
+            VERIFY_ARE_EQUAL(probeCount, pids.size());
+
+            for (const auto pid : pids)
+            {
+                const auto event = FindAuditEvent(after, pid);
+                if (enabled && event)
+                {
+                    VerifyRenderedEvent(*event, pid);
+                    return;
+                }
+                VERIFY_IS_FALSE(!enabled && event.has_value());
+            }
+            VERIFY_IS_FALSE(enabled, L"No matching WSL process execution event was written to the WSL audit channel");
+        });
+    }
+
+    void VerifyWslcAuditPolicy(bool processCreation, bool applicationGenerated)
+    {
+        const bool enabled = processCreation;
+        WithAuditPolicy(processCreation, applicationGenerated, enabled, [&] {
+            using namespace wsl::windows::common;
+            WSADATA data{};
+            VERIFY_ARE_EQUAL(0, WSAStartup(MAKEWORD(2, 2), &data));
+            auto cleanupSockets = wil::scope_exit([] { WSACleanup(); });
+            GUID id{};
+            VERIFY_SUCCEEDED(CoCreateGuid(&id));
+            const auto name = std::format(L"wslc-audit-{}", wsl::shared::string::GuidToString<wchar_t>(id));
+            const auto storage = std::filesystem::temp_directory_path() / name;
+            VERIFY_IS_TRUE(std::filesystem::create_directory(storage));
+            auto cleanupStorage = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { std::filesystem::remove_all(storage); });
+
+            wil::com_ptr<IWSLCSessionManager> manager;
+            VERIFY_SUCCEEDED(CoCreateInstance(__uuidof(WSLCSessionManager), nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&manager)));
+            security::ConfigureForCOMImpersonation(manager.get());
+            WSLCSessionSettings settings{};
+            settings.DisplayName = name.c_str();
+            settings.CpuCount = 2;
+            settings.MemoryMb = 2048;
+            settings.BootTimeoutMs = 30000;
+            settings.NetworkingMode = WSLCNetworkingModeNone;
+            settings.StoragePath = storage.c_str();
+            settings.MaximumStorageSizeMb = 1024 * 10;
+            wil::com_ptr<IWSLCSession> session;
+            VERIFY_SUCCEEDED(manager->CreateSession(&settings, WSLCSessionFlagsNone, nullptr, &session));
+            security::ConfigureForCOMImpersonation(session.get());
+            auto terminate = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { VERIFY_SUCCEEDED(session->Terminate()); });
+
+            const auto after = LatestRecord();
+            std::optional<AuditEvent> ready;
+            const auto deadline = std::chrono::steady_clock::now() + (enabled ? 60s : 3s);
+            do
+            {
+                WSLCProcessLauncher launcher("/bin/true", {"/bin/true"});
+                auto process = launcher.Launch(*session);
+                int pid{};
+                VERIFY_SUCCEEDED(process.Get().GetPid(&pid));
+                VERIFY_IS_GREATER_THAN(pid, 0);
+                VERIFY_ARE_EQUAL(0, process.Wait(30000));
+                std::this_thread::sleep_for(250ms);
+                ready = FindAuditEvent(after, static_cast<uint32_t>(pid));
+                if (ready)
+                {
+                    break;
+                }
+            } while (std::chrono::steady_clock::now() < deadline);
+            VERIFY_ARE_EQUAL(enabled, ready.has_value());
+
+            const auto collector =
+                WSLCProcessLauncher("/bin/sh", {"/bin/sh", "-c", "pgrep -f '^wsl-audit-collector ' >/dev/null"}).Launch(*session).Wait(30000);
+            VERIFY_ARE_EQUAL(enabled ? 0 : 1, collector);
+            if (!enabled)
+            {
                 return;
             }
-            VERIFY_IS_FALSE(!enabled && event.has_value());
-        }
-        VERIFY_IS_FALSE(enabled, L"No matching WSL process execution event was written to the WSL audit channel");
+
+            VERIFY_ARE_EQUAL(size_t{5}, ready->strings.size());
+            VERIFY_IS_FALSE(ready->strings[4].empty());
+            LoadTestImage(*session, "python:3.12-alpine");
+            WSLCContainerLauncher launcher("python:3.12-alpine", "", {"/bin/sleep", "120"}, {}, "none");
+            auto container = launcher.Launch(*session);
+            WSLCContainerId containerIdBuffer{};
+            VERIFY_SUCCEEDED(container.Get().GetId(containerIdBuffer));
+            const std::string containerId(containerIdBuffer);
+            VERIFY_ARE_EQUAL(size_t{WSLC_CONTAINER_ID_LENGTH}, containerId.size());
+            const std::string script =
+                "import os,socket,sys\n"
+                "sys.stdin.readline()\n"
+                "child=os.fork()\n"
+                "if child == 0: os._exit(0)\n"
+                "os.waitpid(child,0)\n"
+                "os.setgid(10000)\n"
+                "server=socket.socket(socket.AF_INET,socket.SOCK_STREAM,socket.IPPROTO_TCP)\n"
+                "server.bind(('127.0.0.1',0))\n"
+                "server.listen(1)\n"
+                "client=socket.socket(socket.AF_INET,socket.SOCK_STREAM,socket.IPPROTO_TCP)\n"
+                "client.connect(server.getsockname())\n"
+                "accepted,peer=server.accept()\n"
+                "print('audit-complete',flush=True)\n";
+            const auto containerAfter = LatestRecord();
+            auto process = WSLCProcessLauncher("", {"python", "-c", script}, {}, WSLCProcessFlagsStdin).Launch(container.Get());
+            int pid{};
+            VERIFY_SUCCEEDED(process.Get().GetPid(&pid));
+            VERIFY_IS_GREATER_THAN(pid, 1);
+            std::vector<std::unique_ptr<io::OverlappedIOHandle>> input;
+            input.emplace_back(std::make_unique<io::WriteHandle>(process.GetStdHandle(WSLCFDStdin), std::vector<char>{'\n'}));
+            const auto result = process.WaitAndCaptureOutput(30000, std::move(input));
+            VERIFY_ARE_EQUAL(0, result.Code);
+            VERIFY_IS_TRUE(result.Output.at(1).find("audit-complete") != std::string::npos);
+
+            for (DWORD eventId :
+                 {MSG_PROCESS_EXECUTED_DETAILS.Id, MSG_PROCESS_CREATED.Id, MSG_NETWORK_CONNECT.Id, MSG_NETWORK_ACCEPT.Id})
+            {
+                std::optional<AuditEvent> event;
+                const auto eventDeadline = std::chrono::steady_clock::now() + 15s;
+                do
+                {
+                    event = FindAuditEvent(containerAfter, [eventId, pid, &containerId](const AuditEvent& candidate) {
+                        if (candidate.id != eventId || candidate.strings.size() != 5)
+                        {
+                            return false;
+                        }
+                        const auto fields = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(candidate.strings[2]));
+                        if (!fields.contains("wslDeviceId") || fields.value("containerId", "") != containerId)
+                        {
+                            return false;
+                        }
+                        return fields.at(eventId == MSG_PROCESS_CREATED.Id ? "parentPid" : "pid").get<int>() == pid;
+                    });
+                    if (event)
+                    {
+                        break;
+                    }
+                    std::this_thread::sleep_for(100ms);
+                } while (std::chrono::steady_clock::now() < eventDeadline);
+                LogInfo("WSLC audit event %lu for VM pid %d: %d", eventId, pid, event.has_value());
+                VERIFY_IS_TRUE(event.has_value());
+            }
+
+            const auto unexpected = FindAuditEvent(containerAfter, [&containerId](const AuditEvent& candidate) {
+                if ((candidate.id != MSG_NETWORK_SOCKET.Id && candidate.id != MSG_NETWORK_BIND.Id &&
+                     candidate.id != MSG_KERNEL_MODULE_LOAD.Id && candidate.id != MSG_PRIVILEGE_TRANSITION.Id) ||
+                    candidate.strings.size() != 5)
+                {
+                    return false;
+                }
+                const auto fields = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(candidate.strings[2]));
+                return fields.value("containerId", "") == containerId;
+            });
+            VERIFY_IS_FALSE(unexpected.has_value());
+        });
     }
+
 } // namespace
 
 class SecurityAuditTests
@@ -279,6 +427,21 @@ class SecurityAuditTests
     WSL2_TEST_METHOD(ApplicationGeneratedPolicyDisabled)
     {
         VerifyAuditPolicy(true, false);
+    }
+
+    WSLC_TEST_METHOD(WslcContainerOperationsAreAudited)
+    {
+        VerifyWslcAuditPolicy(true, true);
+    }
+
+    WSLC_TEST_METHOD(WslcProcessCreationPolicyDisabled)
+    {
+        VerifyWslcAuditPolicy(false, true);
+    }
+
+    WSLC_TEST_METHOD(WslcApplicationGeneratedPolicyDisabled)
+    {
+        VerifyWslcAuditPolicy(true, false);
     }
 
     TEST_METHOD(FormatProcessCreationIncludesAttribution)

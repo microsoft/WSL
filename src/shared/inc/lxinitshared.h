@@ -432,6 +432,8 @@ typedef enum _LX_MESSAGE_TYPE
     LxInitMessageProcessCreated,
     LxInitMessageNetworkAudit,
     LxInitMessageSystemAudit,
+    LxInitMessageAuditContainer,
+    LxInitMessageSecurityAuditConfig,
 } LX_MESSAGE_TYPE,
     *PLX_MESSAGE_TYPE;
 
@@ -555,6 +557,8 @@ inline auto ToString(LX_MESSAGE_TYPE messageType)
         X(LxInitMessageProcessCreated)
         X(LxInitMessageNetworkAudit)
         X(LxInitMessageSystemAudit)
+        X(LxInitMessageAuditContainer)
+        X(LxInitMessageSecurityAuditConfig)
 
     default:
         return "<unexpected LX_MESSAGE_TYPE>";
@@ -1577,6 +1581,7 @@ struct LX_INIT_PROCESS_EXECUTED_DETAILS
     static inline auto Type = LxInitMessageProcessExecutedDetails;
     MESSAGE_HEADER Header;
     uint64_t TimestampNs;
+    uint64_t CgroupId;
     uint32_t Pid;
     uint32_t Tid;
     uint32_t Ppid;
@@ -1650,6 +1655,7 @@ struct LX_INIT_NETWORK_AUDIT
     LX_NETWORK_AUDIT_OPERATION Operation;
     uint32_t Fields;
     uint64_t TimestampNs;
+    uint64_t CgroupId;
     int64_t Result;
     uint32_t Pid;
     uint32_t Uid;
@@ -1704,6 +1710,7 @@ struct LX_INIT_SYSTEM_AUDIT
     LX_SYSTEM_AUDIT_OPERATION Operation;
     uint32_t Fields;
     uint64_t TimestampNs;
+    uint64_t CgroupId;
     int64_t Result;
     uint32_t Pid;
     uint32_t Tid;
@@ -1728,6 +1735,27 @@ struct LX_INIT_SYSTEM_AUDIT
     uint32_t NewUtsNamespace;
 
     PRETTY_PRINT(FIELD(Header));
+};
+
+struct LX_INIT_AUDIT_CONTAINER_INFO
+{
+    static inline auto Type = LxInitMessageAuditContainer;
+    MESSAGE_HEADER Header;
+    uint64_t CgroupId;
+    char ContainerId[65];
+
+    PRETTY_PRINT(FIELD(Header), FIELD(CgroupId));
+};
+
+struct LX_INIT_SECURITY_AUDIT_CONFIG
+{
+    using TResponse = RESULT_MESSAGE<int32_t>;
+    static inline auto Type = LxInitMessageSecurityAuditConfig;
+    MESSAGE_HEADER Header;
+    uint32_t Categories;
+    bool IncludeCommandLine;
+
+    PRETTY_PRINT(FIELD(Header), FIELD(Categories), FIELD(IncludeCommandLine));
 };
 
 inline bool ShouldAuditOutcome(bool allowSuccess, bool allowFailure, bool hasResult, int64_t result)

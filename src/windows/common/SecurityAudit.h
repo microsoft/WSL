@@ -59,18 +59,25 @@ std::wstring FormatEventField(const nlohmann::json& object, const char* name);
 std::wstring NormalizeEventMessage(std::wstring_view text);
 std::wstring FormatSyscallEventDisplay(std::string_view syscall, std::wstring_view text);
 
-uint32_t GetAuditEventPidNamespace(gsl::span<const gsl::byte> bytes);
+struct AuditEventContext
+{
+    uint32_t PidNamespace{};
+    uint64_t CgroupId{};
+};
+
+AuditEventContext GetAuditEventContext(gsl::span<const gsl::byte> bytes);
 
 class EventSource
 {
 public:
-    EventSource();
+    explicit EventSource(std::wstring wslcVmId = {});
     NON_COPYABLE(EventSource);
     NON_MOVABLE(EventSource);
 
     void Report(const EVENT_DESCRIPTOR& event, uint32_t pid, std::wstring description, const FormattedAuditEvent& formatted);
 
 private:
+    std::wstring m_wslcVmId;
     wil::unique_any<REGHANDLE, decltype(&EventUnregister), EventUnregister> m_provider;
 };
 

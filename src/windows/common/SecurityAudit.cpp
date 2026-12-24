@@ -9,6 +9,7 @@
 #include "registry.hpp"
 #include "stringshared.h"
 #include "wslpolicies.h"
+#include "wslutil.h"
 #include "wslsecurityaudit.h"
 // precomp.h already supplies winternl's STRING and UNICODE_STRING definitions.
 #pragma push_macro("_NTDEF_")
@@ -225,7 +226,7 @@ std::wstring FormatSyscallEventDisplay(std::string_view syscall, std::wstring_vi
         L"\n\n" + std::wstring(text));
 }
 
-EventSource::EventSource()
+EventSource::EventSource(std::wstring wslcVmId) : m_wslcVmId(std::move(wslcVmId))
 {
     THROW_IF_WIN32_ERROR(EventRegister(&WslSecurityAudit, nullptr, nullptr, &m_provider));
 }
@@ -235,8 +236,11 @@ void EventSource::Report(const EVENT_DESCRIPTOR& event, uint32_t pid, std::wstri
     // EventWrite also returns success when the provider has no enabled consumer.
     THROW_WIN32_IF(ERROR_INVALID_STATE, !EventEnabled(m_provider.get(), &event));
     const auto vmPid = pid != 0 ? std::to_wstring(pid) : L"";
-    const std::wstring wslcVmId;
-    const std::wstring* fields[] = {&vmPid, &description, &formatted.Details, &formatted.Display, &wslcVmId};
+    if (!m_wslcVmId.empty())
+    {
+        description += L"\r\n" + wsl::shared::Localization::MessageWslcAuditVmId(m_wslcVmId);
+    }
+    const std::wstring* fields[] = {&vmPid, &description, &formatted.Details, &formatted.Display, &m_wslcVmId};
     std::array<EVENT_DATA_DESCRIPTOR, ARRAYSIZE(fields)> values{};
     for (size_t index = 0; index < values.size(); ++index)
     {
@@ -246,43 +250,43 @@ void EventSource::Report(const EVENT_DESCRIPTOR& event, uint32_t pid, std::wstri
     THROW_IF_WIN32_ERROR(EventWrite(m_provider.get(), &event, static_cast<ULONG>(values.size()), values.data()));
 }
 
-uint32_t GetAuditEventPidNamespace(gsl::span<const gsl::byte> bytes)
+AuditEventContext GetAuditEventContext(gsl::span<const gsl::byte> bytes)
 {
     const auto* header = gslhelpers::try_get_struct<const MESSAGE_HEADER>(bytes);
     if (!header)
     {
-        return 0;
+        return {};
     }
     switch (header->MessageType)
     {
     case LxInitMessageProcessCreated:
         if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_PROCESS_CREATED>(bytes))
         {
-            return event->PidNamespace;
+            return {event->PidNamespace, event->CgroupId};
         }
         break;
     case LxInitMessageNetworkAudit:
         if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_NETWORK_AUDIT>(bytes))
         {
-            return event->PidNamespace;
+            return {event->PidNamespace, event->CgroupId};
         }
         break;
     case LxInitMessageSystemAudit:
         if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_SYSTEM_AUDIT>(bytes))
         {
-            return event->PidNamespace;
+            return {event->PidNamespace, event->CgroupId};
         }
         break;
     case LxInitMessageProcessExecutedDetails:
         if (const auto* event = gslhelpers::try_get_struct<const LX_INIT_PROCESS_EXECUTED_DETAILS>(bytes))
         {
-            return event->PidNamespace;
+            return {event->PidNamespace, event->CgroupId};
         }
         break;
     default:
         break;
     }
-    return 0;
+    return {};
 }
 
 void ReportEvent(
