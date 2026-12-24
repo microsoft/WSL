@@ -849,6 +849,7 @@ try
 
     std::string_view options(MountOptions);
     std::string_view subvolName;
+    bool foundSubvolume = false;
 
     size_t pos = 0;
     while (pos < options.size())
@@ -862,8 +863,16 @@ try
         std::string_view option = options.substr(pos, end - pos);
         if (option.starts_with("subvol="))
         {
-            subvolName = option.substr(7); // Skip "subvol="
-            break;
+            // Only a single top-level subvolume can be created on a fresh filesystem.
+            THROW_ERRNO_IF(EINVAL, foundSubvolume);
+            foundSubvolume = true;
+            subvolName = option.substr(7);
+            THROW_ERRNO_IF(EINVAL, subvolName.empty());
+            if (subvolName.front() == '/')
+            {
+                subvolName.remove_prefix(1);
+            }
+            THROW_ERRNO_IF(EINVAL, subvolName == "." || subvolName == ".." || subvolName.find('/') != std::string_view::npos);
         }
 
         pos = end + 1;
