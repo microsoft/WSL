@@ -86,6 +86,7 @@ _(ImageForce,       "force",                L"f",             Kind::Flag,       
 _(ImageId,          "image",                NO_ALIAS,         Kind::Positional, NoConversion, Localization::WSLCCLI_ImageIdArgDescription()) \
 _(ImportFile,       "file",                 NO_ALIAS,         Kind::Positional, NoConversion, Localization::WSLCCLI_ImportFileArgDescription()) \
 _(IidFile,          "iidfile",              NO_ALIAS,         Kind::Value,      NoConversion, Localization::WSLCCLI_IidFileArgDescription()) \
+_(Init,             "init",                 NO_ALIAS,         Kind::Flag,       NoConversion, Localization::WSLCCLI_InitArgDescription()) \
 _(Input,            "input",                L"i",             Kind::Value,      NoConversion, Localization::WSLCCLI_InputArgDescription()) \
 _(InspectFormat,    "format",               L"f",             Kind::Value,      JsonIndent,   Localization::WSLCCLI_InspectFormatArgDescription()) \
 _(Interactive,      "interactive",          L"i",             Kind::Flag,       NoConversion, Localization::WSLCCLI_InteractiveArgDescription()) \

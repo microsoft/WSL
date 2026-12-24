@@ -3457,6 +3457,9 @@ En la primera ejecución, crea el archivo con todas las configuraciones comentad
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Archivo o: para leer desde stdin</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Ejecutar un init dentro del contenedor que reenvía señales y gestiona procesos</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Proporciona la ruta de acceso al archivo de almacenamiento tar que contiene la imagen</value>
   </data>

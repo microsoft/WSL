@@ -79,6 +79,7 @@ static wsl::windows::common::RunningWSLCContainer CreateInternal(Terminal& termi
     auto containerFlags = WSLCContainerFlagsNone;
     WI_SetFlagIf(containerFlags, WSLCContainerFlagsRm, options.Remove);
     WI_SetFlagIf(containerFlags, WSLCContainerFlagsPublishAll, options.PublishAll);
+    WI_SetFlagIf(containerFlags, WSLCContainerFlagsInit, options.Init);
     WI_SetFlagIf(containerFlags, WSLCContainerFlagsGpu, options.Gpu);
 
     std::string networkMode = options.Networks.empty() ? std::string("bridge") : options.Networks.front().Name;

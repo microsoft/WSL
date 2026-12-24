@@ -3451,6 +3451,9 @@ Při prvním spuštění vytvoří soubor se všemi nastaveními okomentovanými
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Soubor nebo – pro čtení ze stdin</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Spusťte v kontejneru proces init, který předává signály a uklízí ukončené procesy</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Poskytuje cestu k archivnímu souboru tar obsahujícímu image</value>
   </data>

@@ -180,9 +180,8 @@ GnsEngine::GnsEngine(
     const StatusRoutine& statusRoutine,
     NetworkManager& manager,
     std::optional<int> dnsTunnelingFd,
-    const std::string& dnsTunnelingIpAddress,
-    bool wslc) :
-    m_wslc(wslc), channel(channel), notificationRoutine(notificationRoutine), statusRoutine(statusRoutine), manager(manager)
+    const std::string& dnsTunnelingIpAddress) :
+    channel(channel), notificationRoutine(notificationRoutine), statusRoutine(statusRoutine), manager(manager)
 {
     if (dnsTunnelingFd.has_value())
     {
@@ -502,11 +501,12 @@ void GnsEngine::ProcessLinkChange(Interface& interface, const wsl::shared::hns::
     {
         GNS_LOG_INFO("Setting MTU to {} on interfaceName {} ", link.NlMtu, interface.Name().c_str());
         interface.SetMtu(link.NlMtu);
-        if (m_wslc && interface.Name() == "eth0")
-        {
-            SetDockerDaemonMtu(link.NlMtu);
-            UpdateDockerBridgeMtu(link.NlMtu);
-        }
+
+        // Update Windows-side Docker daemon MTU
+        SetDockerDaemonMtu(link.NlMtu);
+
+        // Update Linux-side docker0 bridge and attached ports MTUs
+        UpdateDockerBridgeMtu(link.NlMtu);
     }
 
     if (link.Connected && link.Metric != 0)

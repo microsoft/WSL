@@ -283,7 +283,10 @@ class InstallerTests
 
     void WaitForMsiPackageInstall()
     {
-        auto pred = [this]() { THROW_HR_IF(E_FAIL, !IsMsiPackageInstalled()); };
+        auto pred = [this]() {
+            THROW_HR_IF(E_FAIL, !IsMsiPackageInstalled());
+            THROW_HR_IF(E_FAIL, IsMsixInstallerInstalled() && GetWslInstallerServiceState() == SERVICE_START_PENDING);
+        };
 
         try
         {
@@ -327,10 +330,13 @@ class InstallerTests
     {
         ValidateInstalledVersion(expectedVersion);
 
-        auto checkInstalled = []() {
+        const auto sharingViolationMessage =
+            wsl::windows::common::wslutil::GetSystemErrorString(HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION));
+        auto checkInstalled = [sharingViolationMessage]() {
             auto commandLine = LxssGenerateWslCommandLine(L"echo OK");
-            auto [output, _, exitCode] = LxsstuLaunchCommandAndCaptureOutputWithResult(commandLine.data());
-            if (exitCode != 0 && output.find(L"Wsl/ERROR_SHARING_VIOLATION") != std::wstring::npos)
+            auto [output, error, exitCode] = LxsstuLaunchCommandAndCaptureOutputWithResult(commandLine.data());
+            if (exitCode != 0 && (output.find(L"Wsl/ERROR_SHARING_VIOLATION") != std::wstring::npos ||
+                                  error.find(sharingViolationMessage) != std::wstring::npos))
             {
                 THROW_HR(HRESULT_FROM_WIN32(ERROR_RETRY));
             }
@@ -338,7 +344,8 @@ class InstallerTests
             return std::make_pair(exitCode, output);
         };
 
-        // When upgrading from MSIX, wsl.exe might not be available right away. Retry if we get Wsl/ERROR_SHARING_VIOLATION back.
+        // When upgrading from MSIX, wsl.exe might not be available right away. Retry on sharing violations from either
+        // the packaged WSL error or the inbox launcher.
         std::wstring output;
         int exitCode = -1;
         try
