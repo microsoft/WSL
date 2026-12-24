@@ -410,11 +410,21 @@ DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCall
     const auto record = m_records.emplace(
         m_records.end(), Record{.Id = id, .Location = location, .OwnerSid = std::move(sid), .OnRemoval = std::move(OnRemoval)});
     bool journaled = false;
-    auto rollback = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
+    auto rollback = wil::scope_exit([&] {
         if (journaled)
         {
             record->OnRemoval = {};
-            ReleaseReservation(*record, m_journal.get());
+            try
+            {
+                ReleaseReservation(*record, m_journal.get());
+            }
+            catch (...)
+            {
+                LOG_CAUGHT_EXCEPTION_MSG("Rolling back USB hub '%ls' port %u", location.HubInstanceId.c_str(), location.PortNumber);
+                record->Removed = true;
+                m_work.SetEvent();
+                return;
+            }
         }
         m_records.erase(record);
     });
