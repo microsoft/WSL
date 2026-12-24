@@ -441,16 +441,23 @@ void HandleMessageImpl(
     Transaction.SendResultMessage<uint32_t>(SocketAddress.svm_port);
 
     wil::unique_fd Socket{
-        UtilAcceptVsock(ListenSocket.get(), SocketAddress, SESSION_LEADER_ACCEPT_TIMEOUT_MS, Message.Fd != -1 ? SOCK_CLOEXEC : 0)};
+        UtilAcceptVsock(ListenSocket.get(), SocketAddress, SESSION_LEADER_ACCEPT_TIMEOUT_MS, Message.CloseOnExec ? SOCK_CLOEXEC : 0)};
+
     THROW_LAST_ERROR_IF(!Socket);
 
-    if (Message.Fd != -1)
+    ListenSocket.reset();
+
+    if (Message.Fd != -1 && Message.Fd != Socket.get())
     {
-        THROW_LAST_ERROR_IF(dup2(Socket.get(), Message.Fd) < 0);
+        THROW_LAST_ERROR_IF(dup3(Socket.get(), Message.Fd, Message.CloseOnExec ? O_CLOEXEC : 0) < 0);
     }
     else
     {
-        Transaction.SendResultMessage<int32_t>(Socket.get());
+        if (Message.Fd == -1)
+        {
+            Transaction.SendResultMessage<int32_t>(Socket.get());
+        }
+
         Socket.release();
     }
 }

@@ -816,10 +816,11 @@ std::tuple<int32_t, int32_t, wsl::shared::SocketChannel> WSLCVirtualMachine::For
         pid, ptyMaster, wsl::shared::SocketChannel{std::move(socket), std::to_string(pid), std::vector<HANDLE>(Channel.GetExitEvents())});
 }
 
-WSLCVirtualMachine::ConnectedSocket WSLCVirtualMachine::ConnectSocket(wsl::shared::SocketChannel& Channel, int32_t Fd)
+WSLCVirtualMachine::ConnectedSocket WSLCVirtualMachine::ConnectSocket(wsl::shared::SocketChannel& Channel, int32_t Fd, bool CloseOnExec)
 {
     WSLC_ACCEPT message{};
     message.Fd = Fd;
+    message.CloseOnExec = CloseOnExec;
 
     auto transaction = Channel.StartTransaction(m_initChannelTimeout);
     transaction.Send(message);
@@ -919,7 +920,7 @@ Microsoft::WRL::ComPtr<WSLCProcess> WSLCVirtualMachine::CreateLinuxProcessImpl(
                 tty = &e;
             }
 
-            sockets.emplace_back(ConnectSocket(childChannel, e.Fd));
+            sockets.emplace_back(ConnectSocket(childChannel, e.Fd, e.Type == WSLCFdTypeTty));
         }
     }
 

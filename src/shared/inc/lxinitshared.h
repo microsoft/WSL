@@ -1853,7 +1853,8 @@ struct WSLC_ACCEPT
 
     MESSAGE_HEADER Header;
     int32_t Fd = -1; // TODO: multiple at once
-    PRETTY_PRINT(FIELD(Header), FIELD(Fd));
+    bool CloseOnExec{};
+    PRETTY_PRINT(FIELD(Header), FIELD(Fd), FIELD(CloseOnExec));
 };
 
 struct WSLC_CONNECT

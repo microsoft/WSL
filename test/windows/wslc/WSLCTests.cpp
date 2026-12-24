@@ -315,17 +315,18 @@ class WSLCTests
         VERIFY_IS_TRUE(isSupported);
     }
 
-    static RunningWSLCProcess::ProcessResult RunCommand(IWSLCSession* session, const std::vector<std::string>& command, int timeout = 600000)
+    static RunningWSLCProcess::ProcessResult RunCommand(
+        IWSLCSession* session, const std::vector<std::string>& command, int timeout = 600000, WSLCProcessFlags flags = WSLCProcessFlagsNone)
     {
-        WSLCProcessLauncher process(command[0], command);
+        WSLCProcessLauncher process(command[0], command, {}, flags);
 
         return process.Launch(*session).WaitAndCaptureOutput(timeout);
     }
 
     static RunningWSLCProcess::ProcessResult ExpectCommandResult(
-        IWSLCSession* session, const std::vector<std::string>& command, int expectResult, int timeout = 600000)
+        IWSLCSession* session, const std::vector<std::string>& command, int expectResult, int timeout = 600000, WSLCProcessFlags flags = WSLCProcessFlagsNone)
     {
-        auto result = RunCommand(session, command, timeout);
+        auto result = RunCommand(session, command, timeout, flags);
 
         if (result.Code != expectResult)
         {
@@ -4518,14 +4519,32 @@ sys.exit(1 if queries else 0)
     // This test case validates that no file descriptors are leaked to user processes.
     WSLC_TEST_METHOD(Fd)
     {
-        auto result = ExpectCommandResult(
-            m_defaultSession.get(), {"/bin/sh", "-c", "echo /proc/self/fd/* && (readlink -v /proc/self/fd/* || true)"}, 0);
-
-        // Note: fd/0 is opened by readlink to read the actual content of /proc/self/fd.
-        if (!PathMatchSpecA(result.Output[1].c_str(), "/proc/self/fd/0 /proc/self/fd/1 /proc/self/fd/2\nsocket:*\nsocket:*"))
+        const std::vector<std::string> command{"/bin/sh", "-c", "echo /proc/self/fd/* && (readlink -v /proc/self/fd/* || true)"};
         {
-            LogInfo("Found additional fds: %hs", result.Output[1].c_str());
-            VERIFY_FAIL();
+
+            auto result = ExpectCommandResult(m_defaultSession.get(), command, 0);
+
+            // Note: fd/0 is opened by readlink to read the actual content of /proc/self/fd.
+            if (!PathMatchSpecA(result.Output[1].c_str(), "/proc/self/fd/0 /proc/self/fd/1 /proc/self/fd/2\nsocket:*\nsocket:*"))
+            {
+                LogInfo("Found additional fds: %hs", result.Output[1].c_str());
+                VERIFY_FAIL();
+            }
+        }
+
+        {
+
+            auto result = ExpectCommandResult(m_defaultSession.get(), command, 0, 60 * 1000, WSLCProcessFlagsTty);
+
+            // With all three standard descriptors connected to the PTY, the shell opens fd 3 to expand the glob.
+            const auto& output = result.Output.at(WSLCFDTty);
+            if (!PathMatchSpecA(
+                    output.c_str(),
+                    "/proc/self/fd/0 /proc/self/fd/1 /proc/self/fd/2 /proc/self/fd/3\r\n/dev/pts/*\r\n/dev/pts/*\r\n/dev/pts/*"))
+            {
+                LogInfo("Found additional fds: %hs", output.c_str());
+                VERIFY_FAIL();
+            }
         }
     }
 
