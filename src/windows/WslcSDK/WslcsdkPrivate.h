@@ -158,7 +158,10 @@ struct WslcContainerImpl
     // Aliases container when the runtime implements IWSLCCompatContainer2.
     IWSLCCompatContainer2* container2 = nullptr;
     WslcContainerProcessIOCallbackOptions ioCallbackOptions{};
-    std::atomic<std::shared_ptr<IOCallback>> ioCallbacks;
+    wil::srwlock ioCallbacksLock;
+    // The init process IO callbacks of each start; the last one belongs to the current start. Callbacks of previous starts
+    // are kept until they finish, since the container can be restarted from one of them and release waits for all of them.
+    _Guarded_by_(ioCallbacksLock) std::vector<std::shared_ptr<IOCallback>> ioCallbacks;
 };
 
 WslcContainerImpl* GetInternalType(WslcContainer handle);
@@ -166,9 +169,8 @@ WslcContainerImpl* GetInternalType(WslcContainer handle);
 struct WslcProcessImpl
 {
     wil::com_ptr<IWSLCCompatProcess> process;
+    // Null for handles returned by WslcGetContainerInitProcess, whose IO callbacks belong to the container.
     std::shared_ptr<IOCallback> ioCallbacks;
-    // False when ioCallbacks belongs to the container, as for handles returned by WslcGetContainerInitProcess.
-    bool ownsIOCallbacks = false;
 };
 
 WslcProcessImpl* GetInternalType(WslcProcess handle);

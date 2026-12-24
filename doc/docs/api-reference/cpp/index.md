@@ -19,9 +19,9 @@ For deterministic shutdown:
 3. Release all SDK objects, streams, event revokers, and activation factory references.
 4. If loading the SDK DLL explicitly, retain your loader reference while checking its [`DllCanUnloadNow`](https://learn.microsoft.com/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow) export. Wait for `S_OK` before calling `FreeLibrary()`.
 
-A `Process` returned by `Container::InitProcess()` shares container-owned IO callbacks. Closing that process handle does not guarantee callback rundown; call the owning `Container::Close()` before releasing init-process callback state.
+A `Process` returned by `Container::InitProcess()` uses container-owned IO callbacks. Closing that process handle does not wait for callback rundown and is allowed from those callbacks; call the owning `Container::Close()` before releasing init-process callback state. `Container::Close()` waits for the init-process callbacks of every container start.
 
-Calling `Close()` from the object's own IO callback fails and leaves the object open. Arrange for another thread to close it after the callback returns.
+Calling `Close()` from an IO callback that it waits for fails and leaves the object open. Arrange for another thread to close it after the callback returns.
 
 Releasing the last object reference inside an IO callback defers cleanup until the callback can return. The SDK retains a temporary DLL loader reference while that cleanup runs. `DllCanUnloadNow` reports `S_FALSE` during deferred cleanup, including COM apartment teardown. Do not wait for unload readiness inside the callback that cleanup is waiting for.
 
