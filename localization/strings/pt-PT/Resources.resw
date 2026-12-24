@@ -376,239 +376,239 @@ Exemplo: wslpath 'c:\\users'</value>
 "}Command line arguments and file names should not be translated</comment>
   </data>
   <data name="MessageWslconfigUsage" xml:space="preserve">
-    <value>Executa operações administrativas no Subsistema Windows para Linux
+    <value>Performs administrative operations on Windows Subsystem for Linux
 
-Utilização:
+Usage:
     /l, /list [Option]
-        Lista as distribuições registadas.
-        /all - Opcionalmente lista todas as distribuições, incluindo distribuições que
-               estão atualmente a ser instaladas ou desinstaladas.
+        Lists registered distributions.
+        /all - Optionally list all distributions, including distributions that
+               are currently being installed or uninstalled.
 
-        /running - Lista apenas as distribuições que estão atualmente em execução.
+        /running - List only distributions that are currently running.
 
     /s, /setdefault &lt;DistributionName&gt;
-        Define a distribuição como predefinição.
+        Sets the distribution as the default.
 
     /t, /terminate &lt;DistributionName&gt;
-        Termina a distribuição especificada.
+        Stops the distribution.
 
     /u, /unregister &lt;DistributionName&gt;
-        Anula o registo da distribuição e elimina o sistema de ficheiros raiz.</value>
+        Removes the distribution and permanently deletes all of its files.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
-    <value>Copyright (c) Microsoft Corporation. Todos os direitos reservados.
-Para obter informações de privacidade sobre este produto, visite https://aka.ms/privacy.
+    <value>Copyright (c) Microsoft Corporation. All rights reserved.
+For privacy information about this product please visit https://aka.ms/privacy.
 
-Utilização: wsl.exe [Argument] [Options...] [CommandLine]
+Usage: wsl.exe [Argument] [Options...] [CommandLine]
 
-Argumentos para executar binários do Linux:
+Arguments for running Linux binaries:
 
-    Se não for fornecida nenhuma linha de comandos, o wsl.exe iniciará a shell predefinida.
+    If no command line is provided, wsl.exe launches the default shell.
 
     --exec, -e &lt;CommandLine&gt;
-        Executar o comando especificado sem utilizar a shell predefinida do Linux.
+        Execute the specified command without using the default Linux shell.
 
     --shell-type &lt;standard|login|none&gt;
-        Executar o comando especificado com o tipo de shell fornecido.
+        Execute the specified command with the provided shell type.
 
     --
-        Passar a linha de comandos restante tal como está.
+        Pass the remaining command line as-is.
 
-Opções:
-    --cd &lt;Diretório&gt;
-        Define o diretório especificado como o diretório de trabalho atual.
-        Se ~ for utilizado, será utilizado o caminho raiz do utilizador do Linux. Se o caminho começar
-        por um caráter /, será interpretado como caminho absoluto do Linux.
-        Caso contrário, o valor tem de ser um caminho absoluto do Windows.
+Options:
+    --cd &lt;Directory&gt;
+        Sets the specified directory as the current working directory.
+        If ~ is used the Linux user's home path will be used. If the path begins
+        with a / character, it will be interpreted as an absolute Linux path.
+        Otherwise, the value must be an absolute Windows path.
 
     --distribution, -d &lt;DistroName&gt;
-        Executar a distribuição especificada.
+        Run the specified distribution.
 
     --distribution-id &lt;DistroGuid&gt;
-        Executar o ID da distribuição especificada.
+        Run the specified distribution ID.
 
     --user, -u &lt;UserName&gt;
-        Executar como o utilizador especificado.
+        Run as the specified user.
 
     --system
-        Inicia uma shell para a distribuição do sistema.
+        Launches a shell for the system distribution.
 
-Argumentos para gerir o Subsistema Windows para Linux:
+Arguments for managing Windows Subsystem for Linux:
 
     --help
-        Apresentar informações de utilização.
+        Display usage information.
 
     --debug-shell
-        Abrir uma shell de depuração do WSL2 para fins de diagnóstico.
+        Open a WSL2 debug shell for diagnostics purposes.
 
     --install [Distro] [Options...]
-        Instalar uma distribuição do Subsistema Windows para Linux.
-        Para uma lista de distribuições válidas, utilize 'wsl.exe --list --online'.
+        Install a Windows Subsystem for Linux distribution.
+        For a list of valid distributions, use 'wsl.exe --list --online'.
 
-        Opções:
+        Options:
             --enable-wsl1
-                Ativar o suporte WSL1.
+                Enable WSL1 support.
 
             --fixed-vhd
-                Crie um disco de tamanho fixo para armazenar a distribuição.
+                Create a fixed-size disk to store the distribution.
 
             --from-file &lt;Path&gt;
-                Instalar uma distribuição a partir de um ficheiro local.
+                Install a distribution from a local file.
 
             --legacy
-                Utilizar o manifesto de distribuição legado.
+                Use the legacy distribution manifest.
 
             --location &lt;Location&gt;
-                Definir o caminho de instalação para a distribuição.
+                Set the install path for the distribution.
 
-            --name &lt;Nome&gt;
-                Definir o nome da distribuição.
+            --name &lt;Name&gt;
+                Set the name of the distribution.
 
             --no-distribution
-                Instala apenas os componentes opcionais necessários. Não instala uma distribuição.
+                Only install the required optional components, does not install a distribution.
 
             --no-launch, -n
-                Não inicia a distribuição após a instalação.
+                Do not launch the distribution after install.
 
-            --version &lt;Versão&gt;
-                Especifica a versão a utilizar para a nova distribuição.
+            --version &lt;Version&gt;
+                Specifies the version to use for the new distribution.
 
             --vhd-size &lt;MemoryString&gt;
-                Especifica o tamanho do disco para armazenar a distribuição.
+                Specifies the size of the disk to store the distribution.
 
             --web-download
-                Transfere a distribuição da Internet em vez de transferir da Microsoft Store.
+                Download the distribution from the internet instead of the Microsoft Store.
 
     --manage &lt;Distro&gt; &lt;Options...&gt;
-        Altera as opções específicas da distribuição.
+        Changes distro specific options.
 
-        Opções:
+        Options:
             --move &lt;Location&gt;
-                Mover a distribuição para uma nova localização.
+                Move the distribution to a new location.
 
             --set-sparse, -s &lt;true|false&gt;
-                Definir o VHD da distribuição como esparso, permitindo que o espaço em disco seja recuperado automaticamente.
+                Set the VHD of distro to be sparse, allowing disk space to be automatically reclaimed.
 
             --set-default-user &lt;Username&gt;
-                Definir o utilizador predefinido da distribuição.
+                Set the default user of the distribution.
 
             --resize &lt;MemoryString&gt;
-                Redimensionar o disco da distribuição para o tamanho especificado.
+                Resize the disk of the distribution to the specified size.
 
             --compact
-                Compactar o ficheiro VHDX de uma distribuição WSL 2.
+                Compact the VHDX file of a WSL 2 distribution.
 
-    --mount &lt;Disco&gt;
-        Liga e monta um disco físico ou virtual em todas as distribuições do WSL 2.
+    --mount &lt;Disk&gt;
+        Attaches and mounts a physical or virtual disk in all WSL 2 distributions.
 
-        Opções:
+        Options:
             --vhd
-                Especifica que &lt;Disk&gt; se refere a um disco rígido virtual.
+                Specifies that &lt;Disk&gt; refers to a virtual hard disk.
 
             --bare
-                Liga o disco ao WSL 2, mas sem o montar.
+                Attach the disk to WSL2, but don't mount it.
 
-            --name &lt;Nome&gt;
-                Monta o disco com um nome personalizado para o ponto de montagem.
+            --name &lt;Name&gt;
+                Mount the disk using a custom name for the mountpoint.
 
             --type &lt;Type&gt;
-                O sistema de ficheiros a utilizar ao montar um disco. Se não for especificado, é predefinido como ext4.
+                Filesystem to use when mounting a disk, if not specified defaults to ext4.
 
             --options &lt;Options&gt;
-                Opções de montagem adicionais.
+                Additional mount options.
 
-            --partition &lt;Índice&gt;
-                Índice da partição a montar. Se não for especificado, é predefinido para todo o disco.
+            --partition &lt;Index&gt;
+                Index of the partition to mount, if not specified defaults to the whole disk.
 
-    --set-default-version &lt;Versão&gt;
-        Altera a versão de instalação predefinida para novas distribuições.
+    --set-default-version &lt;Version&gt;
+        Changes the default install version for new distributions.
 
     --shutdown
-        Termina imediatamente todas as distribuições em execução e o WSL 2
-        máquina virtual utilitária leve.
+        Immediately terminates all running distributions and the WSL 2
+        lightweight utility virtual machine.
 
-        Opções:
+        Options:
             --force
-                Terminar a máquina virtual WSL 2 mesmo que esteja a decorrer uma operação. Pode causar perda de dados.
+                Terminate the WSL 2 virtual machine even if an operation is in progress. Can cause data loss.
 
     --status
-        Mostrar o estado do Subsistema Windows para Linux.
+        Show the status of Windows Subsystem for Linux.
 
-    --unmount [Disco]
-        Desmonta e desliga um disco de todas as distribuições do WSL2.
-        Desmonta e desliga todos os discos se for chamado sem argumento.
+    --unmount [Disk]
+        Unmounts and detaches a disk from all WSL2 distributions.
+        Unmounts and detaches all disks if called without argument.
 
     --uninstall
-        Desinstala o pacote do Subsistema Windows para Linux a partir deste computador.
+        Uninstalls the Windows Subsystem for Linux package from this machine.
 
     --update
-        Atualizar o pacote do Subsistema Windows para Linux.
+        Update the Windows Subsystem for Linux package.
 
-        Opções:
+        Options:
             --pre-release
-                Transferir uma versão de pré-lançamento, se estiver disponível.
+                Download a pre-release version if available.
 
     --version, -v
-        Apresentar informações da versão.
+        Display version information.
 
-Argumentos para gerir distribuições no Subsistema Windows para Linux:
+Arguments for managing distributions in Windows Subsystem for Linux:
 
     --export &lt;Distro&gt; &lt;FileName&gt; [Options]
-        Exporta a distribuição para um ficheiro tar.
-        O nome de ficheiro pode ser - para stdout.
+        Exports the distribution to a tar file.
+        The filename can be - for stdout.
 
-        Opções:
+        Options:
             --format &lt;Format&gt;
-                Especifica o formato de exportação. Valores suportados: tar, tar.gz, tar.xz, vhd.
+                Specifies the export format. Supported values: tar, tar.gz, tar.xz, vhd.
 
-    --import &lt;Distribuição&gt; &lt;LocalizaçãoDaInstalação&gt; &lt;NomeDeFicheiro&gt; [Opções]
-        Importa o ficheiro tar especificado como nova distribuição.
-        O nome de ficheiro pode ser - para stdin.
+    --import &lt;Distro&gt; &lt;InstallLocation&gt; &lt;FileName&gt; [Options]
+        Imports the specified tar file as a new distribution.
+        The filename can be - for stdin.
 
-        Opções:
-            --version &lt;Versão&gt;
-                Especifica a versão a utilizar para a nova distribuição.
+        Options:
+            --version &lt;Version&gt;
+                Specifies the version to use for the new distribution.
 
             --vhd
-                Especifica que o ficheiro fornecido é um ficheiro .vhd ou .vhdx, não um ficheiro tar.
-                Esta operação faz uma cópia do ficheiro VHD na localização de instalação especificada.
+                Specifies that the provided file is a .vhd or .vhdx file, not a tar file.
+                This operation makes a copy of the VHD file at the specified install location.
 
-    --import-in-place &lt;Distribuição&gt; &lt;NomeDeFicheiro&gt;
-        Importa o ficheiro VHD especificado como uma nova distribuição.
-        Este disco rígido virtual tem de ser formatado com o tipo de sistema de ficheiros ext4.
+    --import-in-place &lt;Distro&gt; &lt;FileName&gt;
+        Imports the specified VHD file as a new distribution.
+        This virtual hard disk must be formatted with the ext4 filesystem type.
 
-    --list, -l [Opções]
-        Lista as distribuições.
+    --list, -l [Options]
+        Lists distributions.
 
-        Opções:
+        Options:
             --all
-                Listar todas as distribuições, incluindo as distribuições que estão
-                atualmente a ser instaladas ou desinstaladas.
+                List all distributions, including distributions that are
+                currently being installed or uninstalled.
 
             --running
-                Listar apenas as distribuições que estão atualmente em execução.
+                List only distributions that are currently running.
 
             --quiet, -q
-                Mostrar apenas os nomes das distribuições.
+                Only show distribution names.
 
             --verbose, -v
-                Mostrar nformações detalhadas sobre todas as distribuições.
+                Show detailed information about all distributions.
 
             --online, -o
-                Mostra uma lista de distribuições disponíveis para instalação com 'wsl.exe --install'.
+                Displays a list of available distributions for install with 'wsl.exe --install'.
 
-    --set-default, -s &lt;Distribuição&gt;
-        Define a distribuição como predefinição.
+    --set-default, -s &lt;Distro&gt;
+        Sets the distribution as the default.
 
-    --set-version &lt;Distribuição&gt; &lt;Versão&gt;
-        Altera a versão da distribuição especificada.
+    --set-version &lt;Distro&gt; &lt;Version&gt;
+        Changes the version of the specified distribution.
 
-    --terminate, -t &lt;Distribuição&gt;
-        Termina a distribuição especificada.
+    --terminate, -t &lt;Distro&gt;
+        Stops the specified distribution.
 
-    --unregister &lt;Distribuição&gt;
-        Anula o registo da distribuição e elimina o sistema de ficheiros raiz.</value>
+    --unregister &lt;Distro&gt;
+        Removes the distribution and permanently deletes all of its files.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell

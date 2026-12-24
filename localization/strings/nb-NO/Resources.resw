@@ -377,239 +377,239 @@ Eksempel: wslpath c:\\users</value>
 "}Command line arguments and file names should not be translated</comment>
   </data>
   <data name="MessageWslconfigUsage" xml:space="preserve">
-    <value>Utfører administrative operasjoner på Windows-undersystem for Linux
+    <value>Performs administrative operations on Windows Subsystem for Linux
 
-Bruk:
-    /l, /list [Alternativ]
-        Lister opp registrerte distribusjoner.
-        /all – Du kan også liste opp alle distribusjoner, inkludert distribusjoner som
-               for øyeblikket installeres eller avinstalleres.
+Usage:
+    /l, /list [Option]
+        Lists registered distributions.
+        /all - Optionally list all distributions, including distributions that
+               are currently being installed or uninstalled.
 
-        /running – Lister bare opp distribusjoner som kjører for øyeblikket.
+        /running - List only distributions that are currently running.
 
     /s, /setdefault &lt;DistributionName&gt;
-        Setter distribusjonen som standard.
+        Sets the distribution as the default.
 
     /t, /terminate &lt;DistributionName&gt;
-        Avslutter distribusjonen.
+        Stops the distribution.
 
     /u, /unregister &lt;DistributionName&gt;
-        Avregistrerer distribusjonen og sletter rotfilsystemet.</value>
+        Removes the distribution and permanently deletes all of its files.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
-    <value>Copyright (C) Microsoft Corporation. Med enerett.
-Hvis du vil ha informasjon om personvern vedrørende dette produktet, kan du gå til https://aka.ms/privacy.
+    <value>Copyright (c) Microsoft Corporation. All rights reserved.
+For privacy information about this product please visit https://aka.ms/privacy.
 
-Bruk: wsl.exe [argument] [alternativer...] [kommandolinje]
+Usage: wsl.exe [Argument] [Options...] [CommandLine]
 
-Argumenter for å kjøre Linux-binærfiler:
+Arguments for running Linux binaries:
 
-    Hvis ingen kommandolinje er angitt, starter wsl.exe standardgrensesnittet.
+    If no command line is provided, wsl.exe launches the default shell.
 
     --exec, -e &lt;CommandLine&gt;
-        Kjør den angitte kommandoen uten å bruke standard Linux-grensesnitt.
+        Execute the specified command without using the default Linux shell.
 
     --shell-type &lt;standard|login|none&gt;
-        Kjør den spesifiserte kommandoen med den angitte grensesnittypen.
+        Execute the specified command with the provided shell type.
 
     --
-        Send den gjenstående kommandolinjen slik den er.
+        Pass the remaining command line as-is.
 
-Alternativer:
-    --cd &lt;katalog&gt;
-        Angir den spesifiserte katalogen som gjeldende arbeidskatalog.
-        Hvis ~ brukes, brukes Linux-brukerens startbane. Hvis banen starter
-        med et /-tegn, blir den tolket som en absolutt Linux-bane.
-        Hvis ikke må verdien være en absolutt Windows-bane.
+Options:
+    --cd &lt;Directory&gt;
+        Sets the specified directory as the current working directory.
+        If ~ is used the Linux user's home path will be used. If the path begins
+        with a / character, it will be interpreted as an absolute Linux path.
+        Otherwise, the value must be an absolute Windows path.
 
-    --distribution, -d &lt;distronavn&gt;
-        Kjør den spesifiserte distribusjonen.
+    --distribution, -d &lt;DistroName&gt;
+        Run the specified distribution.
 
-    --distribution-id &lt;distroguid&gt;
-        Kjør den spesifiserte distribusjon-ID-en.
+    --distribution-id &lt;DistroGuid&gt;
+        Run the specified distribution ID.
 
-    --user, -u &lt;brukernavn&gt;
-        Kjør som den spesifiserte brukeren.
+    --user, -u &lt;UserName&gt;
+        Run as the specified user.
 
     --system
-        Starter et grensesnitt for systemdistribusjonen.
+        Launches a shell for the system distribution.
 
-Argumenter for å behandle Windows-undersystemet for Linux:
+Arguments for managing Windows Subsystem for Linux:
 
     --help
-        Vis informasjon om bruk.
+        Display usage information.
 
     --debug-shell
-        Åpne et WSL 2-feilsøkingsgrensesnitt for diagnoseformål.
+        Open a WSL2 debug shell for diagnostics purposes.
 
     --install [Distro] [Options...]
-        Installer en distribusjon av typen Windows-undersystem for Linux.
-        Hvis du vil ha en liste over gyldige distribusjoner, kan du bruke 'wsl.exe --list --online'.
+        Install a Windows Subsystem for Linux distribution.
+        For a list of valid distributions, use 'wsl.exe --list --online'.
 
-        Alternativer:
+        Options:
             --enable-wsl1
-                Aktiver WSL1-støtte.
+                Enable WSL1 support.
 
             --fixed-vhd
-                Opprett en disk med fast størrelse for lagring av distribusjonen.
+                Create a fixed-size disk to store the distribution.
 
-            --from-file &lt;bane&gt;
-                Installer en distribusjon fra en lokal fil.
+            --from-file &lt;Path&gt;
+                Install a distribution from a local file.
 
             --legacy
-                Bruk det eldre distribusjonsmanifestet.
+                Use the legacy distribution manifest.
 
-            --location &lt;plassering&gt;
-                Angi installasjonsbanen for distribusjonen.
+            --location &lt;Location&gt;
+                Set the install path for the distribution.
 
-            --name &lt;navn&gt;
-                Angi navnet på distribusjonen.
+            --name &lt;Name&gt;
+                Set the name of the distribution.
 
             --no-distribution
-                Installerer bare de nødvendige valgfrie komponentene. Installerer ikke en distribusjon.
+                Only install the required optional components, does not install a distribution.
 
             --no-launch, -n
-                Ikke start distribusjonen etter installasjon.
+                Do not launch the distribution after install.
 
-            --version &lt;versjon&gt;
-                Angir hvilken versjon som skal brukes for den nye distribusjonen.
+            --version &lt;Version&gt;
+                Specifies the version to use for the new distribution.
 
-            --vhd-size &lt;minnestreng&gt;
-                Angir størrelsen på disken for å lagre distribusjonen.
+            --vhd-size &lt;MemoryString&gt;
+                Specifies the size of the disk to store the distribution.
 
             --web-download
-                Laster ned distribusjonen fra Internett i stedet for fra Microsoft Store.
+                Download the distribution from the internet instead of the Microsoft Store.
 
-    --manage &lt;distribusjon&gt; &lt;alternativer ...&gt;
-        Endrer bestemte alternativer for distribusjonen.
+    --manage &lt;Distro&gt; &lt;Options...&gt;
+        Changes distro specific options.
 
-        Alternativer:
-            --move &lt;plassering&gt;
-                Flytt distribusjonen til en ny plassering.
+        Options:
+            --move &lt;Location&gt;
+                Move the distribution to a new location.
 
             --set-sparse, -s &lt;true|false&gt;
-                Angi at VHD-filen for distribusjonen skal være glissen, slik at diskplass kan tilbakeføres automatisk.
+                Set the VHD of distro to be sparse, allowing disk space to be automatically reclaimed.
 
-            --set-default-user &lt;brukernavn&gt;
-                Angi standardbruker for distribusjonen.
+            --set-default-user &lt;Username&gt;
+                Set the default user of the distribution.
 
-            --resize &lt;minnestreng&gt;
-                Endre størrelsen på disken for distribusjonen til den angitte størrelsen.
+            --resize &lt;MemoryString&gt;
+                Resize the disk of the distribution to the specified size.
 
             --compact
-                Komprimer VHDX-filen for en WSL 2-distribusjon.
+                Compact the VHDX file of a WSL 2 distribution.
 
-    --mount &lt;disk&gt;
-        Kobler til og monterer en fysisk eller virtuell disk på alle WSL 2-distribusjoner.
+    --mount &lt;Disk&gt;
+        Attaches and mounts a physical or virtual disk in all WSL 2 distributions.
 
-        Alternativer:
+        Options:
             --vhd
-                Angir at &lt;disk&gt; refererer til en virtuell harddisk.
+                Specifies that &lt;Disk&gt; refers to a virtual hard disk.
 
             --bare
-                Koble disken til WSL2, men ikke monter den.
+                Attach the disk to WSL2, but don't mount it.
 
-            --name &lt;navn&gt;
-                Monter disken ved å bruke et egendefinert navn for monteringspunktet.
+            --name &lt;Name&gt;
+                Mount the disk using a custom name for the mountpoint.
 
-            --type &lt;type&gt;
-                Filsystemet som skal brukes ved montering av en disk. Hvis det ikke angis, brukes ext4 som standard.
+            --type &lt;Type&gt;
+                Filesystem to use when mounting a disk, if not specified defaults to ext4.
 
-            --options &lt;alternativer&gt;
-                Flere monteringsalternativer.
+            --options &lt;Options&gt;
+                Additional mount options.
 
-            --partition &lt;indeks&gt;
-                Indeksen for partisjonen som skal monteres. Hvis den ikke angis, brukes hele disken som standard.
+            --partition &lt;Index&gt;
+                Index of the partition to mount, if not specified defaults to the whole disk.
 
-    --set-default-version &lt;versjon&gt;
-        Endrer standard installeringsversjon for nye distribusjoner.
+    --set-default-version &lt;Version&gt;
+        Changes the default install version for new distributions.
 
     --shutdown
-        Avslutter umiddelbart alle kjørende distribusjoner og WSL 2
-        virtuell maskin for lette verktøy.
+        Immediately terminates all running distributions and the WSL 2
+        lightweight utility virtual machine.
 
-        Alternativer:
+        Options:
             --force
-                Avslutt den virtuelle WSL 2-maskinen selv om en operasjon pågår. Kan føre til tap av data.
+                Terminate the WSL 2 virtual machine even if an operation is in progress. Can cause data loss.
 
     --status
-        Vis statusen til Windows-undersystem for Linux.
+        Show the status of Windows Subsystem for Linux.
 
-    --unmount [disk]
-        Avmonterer og kobler fra en disk fra alle WSL2-distribusjoner.
-        Avmonterer og kobler fra alle disker hvis det kalles uten argument.
+    --unmount [Disk]
+        Unmounts and detaches a disk from all WSL2 distributions.
+        Unmounts and detaches all disks if called without argument.
 
     --uninstall
-        Avinstallerer pakken for Windows-undersystemet for Linux fra denne maskinen.
+        Uninstalls the Windows Subsystem for Linux package from this machine.
 
     --update
-        Oppdaterer pakken med Windows-undersystemet for Linux.
+        Update the Windows Subsystem for Linux package.
 
-        Alternativer:
+        Options:
             --pre-release
-                Last ned en forhåndsversjon hvis det er tilgjengelig.
+                Download a pre-release version if available.
 
     --version, -v
-        Viser versjonsinformasjon.
+        Display version information.
 
-Argumenter for behandling av distribusjoner i Windows-undersystem for Linux:
+Arguments for managing distributions in Windows Subsystem for Linux:
 
-    --export &lt;distribusjon&gt; &lt;filnavn&gt; [alternativer]
-        Eksporterer distribusjonen til en TAR-fil.
-        Filnavnet kan være - for standard utdata.
+    --export &lt;Distro&gt; &lt;FileName&gt; [Options]
+        Exports the distribution to a tar file.
+        The filename can be - for stdout.
 
-        Alternativer:
-            --format &lt;format&gt;
-                Angir eksportformatet. Støttede verdier: tar, tar.gz, tar.xz, vhd.
+        Options:
+            --format &lt;Format&gt;
+                Specifies the export format. Supported values: tar, tar.gz, tar.xz, vhd.
 
-    --import &lt;distribusjon&gt; &lt;installasjonsplassering&gt; &lt;filnavn&gt; [alternativer]
-        Importerer den angitte TAR-filen som en ny distribusjon.
-        Filnavnet kan være - for standard inndata.
+    --import &lt;Distro&gt; &lt;InstallLocation&gt; &lt;FileName&gt; [Options]
+        Imports the specified tar file as a new distribution.
+        The filename can be - for stdin.
 
-        Alternativer:
-            --version &lt;versjon&gt;
-                Angir hvilken versjon som skal brukes for den nye distribusjonen.
+        Options:
+            --version &lt;Version&gt;
+                Specifies the version to use for the new distribution.
 
             --vhd
-                Angir at den angitte filen er en VHD- eller VHDX-fil, ikke en TAR-fil.
-                Denne operasjonen lager en kopi av VHD-filen på den angitte installasjonsplasseringen.
+                Specifies that the provided file is a .vhd or .vhdx file, not a tar file.
+                This operation makes a copy of the VHD file at the specified install location.
 
-    --import-in-place &lt;distribusjon&gt; &lt;filnavn&gt;
-        Importerer den angitte VHD-filen som en ny distribusjon.
-        Denne virtuelle harddisken må være formatert med filsystemtypen ext4.
+    --import-in-place &lt;Distro&gt; &lt;FileName&gt;
+        Imports the specified VHD file as a new distribution.
+        This virtual hard disk must be formatted with the ext4 filesystem type.
 
-    --list, -l [alternativer]
-        Viser en liste over distribusjoner.
+    --list, -l [Options]
+        Lists distributions.
 
-        Alternativer:
+        Options:
             --all
-                Viser en liste over alle distribusjoner, inkludert distribusjoner som
-                installeres eller avinstalleres for øyeblikket.
+                List all distributions, including distributions that are
+                currently being installed or uninstalled.
 
             --running
-                Viser en liste over bare distribusjoner som kjører.
+                List only distributions that are currently running.
 
             --quiet, -q
-                Vis bare distribusjonsnavn.
+                Only show distribution names.
 
             --verbose, -v
-                Vis detaljert informasjon om alle distribusjoner.
+                Show detailed information about all distributions.
 
             --online, -o
-                Viser en liste over distribusjoner som kan installeres med 'wsl.exe --install'.
+                Displays a list of available distributions for install with 'wsl.exe --install'.
 
-    --set-default, -s &lt;distribusjon&gt;
-        Angir distribusjonen som standard.
+    --set-default, -s &lt;Distro&gt;
+        Sets the distribution as the default.
 
-    --set-version &lt;distribusjon&gt; &lt;versjon&gt;
-        Endrer versjonen av den angitte distribusjonen.
+    --set-version &lt;Distro&gt; &lt;Version&gt;
+        Changes the version of the specified distribution.
 
-    --terminate, -t &lt;distribusjon&gt;
-        Avslutter den angitte distribusjonen.
+    --terminate, -t &lt;Distro&gt;
+        Stops the specified distribution.
 
-    --unregister &lt;distribusjon&gt;
-        Avregistrerer distribusjonen og sletter rotfilsystemet.</value>
+    --unregister &lt;Distro&gt;
+        Removes the distribution and permanently deletes all of its files.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell

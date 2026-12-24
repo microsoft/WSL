@@ -383,239 +383,239 @@
 "}Command line arguments and file names should not be translated</comment>
   </data>
   <data name="MessageWslconfigUsage" xml:space="preserve">
-    <value>在 Windows 子系統 Linux 版上執行系統管理作業
+    <value>Performs administrative operations on Windows Subsystem for Linux
 
-使用情況:
+Usage:
     /l, /list [Option]
-        列出已註冊的發行版本。
-        /all - 選擇性地列出所有發行版本，包括
-               目前正在安裝或卸載的發行版本。
+        Lists registered distributions.
+        /all - Optionally list all distributions, including distributions that
+               are currently being installed or uninstalled.
 
-        /running - 只列出目前正在執行的發行版本。
+        /running - List only distributions that are currently running.
 
     /s, /setdefault &lt;DistributionName&gt;
-        將發行版本設定為預設值。
+        Sets the distribution as the default.
 
     /t, /terminate &lt;DistributionName&gt;
-        終止發行版本。
+        Stops the distribution.
 
     /u, /unregister &lt;DistributionName&gt;
-        取消註冊發行版本並刪除根檔案系統。</value>
+        Removes the distribution and permanently deletes all of its files.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
-    <value>Copyright (c) Microsoft Corporation. 著作權所有，並保留一切權利。
-如需有關此產品的隱私權資訊，請造訪 https://aka.ms/privacy。
+    <value>Copyright (c) Microsoft Corporation. All rights reserved.
+For privacy information about this product please visit https://aka.ms/privacy.
 
-使用方式: wsl.exe [Argument] [Options...] [CommandLine]
+Usage: wsl.exe [Argument] [Options...] [CommandLine]
 
-用於執行 Linux 二進位檔的引數:
+Arguments for running Linux binaries:
 
-    如果未提供任何命令列，wsl.exe 會啟動預設殼層。
+    If no command line is provided, wsl.exe launches the default shell.
 
     --exec, -e &lt;CommandLine&gt;
-        執行指定的命令，而不使用預設的 Linux 殼層。
+        Execute the specified command without using the default Linux shell.
 
     --shell-type &lt;standard|login|none&gt;
-        使用提供的殼層類型執行指定的命令。
+        Execute the specified command with the provided shell type.
 
     --
-      依原樣傳遞其餘的命令列。
+        Pass the remaining command line as-is.
 
-選項:
+Options:
     --cd &lt;Directory&gt;
-        將指定的目錄設定為目前的工作目錄。
-        如果使用 ~，則會使用 Linux 使用者的常用路徑。如果路徑的開頭為
-        / 字元，它則會被解譯為絕對 Linux 路徑。
-        否則，該值必須是絕對 Windows 路徑。
+        Sets the specified directory as the current working directory.
+        If ~ is used the Linux user's home path will be used. If the path begins
+        with a / character, it will be interpreted as an absolute Linux path.
+        Otherwise, the value must be an absolute Windows path.
 
     --distribution, -d &lt;DistroName&gt;
-        執行指定的發佈。
+        Run the specified distribution.
 
     --distribution-id &lt;DistroGuid&gt;
-        執行指定的發佈識別碼。
+        Run the specified distribution ID.
 
     --user, -u &lt;UserName&gt;
-        以指定使用者身分執行。
+        Run as the specified user.
 
     --system
-        啟動系統發佈的殼層。
+        Launches a shell for the system distribution.
 
-用於管理 Windows 子系統 Linux 版的引數:
+Arguments for managing Windows Subsystem for Linux:
 
     --help
-        顯示使用方式資訊。
+        Display usage information.
 
     --debug-shell
-        開啟用於診斷用途的 WSL2 偵錯殼層。
+        Open a WSL2 debug shell for diagnostics purposes.
 
     --install [Distro] [Options...]
-        安裝 Windows 子系統 Linux 版發行版本。
-        如需有效發行版本的清單，請使用 'wsl.exe --list --online'。
+        Install a Windows Subsystem for Linux distribution.
+        For a list of valid distributions, use 'wsl.exe --list --online'.
 
-       選項:
+        Options:
             --enable-wsl1
-                啟用 WSL1 支援。
+                Enable WSL1 support.
 
             --fixed-vhd
-                建立大小固定的磁碟，以儲存發佈。
+                Create a fixed-size disk to store the distribution.
 
             --from-file &lt;Path&gt;
-                從本機檔案安裝發佈。
+                Install a distribution from a local file.
 
             --legacy
-                使用舊版發佈資訊清單。
+                Use the legacy distribution manifest.
 
             --location &lt;Location&gt;
-                設定發佈的安裝路徑。
+                Set the install path for the distribution.
 
             --name &lt;Name&gt;
-                設定發佈的名稱。
+                Set the name of the distribution.
 
             --no-distribution
-                僅安裝必須的選擇性元件，不安裝發行版本。
+                Only install the required optional components, does not install a distribution.
 
             --no-launch, -n
-                安裝後請勿啟動發佈。
+                Do not launch the distribution after install.
 
             --version &lt;Version&gt;
-                指定要用於新發佈的版本。
+                Specifies the version to use for the new distribution.
 
             --vhd-size &lt;MemoryString&gt;
-                指定磁碟大小，以儲存發佈。
+                Specifies the size of the disk to store the distribution.
 
             --web-download
-                從網際網路下載發佈，而非從 Microsoft Store 下載。
+                Download the distribution from the internet instead of the Microsoft Store.
 
     --manage &lt;Distro&gt; &lt;Options...&gt;
-        變更 distro 指定選項。
+        Changes distro specific options.
 
-        選項:
+        Options:
             --move &lt;Location&gt;
-                將發佈移動到新位置。
+                Move the distribution to a new location.
 
             --set-sparse, -s &lt;true|false&gt;
-將 distro 的 VHD 設為疏鬆，允許磁碟空格自動回收。
+                Set the VHD of distro to be sparse, allowing disk space to be automatically reclaimed.
 
             --set-default-user &lt;Username&gt;
-                設定發佈的預設使用者。
+                Set the default user of the distribution.
 
             --resize &lt;MemoryString&gt;
-                將發佈的磁碟大小調整為指定大小。
+                Resize the disk of the distribution to the specified size.
 
             --compact
-                壓縮 WSL 2 發行版本的 VHDX 檔案。
+                Compact the VHDX file of a WSL 2 distribution.
 
     --mount &lt;Disk&gt;
-        在所有 WSL 2 發行版本中連結和掛接實體或虛擬磁碟。
+        Attaches and mounts a physical or virtual disk in all WSL 2 distributions.
 
-        選項:
+        Options:
             --vhd
-                指定 &lt;Disk&gt; 參考虛擬硬碟。
+                Specifies that &lt;Disk&gt; refers to a virtual hard disk.
 
             --bare
-                將磁碟連結到 WSL2，但不要掛接。
+                Attach the disk to WSL2, but don't mount it.
 
             --name &lt;Name&gt;
-                使用掛接點的自訂名稱掛接磁碟。
+                Mount the disk using a custom name for the mountpoint.
 
             --type &lt;Type&gt;
-                掛接磁碟時要使用的檔案系統，如果未指定，則預設為 ext4。
+                Filesystem to use when mounting a disk, if not specified defaults to ext4.
 
             --options &lt;Options&gt;
-                其他掛接選項。
+                Additional mount options.
 
             --partition &lt;Index&gt;
-                要掛接之磁碟分割的索引，如果未指定，則預設為整個磁碟。 
+                Index of the partition to mount, if not specified defaults to the whole disk.
 
     --set-default-version &lt;Version&gt;
-        為新的發行版本變更預設安裝版本。
+        Changes the default install version for new distributions.
 
     --shutdown
-        立即終止所有正在執行的發行版本和 WSL 2
-        輕量型公用程式虛擬機器。
+        Immediately terminates all running distributions and the WSL 2
+        lightweight utility virtual machine.
 
-        選項:
+        Options:
             --force
-                結束 WSL 2 虛擬機器，即使作業正在進行中。可能會造成資料遺失。
+                Terminate the WSL 2 virtual machine even if an operation is in progress. Can cause data loss.
 
     --status
-        顯示 Windows 子系統 Linux 版的狀態。
+        Show the status of Windows Subsystem for Linux.
 
     --unmount [Disk]
-        從所有 WSL2 發行版本卸載並中斷連結磁碟。
-        如果呼叫時沒有引數，則卸載並中斷連結所有磁碟。
+        Unmounts and detaches a disk from all WSL2 distributions.
+        Unmounts and detaches all disks if called without argument.
 
     --uninstall
-        從此電腦取消安裝 Windows 子系統 Linux 版套件。
+        Uninstalls the Windows Subsystem for Linux package from this machine.
 
     --update
-        更新 Windows 子系統 Linux 版套件。
+        Update the Windows Subsystem for Linux package.
 
-        選項:
+        Options:
             --pre-release
-                下載預先發行版本 (如果有提供)。
+                Download a pre-release version if available.
 
     --version, -v
-        顯示版本資訊。
+        Display version information.
 
-用於在 Windows 子系統 Linux 版中管理發行版本的引數:
+Arguments for managing distributions in Windows Subsystem for Linux:
 
     --export &lt;Distro&gt; &lt;FileName&gt; [Options]
-         將發行版本匯出至 tar 檔案。
-        stdout 的檔案名稱可以是 -。
+        Exports the distribution to a tar file.
+        The filename can be - for stdout.
 
-        選項:
+        Options:
             --format &lt;Format&gt;
-                指定匯出格式。支援的值: tar、tar.gz、tar.xz、vhd。
+                Specifies the export format. Supported values: tar, tar.gz, tar.xz, vhd.
 
     --import &lt;Distro&gt; &lt;InstallLocation&gt; &lt;FileName&gt; [Options]
-        匯入指定的 tar 檔案以做為新發行版本。
-        標準輸出的檔案名稱可以是 -。
+        Imports the specified tar file as a new distribution.
+        The filename can be - for stdin.
 
-        選項:
+        Options:
             --version &lt;Version&gt;
-                指定要用於新發行版本的版本。
+                Specifies the version to use for the new distribution.
 
             --vhd
-                指定提供的檔案是 .vhd 或 .vhdx 檔案，而不是 tar 檔案。
-                此作業會在指定的安裝位置複製 .VHD 檔案。
+                Specifies that the provided file is a .vhd or .vhdx file, not a tar file.
+                This operation makes a copy of the VHD file at the specified install location.
 
     --import-in-place &lt;Distro&gt; &lt;FileName&gt;
-        匯入指定的 VHD 檔案以做為新發行版本。
-        此虛擬硬碟必須格式化為 ext4 檔案系統類型。
+        Imports the specified VHD file as a new distribution.
+        This virtual hard disk must be formatted with the ext4 filesystem type.
 
     --list, -l [Options]
-        列出發行版本。
+        Lists distributions.
 
-        選項:
+        Options:
             --all
-                列出所有發行版本，包括
-                目前正在安裝或解除安裝的發行版本。
+                List all distributions, including distributions that are
+                currently being installed or uninstalled.
 
             --running
-                僅列出目前正在執行的發行版本。
+                List only distributions that are currently running.
 
             --quiet, -q
-                只顯示發行版本名稱。
+                Only show distribution names.
 
             --verbose, -v
-                顯示所有發行版本的詳細資訊。
+                Show detailed information about all distributions.
 
             --online, -o
-                顯示可使用 'wsl.exe --install' 安裝的可用發行版本清單。
+                Displays a list of available distributions for install with 'wsl.exe --install'.
 
     --set-default, -s &lt;Distro&gt;
-        將發行版本設定為預設值。
+        Sets the distribution as the default.
 
     --set-version &lt;Distro&gt; &lt;Version&gt;
-        變更指定發行版本的版本。
+        Changes the version of the specified distribution.
 
     --terminate, -t &lt;Distro&gt;
-        終止指定的發行版本。
+        Stops the specified distribution.
 
     --unregister &lt;Distro&gt;
-        取消註冊發行版本並刪除根檔案系統。</value>
+        Removes the distribution and permanently deletes all of its files.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell

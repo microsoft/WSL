@@ -377,239 +377,239 @@ Példa: wslpath 'c:\\users'</value>
 "}Command line arguments and file names should not be translated</comment>
   </data>
   <data name="MessageWslconfigUsage" xml:space="preserve">
-    <value>Felügyeleti műveletek végrehajtása Linuxos Windows-alrendszeren
+    <value>Performs administrative operations on Windows Subsystem for Linux
 
-Használat:
+Usage:
     /l, /list [Option]
-        A regisztrált disztribúciók listázása.
-        /all – Az összes disztribúció listázása, beleértve 
-               jelenleg telepítés vagy eltávolítás alatt állókat is.
+        Lists registered distributions.
+        /all - Optionally list all distributions, including distributions that
+               are currently being installed or uninstalled.
 
-        /running – Csak a jelenleg futó disztribúciók listázása.
+        /running - List only distributions that are currently running.
 
     /s, /setdefault &lt;DistributionName&gt;
-        Az adott disztribúció beállítása alapértelmezettként.
+        Sets the distribution as the default.
 
     /t, /terminate &lt;DistributionName&gt;
-        Megszakítja a disztribúciót.
+        Stops the distribution.
 
     /u, /unregister &lt;DistributionName&gt;
-        A disztribúció regisztrációjának megszüntetése és a gyökérszintű fájlrendszer törlése.</value>
+        Removes the distribution and permanently deletes all of its files.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
-    <value>Copyright (C) Microsoft Corporation. Minden jog fenntartva.
-További információ a termékről: https://aka.ms/privacy.
+    <value>Copyright (c) Microsoft Corporation. All rights reserved.
+For privacy information about this product please visit https://aka.ms/privacy.
 
-Használat: wsl.exe [Argumentum] [Kapcsolók...] [Parancssor]
+Usage: wsl.exe [Argument] [Options...] [CommandLine]
 
-Linuxos bináris fájlok futtatására szolgáló argumentumok:
+Arguments for running Linux binaries:
 
-    Ha nincs megadva parancssor, a wsl.exe az alapértelmezett rendszerhéjat indítja el.
+    If no command line is provided, wsl.exe launches the default shell.
 
     --exec, -e &lt;CommandLine&gt;
-        A megadott parancs végrehajtása az alapértelmezett Linux-rendszerhéj használata nélkül.
+        Execute the specified command without using the default Linux shell.
 
     --shell-type &lt;standard|login|none&gt;
-        A megadott parancs végrehajtása a megadott rendszerhéjtípussal.
+        Execute the specified command with the provided shell type.
 
     --
-        A parancssor fennmaradó részének átadása változtatás nélkül.
+        Pass the remaining command line as-is.
 
-Kapcsolók:
-    --cd &lt;Könyvtár&gt;
-        A megadott könyvtár aktuális munkakönyvtárként való beállítása.
-        Tilde (~) karakter használata esetén a rendszer a Linux-felhasználó kezdőkönyvtárának elérési útját használja. Ha az elérési út
-        perjel (/) karakterrel kezdődik, a rendszer az elérési utat linuxos abszolút elérési útként értelmezi.
-        Ellenkező esetben az értéknek windowsos abszolút elérési útnak kell lennie.
+Options:
+    --cd &lt;Directory&gt;
+        Sets the specified directory as the current working directory.
+        If ~ is used the Linux user's home path will be used. If the path begins
+        with a / character, it will be interpreted as an absolute Linux path.
+        Otherwise, the value must be an absolute Windows path.
 
-    --distribution, -d &lt;DisztribúcióNév&gt;
-        A megadott disztribúció futtatása.
+    --distribution, -d &lt;DistroName&gt;
+        Run the specified distribution.
 
-    --distribution-id &lt;DisztribúcióGuid&gt;
-        A megadott disztribúcióazonosító futtatása.
+    --distribution-id &lt;DistroGuid&gt;
+        Run the specified distribution ID.
 
-    --user, -u &lt;Felhasználónév&gt;
-        Futtatás a megadott felhasználóként.
+    --user, -u &lt;UserName&gt;
+        Run as the specified user.
 
     --system
-        A rendszer-disztribúció rendszerhéjának indítása.
+        Launches a shell for the system distribution.
 
-A Linuxos Windows-alrendszer kezelésére szolgáló argumentumok:
+Arguments for managing Windows Subsystem for Linux:
 
     --help
-        Használati információk megjelenítése.
+        Display usage information.
 
     --debug-shell
-        A WSL2 hibakeresési rendszerhéjának diagnosztikai célból történő megnyitása.
+        Open a WSL2 debug shell for diagnostics purposes.
 
-    --install [Disztribúció] [Kapcsolók...]
-        WSL-disztribúció telepítése.
-        Az érvényes disztribúciók listája a 'wsl.exe --list --online' paranccsal jeleníthető meg.
+    --install [Distro] [Options...]
+        Install a Windows Subsystem for Linux distribution.
+        For a list of valid distributions, use 'wsl.exe --list --online'.
 
-        Beállítások:
+        Options:
             --enable-wsl1
-                A WSL1-támogatás engedélyezése.
+                Enable WSL1 support.
 
             --fixed-vhd
-                Rögzített méretű lemez létrehozása a disztribúció tárolásához.
+                Create a fixed-size disk to store the distribution.
 
-            --from-file &lt;ElérésiÚt&gt;
-                Disztribúció telepítése helyi fájlból.
+            --from-file &lt;Path&gt;
+                Install a distribution from a local file.
 
             --legacy
-                Az örökölt disztribúciós jegyzékfájl használata.
+                Use the legacy distribution manifest.
 
-            --location &lt;Hely&gt;
-                A disztribúció telepítési útvonalának beállítása.
+            --location &lt;Location&gt;
+                Set the install path for the distribution.
 
             --name &lt;Name&gt;
-                A disztribúció nevének beállítása.
+                Set the name of the distribution.
 
             --no-distribution
-                Csak a szükséges választható összetevők telepítése, a disztribúció telepítésének mellőzése.
+                Only install the required optional components, does not install a distribution.
 
             --no-launch, -n
-                Telepítés után ne indítsa el a disztribúciót.
+                Do not launch the distribution after install.
 
             --version &lt;Version&gt;
-                Az új disztribúcióhoz használandó verzió megadása.
+                Specifies the version to use for the new distribution.
 
-            --vhd-size &lt;MemoriaSztring&gt;
-                A disztribúció tárolására szolgáló lemez méretének megadása.
+            --vhd-size &lt;MemoryString&gt;
+                Specifies the size of the disk to store the distribution.
 
             --web-download
-                A disztribúció letöltése az internetről a Microsoft Store helyett.
+                Download the distribution from the internet instead of the Microsoft Store.
 
-    --manage &lt;Disztribúció&gt; &lt;Kapcsolók...&gt;
-        A disztribúcióspecifikus beállítások módosítása.
+    --manage &lt;Distro&gt; &lt;Options...&gt;
+        Changes distro specific options.
 
-        Beállítások:
-            --move &lt;Hely&gt;
-                A disztribúció áthelyezése egy új helyre.
+        Options:
+            --move &lt;Location&gt;
+                Move the distribution to a new location.
 
             --set-sparse, -s &lt;true|false&gt;
-                A disztribúció VHD-fájljának sparse értékre állítása, hogy a lemezterület automatikusan visszanyerhető legyen.
+                Set the VHD of distro to be sparse, allowing disk space to be automatically reclaimed.
 
-            --set-default-user &lt;Felhasználónév&gt;
-                A disztribúció alapértelmezett felhasználójának beállítása.
+            --set-default-user &lt;Username&gt;
+                Set the default user of the distribution.
 
-            --resize &lt;MemoriaSztring&gt;
-                A disztribúció lemezének átméretezése a megadott méretre.
+            --resize &lt;MemoryString&gt;
+                Resize the disk of the distribution to the specified size.
 
             --compact
-                WSL 2-disztribúció VHDX-fájljának tömörítése.
+                Compact the VHDX file of a WSL 2 distribution.
 
     --mount &lt;Disk&gt;
-        Fizikai vagy virtuális lemez hozzárendelése és csatlakoztatása az összes WSL 2-disztribúcióban.
+        Attaches and mounts a physical or virtual disk in all WSL 2 distributions.
 
-        Beállítások:
+        Options:
             --vhd
-                Megadja, hogy a &lt;Lemez&gt; virtuális merevlemezre hivatkozik.
+                Specifies that &lt;Disk&gt; refers to a virtual hard disk.
 
             --bare
-                A lemezt WSL2-höz való hozzárendelése csatlakoztatás nélkül.
+                Attach the disk to WSL2, but don't mount it.
 
             --name &lt;Name&gt;
-                A lemez csatlakoztatása a egyéni csatlakoztatásipont-név használatával.
+                Mount the disk using a custom name for the mountpoint.
 
             --type &lt;Type&gt;
-                Lemez csatlakoztatásához használandó fájlrendszer. Ha nincs megadva, az alapértelmezett érték az ext4.
+                Filesystem to use when mounting a disk, if not specified defaults to ext4.
 
             --options &lt;Options&gt;
-                További felcsatolási lehetőségek.
+                Additional mount options.
 
             --partition &lt;Index&gt;
-                A felcsatolni kívánt partíció indexe, ha nincs megadva alapértelmezett érték a teljes lemezre.
+                Index of the partition to mount, if not specified defaults to the whole disk.
 
     --set-default-version &lt;Version&gt;
-        Az új disztribúciók alapértelmezett telepítési verziójának módosítása.
+        Changes the default install version for new distributions.
 
     --shutdown
-        Azonnal leállítja az összes futó disztribúciót és a WSL 2
-        egyszerűsített segédprogram virtuális gépet.
+        Immediately terminates all running distributions and the WSL 2
+        lightweight utility virtual machine.
 
-        Beállítások:
+        Options:
             --force
-                A WSL 2 virtuális gép leállítása még akkor is, ha egy művelet folyamatban van. Adatvesztést okozhat.
+                Terminate the WSL 2 virtual machine even if an operation is in progress. Can cause data loss.
 
     --status
-        A Linuxos Windows-alrendszer állapotának megjelenítése.
+        Show the status of Windows Subsystem for Linux.
 
     --unmount [Disk]
-        Lemez lecsatolása és leválasztása a WSL2 összes disztribúciójáról.
-        Lecsatolja és leválasztja az összes lemezt, ha argumentum nélkül hívják meg.
+        Unmounts and detaches a disk from all WSL2 distributions.
+        Unmounts and detaches all disks if called without argument.
 
     --uninstall
-        Eltávolítja a Linuxos Windows-alrendszer csomagot erről a gépről.
+        Uninstalls the Windows Subsystem for Linux package from this machine.
 
     --update
-        A Linuxos Windows-alrendszer csomagjának frissítése.
+        Update the Windows Subsystem for Linux package.
 
-        Beállítások:
+        Options:
             --pre-release
-                Ha elérhető, töltsön le egy előzetes verziót.
+                Download a pre-release version if available.
 
     --version, -v
-        Verzióinformációk megjelenítése.
+        Display version information.
 
-A Linuxos Windows-alrendszer-beli disztribúciók kezelésére szolgáló argumentumok:
+Arguments for managing distributions in Windows Subsystem for Linux:
 
     --export &lt;Distro&gt; &lt;FileName&gt; [Options]
-        A disztribúciót exportálja tar kiterjesztésű fájlba.
-        A fájlnév a következő lehet: stdout.
+        Exports the distribution to a tar file.
+        The filename can be - for stdout.
 
-        Beállítások:
-            --format &lt;Formátum&gt;
-                Az exportálási formátum megadása. Támogatott értékek: tar, tar.gz, tar.xz, vhd.
+        Options:
+            --format &lt;Format&gt;
+                Specifies the export format. Supported values: tar, tar.gz, tar.xz, vhd.
 
     --import &lt;Distro&gt; &lt;InstallLocation&gt; &lt;FileName&gt; [Options]
-        A megadott, tar kiterjesztésű fájl importálása új disztribúcióként.
-        A fájlnév a következő lehet: stdin.
+        Imports the specified tar file as a new distribution.
+        The filename can be - for stdin.
 
-        Beállítások:
+        Options:
             --version &lt;Version&gt;
-                Az új disztribúcióhoz használandó verzió megadása.
+                Specifies the version to use for the new distribution.
 
             --vhd
-                Azt adja meg, hogy a megadott fájl .vhd vagy .vhdx fájl, nem .tar fájl.
-                Ez a művelet másolatot készít a VHD-fájlról a megadott telepítési helyen.
+                Specifies that the provided file is a .vhd or .vhdx file, not a tar file.
+                This operation makes a copy of the VHD file at the specified install location.
 
     --import-in-place &lt;Distro&gt; &lt;FileName&gt;
-        A megadott VHD-fájl importálása új disztribúcióként.
-        Ezt a virtuális merevlemezt az ext4 fájlrendszertípussal kell formázni.
+        Imports the specified VHD file as a new distribution.
+        This virtual hard disk must be formatted with the ext4 filesystem type.
 
     --list, -l [Options]
-        A disztribúciók listázása.
+        Lists distributions.
 
-        Beállítások:
+        Options:
             --all
-                Az összes disztribúciót listázza, beleértve a
-                jelenleg telepítés vagy eltávolítás alatt állókat is.
+                List all distributions, including distributions that are
+                currently being installed or uninstalled.
 
             --running
-                Csak a jelenleg futó disztribúciók listázása.
+                List only distributions that are currently running.
 
             --quiet, -q
-                Csak a disztribúciók nevének megjelenítése.
+                Only show distribution names.
 
             --verbose, -v
-                Az összes disztribúció részletes adatainak megjelenítése.
+                Show detailed information about all distributions.
 
             --online, -o
-                Megjeleníti a 'wsl.exe --install' paranccsal telepíthető, elérhető disztribúciók listáját.
+                Displays a list of available distributions for install with 'wsl.exe --install'.
 
     --set-default, -s &lt;Distro&gt;
-        Az adott disztribúció beállítása alapértelmezettként.
+        Sets the distribution as the default.
 
     --set-version &lt;Distro&gt; &lt;Version&gt;
-        A megadott disztribúció verziójának módosítása.
+        Changes the version of the specified distribution.
 
     --terminate, -t &lt;Distro&gt;
-        Leállítja a megadott disztribúciót.
+        Stops the specified distribution.
 
     --unregister &lt;Distro&gt;
-        A disztribúció regisztrációjának megszüntetése és a gyökérszintű fájlrendszer törlése.</value>
+        Removes the distribution and permanently deletes all of its files.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell

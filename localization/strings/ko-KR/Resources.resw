@@ -383,9 +383,9 @@ WSL1을 사용하려면 "Windows Subsystem for Linux” 선택적 구성 요소�
 "}Command line arguments and file names should not be translated</comment>
   </data>
   <data name="MessageWslconfigUsage" xml:space="preserve">
-    <value>Linux용 Windows 하위 시스템 관리 작업을 수행합니다.
+    <value>Linux용 Windows 하위 시스템에서 관리 작업 수행
 
-사용 현황:
+사용법:
     /l, /list [Option]
         등록된 배포를 나열합니다.
         /all - 필요에 따라 현재 설치 또는 제거 중인 배포를 포함하여
@@ -397,10 +397,10 @@ WSL1을 사용하려면 "Windows Subsystem for Linux” 선택적 구성 요소�
         배포를 기본값으로 설정합니다.
 
     /t, /terminate &lt;DistributionName&gt;
-        배포를 종료합니다.
+        배포를 중지합니다.
 
     /u, /unregister &lt;DistributionName&gt;
-        배포를 등록 취소하고 루트 파일 시스템을 삭제합니다.</value>
+        배포를 제거하고 해당 파일을 모두 영구적으로 삭제합니다.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
@@ -425,7 +425,7 @@ Linux 이진 파일을 실행하기 위한 인수:
 옵션:
     --cd &lt;Directory&gt;
         지정된 디렉터리를 현재 작업 디렉터리로 설정합니다.
-        ‘~’가 사용되는 경우 Linux 사용자의 홈 경로가 사용됩니다. 경로가
+        ~를 사용하는 경우 Linux 사용자의 홈 경로가 사용됩니다. 경로가
         / 문자로 시작하면 절대 Linux 경로로 해석됩니다.
         그렇지 않으면 값이 절대 Windows 경로여야 합니다.
 
@@ -450,8 +450,8 @@ Linux용 Windows 하위 시스템을 관리하기 위한 인수:
         진단을 위해 WSL2 디버그 셸을 엽니다.
 
     --install [Distro] [Options...]
-        Linux 배포용 Windows 하위 시스템을 설치합니다.
-        유효한 배포 목록의 경우 'wsl.exe --list --online'을 사용합니다.
+        Linux용 Windows 하위 시스템 배포를 설치합니다.
+        유효한 배포 목록을 보려면 'wsl.exe --list --online'을 사용하세요.
 
         옵션:
             --enable-wsl1
@@ -514,26 +514,26 @@ Linux용 Windows 하위 시스템을 관리하기 위한 인수:
                 &lt;Disk&gt;가 가상 하드 디스크를 참조하도록 지정합니다.
 
             --bare
-                디스크를 WSL2에 연결하고 탑재하지는 마세요.
+                디스크를 WSL2에 연결하지만 탑재하지는 않습니다.
 
             --name &lt;Name&gt;
                 탑재 지점의 사용자 지정 이름을 사용하여 디스크를 탑재합니다.
 
             --type &lt;Type&gt;
-                디스크를 탑재할 때 사용할 파일 시스템이 지정되지 않은 경우 기본적으로 ext4입니다.
+                디스크를 탑재할 때 사용할 파일 시스템입니다. 지정하지 않으면 기본값은 ext4입니다.
 
             --options &lt;Options&gt;
                 추가 탑재 옵션입니다.
 
             --partition &lt;Index&gt;
-                탑재할 파티션의 인덱스가 지정되지 않은 경우 기본값은 전체 디스크입니다.
+                탑재할 파티션의 인덱스입니다. 지정하지 않으면 기본값은 전체 디스크입니다.
 
     --set-default-version &lt;Version&gt;
         새 배포에 대한 기본 설치 버전을 변경합니다.
 
     --shutdown
-        실행 중인 모든 배포와 WSL 2를 즉시 종료합니다.
-        경량 유틸리티 가상 머신입니다.
+        실행 중인 모든 배포와 WSL 2
+        경량 유틸리티 가상 머신을 즉시 종료합니다.
 
         옵션:
             --force
@@ -543,14 +543,14 @@ Linux용 Windows 하위 시스템을 관리하기 위한 인수:
         Linux용 Windows 하위 시스템 상태를 표시합니다.
 
     --unmount [Disk]
-        모든 WSL2 배포에서 디스크를 해제하고 분리합니다.
-        인수 없이 호출되는 경우 모든 디스크를 해제하고 분리합니다.
+        모든 WSL2 배포에서 디스크를 탑재 해제하고 분리합니다.
+        인수 없이 호출되는 경우 모든 디스크를 탑재 해제하고 분리합니다.
 
     --uninstall
         이 컴퓨터에서 Linux용 Windows 하위 시스템 패키지를 제거합니다.
 
     --update
-        Linux 패키지용 Windows 하위 시스템을 업데이트합니다.
+        Linux용 Windows 하위 시스템 패키지를 업데이트합니다.
 
         옵션:
             --pre-release
@@ -563,7 +563,7 @@ Linux용 Windows 하위 시스템 배포를 관리하기 위한 인수:
 
     --export &lt;Distro&gt; &lt;FileName&gt; [Options]
         배포를 tar 파일로 내보냅니다.
-        파일 이름은 - for stdout일 수 있습니다.
+        stdout의 경우 파일 이름을 -로 지정할 수 있습니다.
 
         옵션:
             --format &lt;Format&gt;
@@ -571,7 +571,7 @@ Linux용 Windows 하위 시스템 배포를 관리하기 위한 인수:
 
     --import &lt;Distro&gt; &lt;InstallLocation&gt; &lt;FileName&gt; [Options]
         지정된 tar 파일을 새 배포로 가져옵니다.
-        파일 이름은 - for stdin 일 수 있습니다.
+        stdin의 경우 파일 이름을 -로 지정할 수 있습니다.
 
         옵션:
             --version &lt;Version&gt;
@@ -582,7 +582,7 @@ Linux용 Windows 하위 시스템 배포를 관리하기 위한 인수:
                 이 작업은 지정된 설치 위치에 VHD 파일의 복사본을 만듭니다.
 
     --import-in-place &lt;Distro&gt; &lt;FileName&gt;
-        지정된 VHD 파일을 새 배포판으로 가져옵니다.
+        지정된 VHD 파일을 새 배포로 가져옵니다.
         이 가상 하드 디스크는 ext4 파일 시스템 형식으로 포맷해야 합니다.
 
     --list, -l [Options]
@@ -603,7 +603,7 @@ Linux용 Windows 하위 시스템 배포를 관리하기 위한 인수:
                 모든 배포에 대한 자세한 정보를 표시합니다.
 
             --online, -o
-                'wsl.exe --install'을 사용하여 설치에 사용할 수 있는 배포 목록을 표시합니다.
+                'wsl.exe --install'로 설치할 수 있는 배포 목록을 표시합니다.
 
     --set-default, -s &lt;Distro&gt;
         배포를 기본값으로 설정합니다.
@@ -612,10 +612,10 @@ Linux용 Windows 하위 시스템 배포를 관리하기 위한 인수:
         지정된 배포의 버전을 변경합니다.
 
     --terminate, -t &lt;Distro&gt;
-        지정된 배포를 종료합니다.
+        지정된 배포를 중지합니다.
 
     --unregister &lt;Distro&gt;
-        배포를 등록 취소하고 루트 파일 시스템을 삭제합니다.</value>
+        배포를 제거하고 해당 파일을 모두 영구적으로 삭제합니다.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell
