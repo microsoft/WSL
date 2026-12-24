@@ -338,14 +338,12 @@ private:
 std::unique_ptr<IFileIo> CreateFileIo()
 {
     auto fileIo = std::make_unique<UringFileIo>();
-    const int result = fileIo->Initialize();
-    if (result == -ENOSYS || result == -EPERM || result == -EACCES || result == -EOPNOTSUPP)
+    if (fileIo->Initialize() < 0)
     {
         Plan9TraceLoggingProvider::LogMessage("Using POSIX AIO for file I/O.", TRACE_LEVEL_INFORMATION);
         return std::make_unique<PosixFileIo>();
     }
 
-    THROW_ERRNO_IF(-result, result < 0);
     Plan9TraceLoggingProvider::LogMessage("Using io_uring for file I/O.", TRACE_LEVEL_INFORMATION);
     return fileIo;
 }
