@@ -1905,7 +1905,7 @@ try
 {
     ExecutionContext context(Context::ConfigureDistro);
 
-    WSL_LOG("SetFsMountOptions", TraceLoggingValue(FsMountOptions, "FsMountOptions"));
+    WSL_LOG("SetFsMountOptions");
 
     const wil::shared_handle userToken = wsl::windows::common::security::GetUserToken(TokenImpersonation);
     const wil::unique_hkey lxssKey = s_OpenLxssUserKey(userToken.get());
