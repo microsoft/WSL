@@ -1533,6 +1533,9 @@ HRESULT LxssUserSessionImpl::RegisterDistribution(
         // Validate the version number.
         RETURN_HR_IF(E_INVALIDARG, ((Version != LXSS_WSL_VERSION_1) && (Version != LXSS_WSL_VERSION_2)));
 
+        RETURN_HR_IF(WSL_E_WSL2_NEEDED, Version == LXSS_WSL_VERSION_1 && (FsType || FsMountOptions));
+        RETURN_HR_IF(E_INVALIDARG, FsType && wcscmp(FsType, L"ext4") && wcscmp(FsType, L"xfs") && wcscmp(FsType, L"btrfs"));
+
         // Registering a WSL1 distro is not possible if any VHD flags are specified.
         RETURN_HR_IF(
             WSL_E_WSL2_NEEDED,
@@ -1911,11 +1914,12 @@ try
     // Ensure the distribution exists.
     auto distribution = DistributionRegistration::Open(userToken, lxssKey.get(), *DistroGuid);
 
-    // Write the new mount options.
-    distribution.Write(Property::FsMountOptions, FsMountOptions);
+    RETURN_HR_IF(WSL_E_WSL2_NEEDED, WI_IsFlagClear(distribution.Read(Property::Flags), LXSS_DISTRO_FLAGS_VM_MODE));
+    _EnsureNotLocked(DistroGuid);
+    RETURN_HR_IF(WSL_E_DISTRO_NOT_STOPPED, m_runningInstances.contains(*DistroGuid));
 
-    // Terminate the distribution so the new settings will take effect.
-    _TerminateInstanceInternal(&distribution.Id(), false);
+    // Apply on the next launch. Leave running workloads and their settings untouched.
+    distribution.Write(Property::FsMountOptions, FsMountOptions);
 
     return S_OK;
 }
@@ -1930,6 +1934,9 @@ try
     const auto registration = DistributionRegistration::Open(userToken, lxssKey.get(), *DistroGuid);
     const auto configuration = s_GetDistributionConfiguration(registration);
     RETURN_HR_IF(WSL_E_WSL2_NEEDED, WI_IsFlagClear(configuration.Flags, LXSS_DISTRO_FLAGS_VM_MODE));
+
+    // The guest resize operation uses e2fsck and resize2fs. Fail before changing the VHD.
+    RETURN_HR_IF(E_NOTIMPL, configuration.FsType != L"ext4");
 
     // Fail if a conversion or export is in progress; those operations release m_instanceLock while
     // running but keep this distribution in m_lockedDistributions, so resizing its VHD now would
