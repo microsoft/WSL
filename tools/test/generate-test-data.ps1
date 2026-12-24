@@ -11,6 +11,15 @@ Set-StrictMode -Version Latest
 $WorkingDirectory = Join-Path $PSScriptRoot "test-data"
 $OutputDirectory = $PWD.Path
 
+# Images are pinned so adding new content to the nuget package doesn't risk breaking existing tests.
+$TestImages = @(
+    @{ Name = "alpine:latest"; Repository = "docker.io/library/alpine"; Digest = "sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"; FileName = "alpine-latest.tar" }
+    @{ Name = "debian:latest"; Repository = "docker.io/library/debian"; Digest = "sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2"; FileName = "debian-latest.tar" }
+    @{ Name = "hello-world:latest"; Repository = "docker.io/library/hello-world"; Digest = "sha256:8c1bdbe92e92a6c632bd8ece95b3547a40c7607df1e44fd91f649a030a4abdd1"; FileName = "HelloWorldSaved.tar" }
+    @{ Name = "python:3.12-alpine"; Repository = "docker.io/library/python"; Digest = "sha256:cacea6413405af7efdaae645a67f890109dc8a3b5f138162491a2e56e87306a8"; FileName = "python-3_12-alpine.tar" }
+    @{ Name = "docker/dockerfile:1"; Repository = "docker.io/docker/dockerfile"; Digest = "sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183"; FileName = "dockerfile-frontend.tar" }
+)
+
 $wslArguments = @()
 if (-not [string]::IsNullOrEmpty($Distribution)) {
     $wslArguments += @("--distribution", $Distribution)
@@ -152,36 +161,24 @@ function Export-TestImages {
     $architectureDirectory = Join-Path $WorkingDirectory $NugetArchitecture
     New-Item -ItemType Directory -Path $architectureDirectory -Force | Out-Null
 
-    $images = [ordered]@{
-        "alpine:latest"      = "alpine-latest.tar"
-        "debian:latest"      = "debian-latest.tar"
-        "hello-world:latest" = "HelloWorldSaved.tar"
-        "python:3.12-alpine" = "python-3_12-alpine.tar"
-    }
-
-    foreach ($entry in $images.GetEnumerator()) {
-        Write-Host "[$NugetArchitecture] Downloading $($entry.Key)"
+    foreach ($image in $TestImages) {
+        Write-Host "[$NugetArchitecture] Downloading $($image.Name)@$($image.Digest)"
         Export-DockerImage `
-            -Image $entry.Key `
+            -Image $image.Name `
             -DockerArchitecture $DockerArchitecture `
-            -OutputPath (Join-Path $architectureDirectory $entry.Value) `
-            -Source "docker://docker.io/library/$($entry.Key)"
+            -OutputPath (Join-Path $architectureDirectory $image.FileName) `
+            -Source "docker://$($image.Repository)@$($image.Digest)"
     }
 
-    Write-Host "[$NugetArchitecture] Downloading docker/dockerfile:1"
-    Export-DockerImage `
-        -Image "docker/dockerfile:1" `
-        -DockerArchitecture $DockerArchitecture `
-        -OutputPath (Join-Path $architectureDirectory "dockerfile-frontend.tar") `
-        -Source "docker://docker.io/docker/dockerfile:1"
-
-    Invoke-WslCommand -Command @("docker", "image", "pull", "--platform", "linux/$DockerArchitecture", "hello-world:latest")
+    $helloWorld = $TestImages | Where-Object { $_.Name -eq "hello-world:latest" }
+    $helloWorldReference = "$($helloWorld.Repository)@$($helloWorld.Digest)"
+    Invoke-WslCommand -Command @("docker", "image", "pull", "--platform", "linux/$DockerArchitecture", $helloWorldReference)
 
     $containerId = $null
     try {
         $containerId = (
             Invoke-WslCommand -Command @(
-                "docker", "container", "create", "--platform", "linux/$DockerArchitecture", "hello-world:latest"
+                "docker", "container", "create", "--platform", "linux/$DockerArchitecture", $helloWorldReference
             ) -CaptureOutput |
                 Select-Object -Last 1
         ).Trim()
