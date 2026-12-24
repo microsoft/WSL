@@ -24,11 +24,21 @@
                     <template tid="AuditEvent">
                         <data name="VmPid" inType="win:UnicodeString"/>
                         <data name="Description" inType="win:UnicodeString"/>
-                        <data name="PidLabel" inType="win:UnicodeString"/>
+                        <data name="Details" inType="win:UnicodeString"/>
+                        <data name="Display" inType="win:UnicodeString"/>
+                        <data name="WslcVmId" inType="win:UnicodeString"/>
                     </template>
                 </templates>
                 <events>
-                    <event value="62010" symbol="MSG_PROCESS_EXECUTED" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62012" symbol="MSG_PROCESS_EXECUTED_DETAILS" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62013" symbol="MSG_PROCESS_CREATED" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62014" symbol="MSG_NETWORK_SOCKET" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62015" symbol="MSG_NETWORK_CONNECT" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62016" symbol="MSG_NETWORK_BIND" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62018" symbol="MSG_NETWORK_ACCEPT" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62020" symbol="MSG_KERNEL_MODULE_LOAD" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62021" symbol="MSG_PRIVILEGE_TRANSITION" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
+                    <event value="62023" symbol="MSG_NAMESPACE_CHANGE" channel="Audit" level="win:Informational" template="AuditEvent" message="$(string.AuditMessage)"/>
                 </events>
             </provider>
         </events>
@@ -38,7 +48,7 @@
             <stringTable>
                 <string id="ProviderDisplayName" value="Microsoft-Windows-WSL"/>
                 <string id="ChannelDisplayName" value="SecurityAudit"/>
-                <string id="AuditMessage" value="%2%n%3 %1"/>
+                <string id="AuditMessage" value="%2%n%n%4"/>
             </stringTable>
         </resources>
     </localization>

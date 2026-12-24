@@ -36,6 +36,13 @@ inline constexpr auto c_defaultNetworkingMode = L"DefaultNetworkingMode";
 inline constexpr auto c_allowWSLContainer = L"AllowWSLContainer";
 inline constexpr auto c_allowWSLContainerPrivileged = L"AllowWSLContainerPrivileged";
 inline constexpr auto c_wslContainerRegistryAllowlist = L"WSLContainerRegistryAllowlist";
+inline constexpr auto c_auditMountNamespaceChanges = L"AuditMountNamespaceChanges";
+
+// Bitmask values for AuditMountNamespaceChanges (0 = disabled/default, 1 = success, 2 = failure, 3 = success and failure).
+inline constexpr DWORD c_auditMountNamespaceNone = 0;
+inline constexpr DWORD c_auditMountNamespaceSuccess = 1;
+inline constexpr DWORD c_auditMountNamespaceFailure = 2;
+inline constexpr DWORD c_auditMountNamespaceSuccessAndFailure = c_auditMountNamespaceSuccess | c_auditMountNamespaceFailure;
 
 inline std::optional<DWORD> GetPolicyValue(HKEY key, LPCWSTR name)
 try
@@ -81,6 +88,26 @@ catch (...)
 {
     LOG_CAUGHT_EXCEPTION();
     return true;
+}
+
+inline DWORD GetAuditMountNamespaceChangesPolicy(HKEY key)
+try
+{
+    const auto policy = GetPolicyValue(key, c_auditMountNamespaceChanges);
+    if (!policy.has_value())
+    {
+        return c_auditMountNamespaceNone;
+    }
+
+    const auto value = policy.value();
+    THROW_HR_IF_MSG(E_UNEXPECTED, value > c_auditMountNamespaceSuccessAndFailure, "Invalid value for policy: %ls: %lu", c_auditMountNamespaceChanges, value);
+
+    return value;
+}
+catch (...)
+{
+    LOG_CAUGHT_EXCEPTION();
+    return c_auditMountNamespaceNone;
 }
 
 inline wil::unique_hkey OpenPoliciesKey()

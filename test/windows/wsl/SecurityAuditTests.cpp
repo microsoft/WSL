@@ -4,8 +4,13 @@
 #include "Common.h"
 #include "PluginTests.h"
 #include "SecurityAudit.h"
+#include "securityaudit/NetworkAuditFormatter.h"
+#include "securityaudit/ProcessCreationAuditFormatter.h"
+#include "securityaudit/ProcessExecutionAuditFormatter.h"
+#include "securityaudit/SystemAuditFormatter.h"
 #include "WslSecurity.h"
 #include "registry.hpp"
+#include "wslpolicies.h"
 #include "wslsecurityaudit.h"
 #pragma push_macro("_NTDEF_")
 #define _NTDEF_
@@ -13,6 +18,7 @@
 #pragma pop_macro("_NTDEF_")
 #include <winevt.h>
 #include <regex>
+#include <nlohmann/json.hpp>
 
 namespace SecurityAuditTests {
 namespace {
@@ -99,16 +105,19 @@ namespace {
     std::optional<AuditEvent> FindAuditEvent(uint64_t after, uint32_t pid)
     {
         return FindAuditEvent(after, [pid](const AuditEvent& event) {
-            return event.id == MSG_PROCESS_EXECUTED.Id && !event.strings.empty() && event.strings.front() == std::to_wstring(pid);
+            return event.id == MSG_PROCESS_EXECUTED_DETAILS.Id && !event.strings.empty() && event.strings.front() == std::to_wstring(pid);
         });
     }
 
     void VerifyRenderedEvent(const AuditEvent& event, uint32_t pid)
     {
-        VERIFY_ARE_EQUAL(size_t{3}, event.strings.size());
+        VERIFY_ARE_EQUAL(size_t{5}, event.strings.size());
+        VERIFY_IS_TRUE(event.strings[4].empty());
         VERIFY_ARE_EQUAL(std::to_wstring(pid), event.strings[0]);
-        VERIFY_ARE_EQUAL(wsl::shared::Localization::MessageSecurityAuditProcessExecuted(), event.strings[1]);
-        VERIFY_ARE_EQUAL(wsl::shared::Localization::MessageSecurityAuditProcessId(), event.strings[2]);
+        VERIFY_ARE_EQUAL(wsl::shared::Localization::MessageSecurityAuditProcessExecution(), event.strings[1]);
+        const auto details = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(event.strings[2]));
+        VERIFY_ARE_EQUAL(1, details.at("schemaVersion").get<int>());
+        VERIFY_ARE_EQUAL(pid, details.at("pid").get<uint32_t>());
 
         unique_evt publisher{EvtOpenPublisherMetadata(nullptr, c_source, nullptr, 0, 0)};
         THROW_LAST_ERROR_IF(!publisher);
@@ -119,7 +128,7 @@ namespace {
         std::wstring rendered(size, L'\0');
         THROW_IF_WIN32_BOOL_FALSE(
             EvtFormatMessage(publisher.get(), event.handle.get(), 0, 0, nullptr, EvtFormatMessageEvent, size, rendered.data(), &size));
-        VERIFY_IS_TRUE(rendered.starts_with(event.strings[1] + L"\r\n" + event.strings[2] + L" " + event.strings[0]));
+        VERIFY_IS_TRUE(rendered.starts_with(event.strings[1] + L"\r\n\r\n" + event.strings[3]));
     }
 
     void VerifyAuditPolicy(bool processCreation, bool applicationGenerated)
@@ -134,7 +143,12 @@ namespace {
         THROW_IF_WIN32_ERROR(GetLastError());
         auto impersonation = wil::impersonate_token(token.get());
 
-        GUID categories[] = {wsl::windows::common::securityaudit::c_processCreationAuditSubcategory, c_applicationGeneratedAuditSubcategory};
+        GUID categories[] = {
+            wsl::windows::common::securityaudit::c_processCreationAuditSubcategory,
+            c_applicationGeneratedAuditSubcategory,
+            wsl::windows::common::securityaudit::c_filteringPlatformConnectionAuditSubcategory,
+            wsl::windows::common::securityaudit::c_securitySystemExtensionAuditSubcategory,
+            wsl::windows::common::securityaudit::c_authorizationPolicyChangeAuditSubcategory};
         unique_audit_policy original;
         THROW_LAST_ERROR_IF(!AuditQuerySystemPolicy(categories, ARRAYSIZE(categories), &original));
         for (size_t index = 0; index < ARRAYSIZE(categories); ++index)
@@ -150,9 +164,18 @@ namespace {
         auto restore = wil::scope_exit_log(
             WI_DIAGNOSTICS_INFO, [&] { VERIFY_IS_TRUE(AuditSetSystemPolicy(original.get(), ARRAYSIZE(categories)) != FALSE); });
 
-        AUDIT_POLICY_INFORMATION policy[] = {original.get()[0], original.get()[1]};
+        RegistryKeyChange mountNamespacePolicy(
+            HKEY_LOCAL_MACHINE,
+            wsl::windows::policies::c_registryKey,
+            wsl::windows::policies::c_auditMountNamespaceChanges,
+            wsl::windows::policies::c_auditMountNamespaceNone);
+
+        AUDIT_POLICY_INFORMATION policy[] = {original.get()[0], original.get()[1], original.get()[2], original.get()[3], original.get()[4]};
         policy[0].AuditingInformation = processCreation ? POLICY_AUDIT_EVENT_SUCCESS : POLICY_AUDIT_EVENT_NONE;
         policy[1].AuditingInformation = applicationGenerated ? POLICY_AUDIT_EVENT_SUCCESS : POLICY_AUDIT_EVENT_NONE;
+        policy[2].AuditingInformation = POLICY_AUDIT_EVENT_NONE;
+        policy[3].AuditingInformation = POLICY_AUDIT_EVENT_NONE;
+        policy[4].AuditingInformation = POLICY_AUDIT_EVENT_NONE;
         THROW_LAST_ERROR_IF(!AuditSetSystemPolicy(policy, ARRAYSIZE(policy)));
 
         const bool enabled = processCreation;
@@ -256,6 +279,232 @@ class SecurityAuditTests
     WSL2_TEST_METHOD(ApplicationGeneratedPolicyDisabled)
     {
         VerifyAuditPolicy(true, false);
+    }
+
+    TEST_METHOD(FormatProcessCreationIncludesAttribution)
+    {
+        using namespace wsl::windows::common::securityaudit;
+
+        LX_INIT_PROCESS_CREATED event{};
+        event.Header.MessageType = event.Type;
+        event.Header.MessageSize = sizeof(event);
+        event.TimestampNs = 123456789;
+        event.ParentPid = 100;
+        event.ChildPid = 200;
+        event.ChildTid = 201;
+        event.PidNamespace = 4026532000;
+        event.Uid = 1000;
+        event.Gid = 1000;
+
+        AuditAttribution attribution;
+        attribution.HostDeviceId = "host-guid-1";
+        attribution.WslDeviceId = "vm-guid-2";
+        attribution.DistroId = GUID{0x11223344, 0x5566, 0x7788, {0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00}};
+        attribution.DistroName = L"Ubuntu";
+        attribution.ContainerId = "container-abc";
+
+        const auto formatted = FormatProcessCreation(gsl::as_writable_bytes(gsl::span{&event, 1}), &attribution);
+        const auto json = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(formatted.Details));
+        VERIFY_ARE_EQUAL(std::string("host-guid-1"), json.at("hostDeviceId").get<std::string>());
+        VERIFY_ARE_EQUAL(std::string("vm-guid-2"), json.at("wslDeviceId").get<std::string>());
+        VERIFY_ARE_EQUAL(std::string("Ubuntu"), json.at("distro").get<std::string>());
+        VERIFY_ARE_EQUAL(std::string("container-abc"), json.at("containerId").get<std::string>());
+        VERIFY_IS_TRUE(json.contains("distroId"));
+
+        VERIFY_IS_TRUE(formatted.Display.find(L"host-guid-1") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"vm-guid-2") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"Ubuntu") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"container-abc") != std::wstring::npos);
+    }
+
+    TEST_METHOD(FormatNetworkBindIncludesLocalPortAndAttribution)
+    {
+        using namespace wsl::windows::common::securityaudit;
+
+        LX_INIT_NETWORK_AUDIT event{};
+        event.Header.MessageType = event.Type;
+        event.Header.MessageSize = sizeof(event);
+        event.Operation = LX_NETWORK_AUDIT_OPERATION::Bind;
+        event.Fields = LxNetworkAuditResult;
+        event.TimestampNs = 987654321;
+        event.Result = 0;
+        event.Pid = 321;
+        event.Uid = 1000;
+        event.Euid = 1000;
+        event.PidNamespace = 4026532001;
+        event.Local.Family = 4;
+        event.Local.Port = 8080;
+        event.Local.Address[0] = 127;
+        event.Local.Address[3] = 1;
+
+        AuditAttribution attribution;
+        attribution.HostDeviceId = "host-guid-net";
+        attribution.WslDeviceId = "vm-guid-net";
+        attribution.DistroName = L"Debian";
+
+        const auto formatted = FormatNetworkAudit(gsl::as_writable_bytes(gsl::span{&event, 1}), &attribution);
+        const auto json = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(formatted.Details));
+        VERIFY_ARE_EQUAL(std::string("bind"), json.at("syscall").get<std::string>());
+        VERIFY_ARE_EQUAL(std::string("127.0.0.1"), json.at("localIp").get<std::string>());
+        VERIFY_ARE_EQUAL(uint32_t{8080}, json.at("localPort").get<uint32_t>());
+        VERIFY_ARE_EQUAL(std::string("987654321"), json.at("timestampNs").get<std::string>());
+        VERIFY_ARE_EQUAL(std::string("host-guid-net"), json.at("hostDeviceId").get<std::string>());
+        VERIFY_ARE_EQUAL(std::string("Debian"), json.at("distro").get<std::string>());
+
+        VERIFY_IS_TRUE(formatted.Display.find(L"127.0.0.1") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"8080") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"987654321") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"Debian") != std::wstring::npos);
+    }
+
+    TEST_METHOD(FormatSystemAuditIncludesContextAndNamespaceChange)
+    {
+        using namespace wsl::windows::common::securityaudit;
+
+        LX_INIT_SYSTEM_AUDIT event{};
+        event.Header.MessageType = event.Type;
+        event.Header.MessageSize = sizeof(event);
+        event.Operation = LX_SYSTEM_AUDIT_OPERATION::Unshare;
+        event.Fields = LxSystemAuditResult | LxSystemAuditNamespace;
+        event.TimestampNs = 555666777;
+        event.Result = -1;
+        event.Pid = 444;
+        event.Tid = 445;
+        event.Uid = 1000;
+        event.Euid = 1000;
+        event.Gid = 1000;
+        event.Egid = 1000;
+        event.PidNamespace = 4026532002;
+        event.MountNamespace = 4026532003;
+        event.NetworkNamespace = 4026532004;
+        event.NewUid = UINT32_MAX;
+        event.NewGid = UINT32_MAX;
+        event.NamespaceTypes = LxSystemAuditNamespaceMount | LxSystemAuditNamespaceNet;
+        event.OriginMountNamespace = 4026531840;
+        event.NewMountNamespace = 4026532999;
+        event.NewNetNamespace = 4026533000;
+
+        AuditAttribution attribution;
+        attribution.HostDeviceId = "host-guid-sys";
+        attribution.WslDeviceId = "vm-guid-sys";
+        attribution.DistroName = L"Ubuntu";
+
+        const auto formatted = FormatSystemAudit(gsl::as_writable_bytes(gsl::span{&event, 1}), &attribution);
+        const auto json = nlohmann::json::parse(wsl::shared::string::WideToMultiByte(formatted.Details));
+        VERIFY_ARE_EQUAL(std::string("unshare"), json.at("syscall").get<std::string>());
+        VERIFY_ARE_EQUAL(uint32_t{444}, json.at("pid").get<uint32_t>());
+        VERIFY_ARE_EQUAL(uint32_t{445}, json.at("tid").get<uint32_t>());
+        VERIFY_ARE_EQUAL(int64_t{-1}, json.at("result").get<int64_t>());
+        VERIFY_ARE_EQUAL(int64_t{1}, json.at("error").get<int64_t>());
+        VERIFY_ARE_EQUAL(uint32_t{4026531840}, json.at("namespaceChange").at("originMount").get<uint32_t>());
+        VERIFY_ARE_EQUAL(uint32_t{4026532999}, json.at("namespaceChange").at("mount").get<uint32_t>());
+        VERIFY_ARE_EQUAL(uint32_t{4026533000}, json.at("namespaceChange").at("net").get<uint32_t>());
+
+        VERIFY_IS_TRUE(formatted.Display.find(L"4026532999") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"4026531840") != std::wstring::npos);
+        VERIFY_IS_TRUE(formatted.Display.find(L"Ubuntu") != std::wstring::npos);
+    }
+
+    TEST_METHOD(NetworkConnectionsRequireAnIpEndpoint)
+    {
+        using namespace wsl::windows::common::securityaudit;
+
+        constexpr uint32_t categories = LxSecurityAuditNetworkSuccess | LxSecurityAuditNetworkFailure;
+        for (const auto operation :
+             {LX_NETWORK_AUDIT_OPERATION::Connect, LX_NETWORK_AUDIT_OPERATION::Accept, LX_NETWORK_AUDIT_OPERATION::Accept4})
+        {
+            LX_INIT_NETWORK_AUDIT event{};
+            event.Operation = operation;
+            event.Fields = LxNetworkAuditResult;
+            VERIFY_IS_FALSE(ShouldReportNetworkAudit(categories, event));
+
+            event.Local.Family = 4;
+            VERIFY_IS_TRUE(ShouldReportNetworkAudit(categories, event));
+
+            event.Local = {};
+            event.Remote.Family = 6;
+            VERIFY_IS_TRUE(ShouldReportNetworkAudit(categories, event));
+        }
+
+        LX_INIT_NETWORK_AUDIT pending{};
+        pending.Operation = LX_NETWORK_AUDIT_OPERATION::Connect;
+        pending.Fields = LxNetworkAuditResult;
+        pending.Result = -115; // EINPROGRESS
+        VERIFY_IS_FALSE(ShouldReportNetworkAudit(LxSecurityAuditNetworkFailure, pending));
+        pending.Remote.Family = 4;
+        VERIFY_IS_TRUE(ShouldReportNetworkAudit(LxSecurityAuditNetworkFailure, pending));
+        VERIFY_IS_FALSE(ShouldReportNetworkAudit(LxSecurityAuditNetworkSuccess, pending));
+    }
+
+    TEST_METHOD(CategoryPolicyOutcomeFiltering)
+    {
+        using namespace wsl::windows::common::securityaudit;
+
+        LX_INIT_NETWORK_AUDIT netSuccess{};
+        netSuccess.Fields = LxNetworkAuditResult;
+        netSuccess.Result = 0;
+
+        LX_INIT_NETWORK_AUDIT netFailure{};
+        netFailure.Fields = LxNetworkAuditResult;
+        netFailure.Result = -13;
+
+        LX_INIT_NETWORK_AUDIT netUnknown{};
+
+        VERIFY_IS_TRUE(ShouldReportNetworkAudit(LxSecurityAuditNetworkSuccess, netSuccess));
+        VERIFY_IS_FALSE(ShouldReportNetworkAudit(LxSecurityAuditNetworkSuccess, netFailure));
+        VERIFY_IS_FALSE(ShouldReportNetworkAudit(LxSecurityAuditNetworkSuccess, netUnknown));
+
+        VERIFY_IS_FALSE(ShouldReportNetworkAudit(LxSecurityAuditNetworkFailure, netSuccess));
+        VERIFY_IS_TRUE(ShouldReportNetworkAudit(LxSecurityAuditNetworkFailure, netFailure));
+        VERIFY_IS_FALSE(ShouldReportNetworkAudit(LxSecurityAuditNetworkFailure, netUnknown));
+
+        const uint32_t netBoth = LxSecurityAuditNetworkSuccess | LxSecurityAuditNetworkFailure;
+        VERIFY_IS_TRUE(ShouldReportNetworkAudit(netBoth, netSuccess));
+        VERIFY_IS_TRUE(ShouldReportNetworkAudit(netBoth, netFailure));
+        VERIFY_IS_TRUE(ShouldReportNetworkAudit(netBoth, netUnknown));
+
+        LX_INIT_SYSTEM_AUDIT nsFailure{};
+        nsFailure.Operation = LX_SYSTEM_AUDIT_OPERATION::SetNamespace;
+        nsFailure.Fields = LxSystemAuditResult;
+        nsFailure.Result = -1;
+        VERIFY_IS_FALSE(ShouldReportSystemAudit(LxSecurityAuditNamespaceSuccess, nsFailure));
+        VERIFY_IS_TRUE(ShouldReportSystemAudit(LxSecurityAuditNamespaceFailure, nsFailure));
+
+        LX_INIT_SYSTEM_AUDIT modSuccess{};
+        modSuccess.Operation = LX_SYSTEM_AUDIT_OPERATION::FinitModule;
+        modSuccess.Fields = LxSystemAuditResult;
+        modSuccess.Result = 0;
+        VERIFY_IS_TRUE(ShouldReportSystemAudit(LxSecurityAuditKernelModuleSuccess, modSuccess));
+        VERIFY_IS_FALSE(ShouldReportSystemAudit(LxSecurityAuditPrivilegeSuccess, modSuccess));
+    }
+
+    TEST_METHOD(AuditMountNamespacePolicyValues)
+    {
+        using namespace wsl::windows::policies;
+
+        // Default (not configured) must fail closed / disabled.
+        {
+            const auto key = OpenPoliciesKey();
+            if (!key || !GetPolicyValue(key.get(), c_auditMountNamespaceChanges).has_value())
+            {
+                VERIFY_ARE_EQUAL(c_auditMountNamespaceNone, GetAuditMountNamespaceChangesPolicy(key.get()));
+            }
+        }
+
+        for (const DWORD value :
+             {c_auditMountNamespaceNone, c_auditMountNamespaceSuccess, c_auditMountNamespaceFailure, c_auditMountNamespaceSuccessAndFailure})
+        {
+            RegistryKeyChange policy(HKEY_LOCAL_MACHINE, c_registryKey, c_auditMountNamespaceChanges, value);
+            const auto key = OpenPoliciesKey();
+            VERIFY_ARE_EQUAL(value, GetAuditMountNamespaceChangesPolicy(key.get()));
+        }
+
+        // Invalid out-of-range value must fall back to disabled.
+        {
+            RegistryKeyChange invalid(HKEY_LOCAL_MACHINE, c_registryKey, c_auditMountNamespaceChanges, DWORD{99});
+            const auto key = OpenPoliciesKey();
+            VERIFY_ARE_EQUAL(c_auditMountNamespaceNone, GetAuditMountNamespaceChangesPolicy(key.get()));
+        }
     }
 };
 } // namespace SecurityAuditTests

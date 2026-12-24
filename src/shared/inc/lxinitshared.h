@@ -428,7 +428,10 @@ typedef enum _LX_MESSAGE_TYPE
     LxMiniInitMessageTrimDistribution,
     LxMiniInitMessageTrimDistributionResponse,
     LxMessageWSLCMountModules,
-    LxInitMessageProcessExecuted,
+    LxInitMessageProcessExecutedDetails,
+    LxInitMessageProcessCreated,
+    LxInitMessageNetworkAudit,
+    LxInitMessageSystemAudit,
 } LX_MESSAGE_TYPE,
     *PLX_MESSAGE_TYPE;
 
@@ -548,7 +551,10 @@ inline auto ToString(LX_MESSAGE_TYPE messageType)
         X(LxMiniInitMessageTrimDistribution)
         X(LxMiniInitMessageTrimDistributionResponse)
         X(LxMessageWSLCMountModules)
-        X(LxInitMessageProcessExecuted)
+        X(LxInitMessageProcessExecutedDetails)
+        X(LxInitMessageProcessCreated)
+        X(LxInitMessageNetworkAudit)
+        X(LxInitMessageSystemAudit)
 
     default:
         return "<unexpected LX_MESSAGE_TYPE>";
@@ -1403,6 +1409,8 @@ typedef struct _LX_MINI_INIT_CONFIG_MESSAGE
     bool MountGpuShares;
     bool EnableInboxGpuLibs;
     bool EnableSecurityAudit;
+    bool IncludeAuditCommandLine;
+    uint32_t SecurityAuditCategories;
     LX_MINI_INIT_NETWORKING_CONFIGURATION NetworkingConfiguration;
     char Buffer[];
 
@@ -1413,6 +1421,8 @@ typedef struct _LX_MINI_INIT_CONFIG_MESSAGE
         FIELD(EntropyOffset),
         FIELD(EnableInboxGpuLibs),
         FIELD(EnableSecurityAudit),
+        FIELD(IncludeAuditCommandLine),
+        FIELD(SecurityAuditCategories),
         FIELD(NetworkingConfiguration.NetworkingMode),
         FIELD(NetworkingConfiguration.PortTrackerType),
         FIELD(NetworkingConfiguration.EphemeralPortRangeStart),
@@ -1541,14 +1551,241 @@ typedef struct _LX_MINI_INIT_CHILD_EXIT_MESSAGE
     PRETTY_PRINT(FIELD(Header), FIELD(ChildPid), FIELD(InstanceId));
 } LX_MINI_INIT_CHILD_EXIT_MESSAGE, *PLX_MINI_INIT_CHILD_EXIT_MESSAGE;
 
-struct LX_INIT_PROCESS_EXECUTED
+enum LX_SECURITY_AUDIT_CATEGORY : uint32_t
 {
-    static inline auto Type = LxInitMessageProcessExecuted;
-    MESSAGE_HEADER Header;
-    uint32_t Pid;
-
-    PRETTY_PRINT(FIELD(Header), FIELD(Pid));
+    LxSecurityAuditNone = 0,
+    LxSecurityAuditProcessExecution = 1u << 0,
+    LxSecurityAuditProcessCreation = 1u << 1,
+    LxSecurityAuditNetworkSuccess = 1u << 2,
+    LxSecurityAuditNetworkFailure = 1u << 3,
+    LxSecurityAuditKernelModuleSuccess = 1u << 4,
+    LxSecurityAuditPrivilegeSuccess = 1u << 5,
+    LxSecurityAuditNamespaceSuccess = 1u << 6,
+    LxSecurityAuditNamespaceFailure = 1u << 7,
+    LxSecurityAuditAll = (1u << 8) - 1
 };
+
+enum LX_PROCESS_EXECUTION_FLAGS : uint32_t
+{
+    LxProcessExecutablePathTruncated = 1,
+    LxProcessCwdTruncated = 2,
+    LxProcessArgvTruncated = 4
+};
+
+struct LX_INIT_PROCESS_EXECUTED_DETAILS
+{
+    static inline auto Type = LxInitMessageProcessExecutedDetails;
+    MESSAGE_HEADER Header;
+    uint64_t TimestampNs;
+    uint32_t Pid;
+    uint32_t Tid;
+    uint32_t Ppid;
+    uint32_t PidNamespace;
+    uint32_t MountNamespace;
+    uint32_t NetworkNamespace;
+    uint32_t Uid;
+    uint32_t Euid;
+    uint32_t Gid;
+    uint32_t Egid;
+    uint32_t Flags;
+    uint32_t ExecutablePathOffset;
+    uint32_t ExecutableOffset;
+    uint32_t CwdOffset;
+    uint32_t ArgvOffset;
+    uint32_t ArgvBytes;
+    char Buffer[0];
+
+    // Keep paths and command lines out of socket diagnostic traces.
+    PRETTY_PRINT(FIELD(Header), FIELD(Pid), FIELD(Tid), FIELD(Flags));
+};
+
+static_assert(offsetof(LX_INIT_PROCESS_EXECUTED_DETAILS, Buffer) == sizeof(LX_INIT_PROCESS_EXECUTED_DETAILS));
+
+struct LX_INIT_PROCESS_CREATED
+{
+    static inline auto Type = LxInitMessageProcessCreated;
+    MESSAGE_HEADER Header;
+    uint64_t TimestampNs;
+    uint64_t CgroupId;
+    uint32_t ParentPid;
+    uint32_t ChildPid;
+    uint32_t ChildTid;
+    // These describe the creating task's context.
+    uint32_t PidNamespace;
+    uint32_t MountNamespace;
+    uint32_t NetworkNamespace;
+    uint32_t Uid;
+    uint32_t Gid;
+
+    PRETTY_PRINT(FIELD(Header), FIELD(ParentPid), FIELD(ChildPid), FIELD(ChildTid));
+};
+
+enum class LX_NETWORK_AUDIT_OPERATION : uint32_t
+{
+    Socket,
+    Connect,
+    Bind,
+    Accept = 4,
+    Accept4 = 6
+};
+
+enum LX_NETWORK_AUDIT_FIELDS : uint32_t
+{
+    LxNetworkAuditResult = 1,
+    LxNetworkAuditProtocol = 2
+};
+
+struct LX_AUDIT_ENDPOINT
+{
+    // Use protocol-independent family values, not the differing Linux/Windows AF_INET6 constants.
+    uint32_t Family; // 0 = unavailable, 4 = IPv4, 6 = IPv6
+    uint32_t Port;   // Host byte order; zero means unavailable.
+    uint8_t Address[16];
+};
+
+struct LX_INIT_NETWORK_AUDIT
+{
+    static inline auto Type = LxInitMessageNetworkAudit;
+    MESSAGE_HEADER Header;
+    LX_NETWORK_AUDIT_OPERATION Operation;
+    uint32_t Fields;
+    uint64_t TimestampNs;
+    int64_t Result;
+    uint32_t Pid;
+    uint32_t Uid;
+    uint32_t Euid;
+    uint32_t PidNamespace;
+    uint32_t MountNamespace;
+    uint32_t NetworkNamespace;
+    int32_t Protocol;
+    LX_AUDIT_ENDPOINT Local;
+    LX_AUDIT_ENDPOINT Remote;
+
+    PRETTY_PRINT(FIELD(Header));
+};
+
+enum class LX_SYSTEM_AUDIT_OPERATION : uint32_t
+{
+    InitModule,
+    FinitModule,
+    SetUid,
+    SetGid,
+    SetResGid = 5,
+    SetNamespace = 10,
+    Unshare
+};
+
+enum LX_SYSTEM_AUDIT_FIELDS : uint32_t
+{
+    LxSystemAuditResult = 1,
+    LxSystemAuditUid = 2,
+    LxSystemAuditGid = 4,
+    LxSystemAuditNamespace = 8
+};
+
+enum LX_SYSTEM_AUDIT_NAMESPACE_TYPES : uint32_t
+{
+    LxSystemAuditNamespaceNone = 0,
+    LxSystemAuditNamespaceCgroup = 1u << 0,
+    LxSystemAuditNamespaceIpc = 1u << 1,
+    LxSystemAuditNamespaceNet = 1u << 2,
+    LxSystemAuditNamespaceMount = 1u << 3,
+    LxSystemAuditNamespacePid = 1u << 4,
+    LxSystemAuditNamespaceTime = 1u << 5,
+    LxSystemAuditNamespaceUser = 1u << 6,
+    LxSystemAuditNamespaceUts = 1u << 7,
+    LxSystemAuditNamespaceAll = (1u << 8) - 1
+};
+
+struct LX_INIT_SYSTEM_AUDIT
+{
+    static inline auto Type = LxInitMessageSystemAudit;
+    MESSAGE_HEADER Header;
+    LX_SYSTEM_AUDIT_OPERATION Operation;
+    uint32_t Fields;
+    uint64_t TimestampNs;
+    int64_t Result;
+    uint32_t Pid;
+    uint32_t Tid;
+    uint32_t Uid;
+    uint32_t Euid;
+    uint32_t Gid;
+    uint32_t Egid;
+    uint32_t PidNamespace;
+    uint32_t MountNamespace;
+    uint32_t NetworkNamespace;
+    uint32_t NewUid;
+    uint32_t NewGid;
+    uint32_t NamespaceTypes;
+    uint32_t OriginMountNamespace;
+    uint32_t NewCgroupNamespace;
+    uint32_t NewIpcNamespace;
+    uint32_t NewNetNamespace;
+    uint32_t NewMountNamespace;
+    uint32_t NewPidNamespace;
+    uint32_t NewTimeNamespace;
+    uint32_t NewUserNamespace;
+    uint32_t NewUtsNamespace;
+
+    PRETTY_PRINT(FIELD(Header));
+};
+
+inline bool ShouldAuditOutcome(bool allowSuccess, bool allowFailure, bool hasResult, int64_t result)
+{
+    if (!allowSuccess && !allowFailure)
+    {
+        return false;
+    }
+    if (allowSuccess && allowFailure)
+    {
+        return true;
+    }
+    if (!hasResult)
+    {
+        return false;
+    }
+    return result >= 0 ? allowSuccess : allowFailure;
+}
+
+inline bool ShouldAuditNetworkEvent(uint32_t categories, const LX_INIT_NETWORK_AUDIT& event)
+{
+    if ((event.Operation == LX_NETWORK_AUDIT_OPERATION::Connect || event.Operation == LX_NETWORK_AUDIT_OPERATION::Accept ||
+         event.Operation == LX_NETWORK_AUDIT_OPERATION::Accept4) &&
+        event.Local.Family == 0 && event.Remote.Family == 0)
+    {
+        return false;
+    }
+
+    return ShouldAuditOutcome(
+        (categories & LxSecurityAuditNetworkSuccess) != 0,
+        (categories & LxSecurityAuditNetworkFailure) != 0,
+        (event.Fields & LxNetworkAuditResult) != 0,
+        event.Result);
+}
+
+inline bool ShouldAuditSystemEvent(uint32_t categories, const LX_INIT_SYSTEM_AUDIT& event)
+{
+    const bool hasResult = (event.Fields & LxSystemAuditResult) != 0;
+    switch (event.Operation)
+    {
+    case LX_SYSTEM_AUDIT_OPERATION::InitModule:
+    case LX_SYSTEM_AUDIT_OPERATION::FinitModule:
+        return ShouldAuditOutcome((categories & LxSecurityAuditKernelModuleSuccess) != 0, false, hasResult, event.Result);
+    case LX_SYSTEM_AUDIT_OPERATION::SetUid:
+    case LX_SYSTEM_AUDIT_OPERATION::SetGid:
+    case LX_SYSTEM_AUDIT_OPERATION::SetResGid:
+        return ShouldAuditOutcome((categories & LxSecurityAuditPrivilegeSuccess) != 0, false, hasResult, event.Result);
+    case LX_SYSTEM_AUDIT_OPERATION::SetNamespace:
+    case LX_SYSTEM_AUDIT_OPERATION::Unshare:
+        return ShouldAuditOutcome(
+            (categories & LxSecurityAuditNamespaceSuccess) != 0,
+            (categories & LxSecurityAuditNamespaceFailure) != 0,
+            hasResult,
+            event.Result);
+    default:
+        return false;
+    }
+}
 
 typedef struct _LX_MINI_INIT_MOUNT_FOLDER_MESSAGE
 {

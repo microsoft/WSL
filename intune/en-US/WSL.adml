@@ -50,6 +50,13 @@
         <string id="NetworkingModeMirrored"><!-- _locComment_text="{Locked}" -->Mirrored</string>
         <string id="NetworkingModeVirtioProxy"><!-- _locComment_text="{Locked}" -->Consomme</string>
 
+        <string id="AuditMountNamespaceChanges"><!-- _locComment_text='{Locked="WSL"}' -->Audit mount and namespace changes</string>
+        <string id="AuditMountNamespaceChangesExplain"><!-- _locComment_text='{Locked="WSL"}{Locked="Microsoft-Windows-WSL/SecurityAudit"}' -->This policy controls whether WSL logs Linux mount and namespace change operations (such as setns and unshare) to Microsoft-Windows-WSL/SecurityAudit in Event Viewer. Auditing defaults to off when not configured.</string>
+        <string id="AuditMountNamespaceNone">No auditing</string>
+        <string id="AuditMountNamespaceSuccess">Success</string>
+        <string id="AuditMountNamespaceFailure">Failure</string>
+        <string id="AuditMountNamespaceSuccessAndFailure">Success and Failure</string>
+
         <string id="WSLContainer"><!-- _locComment_text='{Locked="WSL"}' -->WSL container</string>
 
         <string id="AllowWSLContainer"><!-- _locComment_text='{Locked="WSL"}' -->Allow WSL container</string>
@@ -64,6 +71,9 @@
     <presentationTable>
       <presentation id="DefaultNetworkingMode">
         <dropdownList refId="DefaultNetworkingMode_Dropdown" noSort="true" defaultItem="1">Default Networking Mode</dropdownList>
+      </presentation>
+      <presentation id="AuditMountNamespaceChanges">
+        <dropdownList refId="AuditMountNamespaceChanges_Dropdown" noSort="true" defaultItem="0">Audit Mount and Namespace Changes</dropdownList>
       </presentation>
       <presentation id="WSLContainerRegistryAllowlist">
         <listBox refId="WSLContainerRegistryAllowlist_Input">Allowed registries</listBox>

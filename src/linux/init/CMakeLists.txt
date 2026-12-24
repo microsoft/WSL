@@ -17,6 +17,10 @@ set(SOURCES
     telemetry.cpp
     timezone.cpp
     SecCompDispatcher.cpp
+    securityaudit/ProcessCreationAuditDecoder.cpp
+    securityaudit/ProcessExecutionAuditDecoder.cpp
+    securityaudit/NetworkAuditDecoder.cpp
+    securityaudit/SystemAuditDecoder.cpp
     SecurityAudit.cpp
     util.cpp
     WslDistributionConfig.cpp
@@ -42,6 +46,10 @@ set(HEADERS
     telemetry.h
     timezone.h
     SecCompDispatcher.h
+    securityaudit/ProcessCreationAuditDecoder.h
+    securityaudit/ProcessExecutionAuditDecoder.h
+    securityaudit/NetworkAuditDecoder.h
+    securityaudit/SystemAuditDecoder.h
     util.h
     WslDistributionConfig.h
     wslinfo.h
@@ -55,6 +63,7 @@ list(APPEND HEADERS
     "${AUDIT_PAYLOAD_DIRECTORY}/ebpf_arch_macros.h")
 
 set(LINUX_CXXFLAGS ${LINUX_CXXFLAGS}
+    -I "${CMAKE_CURRENT_LIST_DIR}"
     -I "${CMAKE_CURRENT_LIST_DIR}/../netlinkutil"
     -I "${AUDIT_PAYLOAD_DIRECTORY}")
 
