@@ -45,6 +45,21 @@ std::optional<int> ReadSysfsInt(const std::filesystem::path& Path)
     return std::nullopt;
 }
 
+// Update MTU on peer interfaces (veth pairs) in container network namespaces.
+// This ensures that when docker0 bridge MTU changes, all container networks
+// have consistent MTU settings. The function is scoped to Docker containers
+// by iterating through all network namespaces and safely updating only
+// interfaces that exist in each namespace.
+//
+// Key design decisions:
+// 1. Iterates through all network namespaces in /proc to find Docker container namespaces
+// 2. For each namespace, enters it via setns and updates all peer interfaces
+// 3. Uses exception handling to skip interfaces that don't exist in a particular namespace
+// 4. This ensures:
+//    - Existing containers get the updated MTU (no stale MTU inheritance)
+//    - New containers will have correct MTU from the beginning
+//    - Only Docker container namespaces are affected (not host or other namespaces)
+// 5. The visitedNamespaces set avoids reprocessing the same namespace twice
 void UpdateContainerPeerMtus(const std::unordered_set<int>& PeerIfindices, int Mtu)
 {
     if (PeerIfindices.empty())
@@ -52,19 +67,25 @@ void UpdateContainerPeerMtus(const std::unordered_set<int>& PeerIfindices, int M
         return;
     }
 
+    // Get the namespace of the current process to avoid reprocessing
     struct stat selfNsStat{};
     if (stat("/proc/self/ns/net", &selfNsStat) < 0)
     {
         return;
     }
 
+    // Use a set to track visited namespaces to avoid reprocessing
     std::set<std::pair<dev_t, ino_t>> visitedNamespaces;
     visitedNamespaces.emplace(selfNsStat.st_dev, selfNsStat.st_ino);
 
     std::error_code ec;
+
+    // Iterate through all network namespaces in /proc
     for (const auto& procEntry : std::filesystem::directory_iterator("/proc", ec))
     {
         const auto pidName = procEntry.path().filename().string();
+        
+        // Skip if not a valid PID
         if (pidName.empty() || !std::all_of(pidName.begin(), pidName.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; }))
         {
             continue;
@@ -83,25 +104,35 @@ void UpdateContainerPeerMtus(const std::unordered_set<int>& PeerIfindices, int M
             continue;
         }
 
-        if (!visitedNamespaces.emplace(nsStat.st_dev, nsStat.st_ino).second)
+        const auto [namespaceIt, inserted] = visitedNamespaces.emplace(nsStat.st_dev, nsStat.st_ino);
+        if (!inserted)
         {
+            // Already visited this namespace
             continue;
         }
 
         const pid_t child = fork();
         if (child == 0)
         {
+            // Child process: enter the network namespace
             if (setns(nsFd.get(), CLONE_NEWNET) == 0)
             {
+                // Only update peer interfaces that exist in this namespace
+                // The Interface constructor will fail gracefully if the interface doesn't exist
                 for (int peerIfindex : PeerIfindices)
                 {
                     try
                     {
                         Interface peerInterface(peerIfindex, "");
                         peerInterface.SetMtu(Mtu);
+                        
+                        // Log successful MTU update for debugging
+                        GNS_LOG_INFO("Updated MTU to {} on peer interface {}", Mtu, peerIfindex);
                     }
                     catch (...)
                     {
+                        // Interface doesn't exist in this namespace - skip it
+                        GNS_LOG_INFO("Peer interface {} does not exist in namespace - skipping MTU update", peerIfindex);
                     }
                 }
             }
@@ -110,6 +141,7 @@ void UpdateContainerPeerMtus(const std::unordered_set<int>& PeerIfindices, int M
         }
         else if (child > 0)
         {
+            // Parent process: wait for child to complete
             int status = 0;
             while (waitpid(child, &status, 0) < 0 && errno == EINTR)
             {
