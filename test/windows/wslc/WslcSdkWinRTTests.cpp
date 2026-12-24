@@ -2715,6 +2715,19 @@ class WslcSdkWinRtTests
         VERIFY_IS_FALSE(exitFired.load());
     }
 
+    static HRESULT TryClose(auto const& object)
+    {
+        try
+        {
+            object.Close();
+            return S_OK;
+        }
+        catch (winrt::hresult_error const& error)
+        {
+            return error.code();
+        }
+    }
+
     WSLC_TEST_METHOD(ProcessIoEventsCloseFromCallbackFails)
     {
         for (const auto kind : {ProcessCallbackKind::Output, ProcessCallbackKind::Error, ProcessCallbackKind::Exit})
@@ -2728,25 +2741,13 @@ class WslcSdkWinRtTests
             auto opened = m_defaultSession.OpenContainer(container.Id(), WSLCSDK::ProcessOutputMode::Event);
             auto process = opened.InitProcess();
 
-            auto tryClose = [](auto const& object) -> HRESULT {
-                try
-                {
-                    object.Close();
-                    return S_OK;
-                }
-                catch (winrt::hresult_error const& error)
-                {
-                    return error.code();
-                }
-            };
-
             std::promise<std::pair<HRESULT, HRESULT>> closePromise;
             std::promise<void> exitPromise;
             std::atomic<bool> closeAttempted{false};
             AddProcessCallback(process, kind, [&]() {
                 if (!closeAttempted.exchange(true))
                 {
-                    closePromise.set_value({tryClose(process), tryClose(opened)});
+                    closePromise.set_value({TryClose(process), TryClose(opened)});
                 }
             });
             process.Exited([&](int32_t) { exitPromise.set_value(); });
@@ -2797,6 +2798,98 @@ class WslcSdkWinRtTests
             process.Start();
             auto owner = process;
             VerifyFinalReleaseFromCallback(std::move(owner), std::move(process), kind);
+        }
+    }
+
+    WSLC_TEST_METHOD(ProcessIoEventsCloseFromOtherCallbackFails)
+    {
+        const std::wstring_view initCommand[] = {L"/bin/sleep", L"infinity"};
+        auto settings = WSLCSDK::ContainerSettings(L"debian:latest");
+        settings.InitProcess(MakeProcessSettings(initCommand));
+        auto container = m_defaultSession.CreateContainer(settings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+        auto opened = m_defaultSession.OpenContainer(container.Id(), WSLCSDK::ProcessOutputMode::Event);
+        opened.Start();
+        auto target = opened.InitProcess();
+        const auto pid = target.Pid();
+
+        const std::wstring_view command[] = {L"/bin/true"};
+        auto source = container.CreateProcess(MakeProcessSettings(command, false, WSLCSDK::ProcessOutputMode::Event));
+        auto result = std::make_shared<std::promise<std::pair<HRESULT, HRESULT>>>();
+        source.Exited([opened, target, result](int32_t) { result->set_value({TryClose(target), TryClose(opened)}); });
+        source.Start();
+
+        auto future = result->get_future();
+        VERIFY_ARE_EQUAL(future.wait_for(2min), std::future_status::ready);
+        const auto [processHr, containerHr] = future.get();
+        VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE), processHr);
+        VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE), containerHr);
+        VERIFY_ARE_EQUAL(pid, target.Pid());
+        VERIFY_IS_TRUE(opened.InitProcess() == target);
+        target.Close();
+        opened.Close();
+    }
+
+    WSLC_TEST_METHOD(ProcessIoEventsReciprocalFinalReleaseFromCallbacks)
+    {
+        const std::wstring_view initCommand[] = {L"/bin/sleep", L"infinity"};
+        auto settings = WSLCSDK::ContainerSettings(L"debian:latest");
+        settings.InitProcess(MakeProcessSettings(initCommand));
+        auto container = m_defaultSession.CreateContainer(settings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+        container.Start();
+
+        struct CallbackState
+        {
+            wil::unique_event entered[2];
+            wil::unique_event release{wil::EventOptions::ManualReset};
+            wil::unique_event returned[2];
+            wil::unique_event destroyed[2];
+        };
+        struct DestructionSignal
+        {
+            std::shared_ptr<CallbackState> state;
+            size_t index;
+            ~DestructionSignal()
+            {
+                state->destroyed[index].SetEvent();
+            }
+        };
+        auto state = std::make_shared<CallbackState>();
+        const std::wstring_view command[] = {L"/bin/sh", L"-c", L"read line; echo ready"};
+        auto processSettings = MakeProcessSettings(command, true, WSLCSDK::ProcessOutputMode::Event);
+        WSLCSDK::Process processes[] = {container.CreateProcess(processSettings), container.CreateProcess(processSettings)};
+        constexpr DWORD timeoutMs = 120000;
+        auto unblock = wil::scope_exit([&] { state->release.SetEvent(); });
+        for (size_t i = 0; i < 2; ++i)
+        {
+            state->entered[i].create();
+            state->returned[i].create();
+            state->destroyed[i].create();
+            processes[i].Exited([signal = std::make_shared<DestructionSignal>(state, i)](int32_t) {});
+            processes[i].OutputReceived([state, i, peer = processes[1 - i]](auto const&) mutable {
+                state->entered[i].SetEvent();
+                if (state->release.wait(timeoutMs))
+                {
+                    peer = nullptr;
+                    state->returned[i].SetEvent();
+                }
+            });
+            processes[i].Start();
+        }
+
+        for (auto& process : processes)
+        {
+            WriteToProcessStdin(process, L"go\n");
+            process = nullptr;
+        }
+        VERIFY_IS_TRUE(state->entered[0].wait(timeoutMs));
+        VERIFY_IS_TRUE(state->entered[1].wait(timeoutMs));
+        state->release.SetEvent();
+        for (size_t i = 0; i < 2; ++i)
+        {
+            VERIFY_IS_TRUE(state->returned[i].wait(timeoutMs));
+            VERIFY_IS_TRUE(state->destroyed[i].wait(timeoutMs));
         }
     }
 
