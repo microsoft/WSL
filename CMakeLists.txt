@@ -83,6 +83,17 @@ FetchContent_Declare(nlohmannjson
 FetchContent_MakeAvailable(nlohmannjson)
 FetchContent_GetProperties(nlohmannjson SOURCE_DIR NLOHMAN_JSON_SOURCE_DIR)
 
+set(LIBURING_VERSION_MAJOR 2)
+set(LIBURING_VERSION_MINOR 15)
+set(LIBURING_TAG liburing-${LIBURING_VERSION_MAJOR}.${LIBURING_VERSION_MINOR})
+FetchContent_Declare(liburing
+                     URL https://github.com/axboe/liburing/archive/refs/tags/${LIBURING_TAG}.tar.gz
+                     URL_HASH SHA256=8d052f2622dcb3678cbaee5ff582a87572672a6c0a56533cdda5b65cb636120a
+                     DOWNLOAD_NO_EXTRACT TRUE
+                     PATCH_COMMAND ${CMAKE_COMMAND} -E tar xf <DOWNLOADED_FILE> -- liburing-${LIBURING_TAG}/src)
+FetchContent_MakeAvailable(liburing)
+set(LIBURING_SRC ${liburing_SOURCE_DIR}/liburing-${LIBURING_TAG}/src)
+
 FetchContent_Declare(yaml-cpp
                      URL https://github.com/jbeder/yaml-cpp/releases/download/yaml-cpp-0.9.0/yaml-cpp-yaml-cpp-0.9.0.tar.gz
                      URL_HASH SHA256=298593d9c440fd9034b8b193d96318b76d49bc97c6ceadb7b0836edf0b6d7539)
@@ -475,6 +486,8 @@ set(LINUX_COMMON_FLAGS --gcc-toolchain=${LINUXSDK_PATH}
                        -isystem ${LINUXSDK_PATH}/include/c++/v1
                        -isystem ${LINUXSDK_PATH}/include
                        -isystem ${GSL_SOURCE_DIR}/include
+                       -isystem ${LIBURING_SRC}/include
+                       -isystem ${liburing_BINARY_DIR}/include
                        -isystem "${WSLDEPS_SOURCE_DIR}/include/lxcore"
                        -isystem "${WSLDEPS_SOURCE_DIR}/include/schemas"
                        -I "${CMAKE_CURRENT_LIST_DIR}/src/linux/inc"
@@ -610,6 +623,7 @@ endif()
 
 add_subdirectory(src/linux/netlinkutil)
 add_subdirectory(src/linux/mountutil)
+add_subdirectory(src/linux/liburing)
 add_subdirectory(src/linux/plan9)
 add_subdirectory(src/linux/init)
 add_subdirectory(localization)

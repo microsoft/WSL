@@ -16,7 +16,8 @@ struct Share
 
 struct Root final : public IRoot
 {
-    Root(std::shared_ptr<const Share> share, int rootFd, uid_t uid, gid_t gid) : Share{share}, RootFd{rootFd}, Uid{uid}, Gid{gid}
+    Root(std::shared_ptr<const Share> share, int rootFd, IFileIo& fileIo, uid_t uid, gid_t gid) :
+        Share{share}, RootFd{rootFd}, FileIo{fileIo}, Uid{uid}, Gid{gid}
     {
         Plan9TraceLoggingProvider::LogMessage(std::format("Instantiate root, uid={}", uid));
         if (uid == -1)
@@ -55,6 +56,7 @@ struct Root final : public IRoot
     std::shared_ptr<const Share> Share;
 
     int RootFd;
+    IFileIo& FileIo;
 
     // The uid that the client attached with, and the associated primary gid.
     // If these are -1, then no change is necessary.
@@ -126,7 +128,6 @@ private:
     std::string m_FileName;
     std::unique_ptr<DirectoryEnumerator> m_Enumerator;
     wil::unique_fd m_File;
-    CoroutineIoIssuer m_Io;
     const std::shared_ptr<const Root> m_Root;
     Qid m_Qid{};
     dev_t m_Device{};

@@ -110,6 +110,26 @@
                     "hash": "sha1:48c2c76de06fde8cf36faf039509b38b3ae90b5b"
                 }
             }
+        },
+        {
+            "component": {
+                "type": "git",
+                "git": {
+                    "repositoryUrl": "https://github.com/axboe/liburing",
+                    "commitHash": "d41bf9220ec39277ff235379e9089d9e0fd6c2a5"
+                }
+            }
+        },
+        {
+            "component": {
+                "type": "other",
+                "other": {
+                    "name": "liburing",
+                    "version": "2.15",
+                    "downloadUrl": "https://github.com/axboe/liburing/archive/refs/tags/liburing-2.15.tar.gz",
+                    "hash": "sha1:daa56af1bd2378f5a11e8efca55c18cbdefe6c03"
+                }
+            }
         }
     ]
 }
