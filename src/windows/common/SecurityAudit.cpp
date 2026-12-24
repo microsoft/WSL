@@ -400,4 +400,191 @@ void ReportEvent(
     }
 }
 
+QueuedEventWriter::QueuedEventWriter(
+    ReportCallback report, size_t maxBytes, std::chrono::milliseconds drainTimeout, ErrorCallback onError) :
+    m_report(std::move(report)),
+    m_onError(std::move(onError)),
+    m_maxBytes(maxBytes),
+    m_drainTimeout(drainTimeout),
+    m_worker(&QueuedEventWriter::WorkerLoop, this)
+{
+}
+
+QueuedEventWriter::~QueuedEventWriter()
+{
+    Stop();
+}
+
+size_t QueuedEventWriter::EstimateEventBytes(size_t payloadSize, const AuditAttribution& attribution) noexcept
+{
+    size_t total = sizeof(PendingEvent) + payloadSize;
+    if (attribution.HostDeviceId)
+    {
+        total += attribution.HostDeviceId->size();
+    }
+    if (attribution.WslDeviceId)
+    {
+        total += attribution.WslDeviceId->size();
+    }
+    if (attribution.DistroName)
+    {
+        total += attribution.DistroName->size() * sizeof(wchar_t);
+    }
+    if (attribution.ContainerId)
+    {
+        total += attribution.ContainerId->size();
+    }
+    return total;
+}
+
+bool QueuedEventWriter::Enqueue(gsl::span<const gsl::byte> bytes, AuditAttribution attribution)
+{
+    const auto accountedBytes = EstimateEventBytes(bytes.size(), attribution);
+    uint64_t dropsToLog = 0;
+    {
+        std::lock_guard lock{m_mutex};
+        if (m_stopping)
+        {
+            return false;
+        }
+
+        if (accountedBytes > m_maxBytes || m_queuedBytes + accountedBytes > m_maxBytes)
+        {
+            ++m_droppedCount;
+            ++m_unreportedDrops;
+            const auto now = std::chrono::steady_clock::now();
+            if (m_lastDropLog.time_since_epoch().count() == 0 || (now - m_lastDropLog) >= std::chrono::seconds(5))
+            {
+                dropsToLog = m_unreportedDrops;
+                m_unreportedDrops = 0;
+                m_lastDropLog = now;
+            }
+        }
+        else
+        {
+            PendingEvent item;
+            item.Bytes.assign(bytes.begin(), bytes.end());
+            item.Attribution = std::move(attribution);
+            item.AccountedBytes = accountedBytes;
+            m_queuedBytes += accountedBytes;
+            m_queue.push_back(std::move(item));
+            m_cv.notify_one();
+            return true;
+        }
+    }
+
+    if (dropsToLog > 0)
+    {
+        WSL_LOG("SecurityAuditQueueDroppedEvents", TraceLoggingValue(dropsToLog, "DroppedEvents"));
+    }
+
+    return false;
+}
+
+void QueuedEventWriter::Stop()
+{
+    {
+        std::lock_guard lock{m_mutex};
+        if (!m_stopping)
+        {
+            m_stopping = true;
+            m_drainDeadline = std::chrono::steady_clock::now() + m_drainTimeout;
+        }
+    }
+    m_cv.notify_all();
+    if (m_worker.joinable())
+    {
+        m_worker.join();
+    }
+}
+
+uint64_t QueuedEventWriter::DroppedCount() const noexcept
+{
+    std::lock_guard lock{m_mutex};
+    return m_droppedCount;
+}
+
+size_t QueuedEventWriter::QueuedBytes() const noexcept
+{
+    std::lock_guard lock{m_mutex};
+    return m_queuedBytes;
+}
+
+HRESULT QueuedEventWriter::FatalError() const noexcept
+{
+    std::lock_guard lock{m_mutex};
+    return m_fatalError;
+}
+
+void QueuedEventWriter::WorkerLoop()
+{
+    wslutil::SetThreadDescription(L"SecurityAudit - Writer");
+    for (;;)
+    {
+        PendingEvent event;
+        {
+            std::unique_lock lock{m_mutex};
+            m_cv.wait(lock, [&] { return !m_queue.empty() || m_stopping; });
+            if (m_queue.empty())
+            {
+                break;
+            }
+
+            if (m_stopping && std::chrono::steady_clock::now() >= m_drainDeadline)
+            {
+                const auto remaining = m_queue.size();
+                m_droppedCount += remaining;
+                m_queue.clear();
+                m_queuedBytes = 0;
+                WSL_LOG(
+                    "SecurityAuditQueueDrainTimeout",
+                    TraceLoggingValue(remaining, "DroppedEvents"),
+                    TraceLoggingValue(m_drainTimeout.count(), "DrainTimeoutMs"));
+                break;
+            }
+
+            event = std::move(m_queue.front());
+            m_queue.pop_front();
+            m_queuedBytes -= event.AccountedBytes;
+        }
+
+        try
+        {
+            m_report(gsl::make_span(event.Bytes), event.Attribution);
+        }
+        catch (...)
+        {
+            const auto hr = wil::ResultFromCaughtException();
+            LOG_CAUGHT_EXCEPTION();
+            {
+                std::lock_guard lock{m_mutex};
+                m_fatalError = hr;
+                m_stopping = true;
+                m_queue.clear();
+                m_queuedBytes = 0;
+            }
+            if (m_onError)
+            {
+                try
+                {
+                    m_onError(hr);
+                }
+                CATCH_LOG();
+            }
+            break;
+        }
+    }
+
+    uint64_t finalDrops = 0;
+    {
+        std::lock_guard lock{m_mutex};
+        finalDrops = m_unreportedDrops;
+        m_unreportedDrops = 0;
+    }
+    if (finalDrops > 0)
+    {
+        WSL_LOG("SecurityAuditQueueDroppedEvents", TraceLoggingValue(finalDrops, "DroppedEvents"));
+    }
+}
+
 } // namespace wsl::windows::common::securityaudit

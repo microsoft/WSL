@@ -521,8 +521,16 @@ try
     constexpr size_t c_maxCachedContainers = 4096;
     auto self = wil::run_as_self();
     securityaudit::EventSource source{m_vmIdString};
-    const auto hostDeviceId = securityaudit::GetHostDeviceId();
-    const auto wslDeviceId = wsl::shared::string::GuidToString<char>(m_vmId);
+    securityaudit::AuditAttribution baseAttribution{
+        securityaudit::GetHostDeviceId(), wsl::shared::string::GuidToString<char>(m_vmId)};
+    securityaudit::QueuedEventWriter writer{
+        [&](gsl::span<gsl::byte> eventBytes, const securityaudit::AuditAttribution& attribution) {
+            baseAttribution.ContainerId = attribution.ContainerId;
+            securityaudit::ReportEvent(source, eventBytes, Categories, IncludeCommandLine, &baseAttribution);
+        },
+        securityaudit::QueuedEventWriter::c_defaultMaxBytes,
+        securityaudit::QueuedEventWriter::c_defaultDrainTimeout,
+        [this](HRESULT hr) { ReportAuditUnavailable(hr); }};
     std::unordered_map<uint64_t, std::string> containerIds;
     for (;;)
     {
@@ -556,8 +564,6 @@ try
 
         const auto cgroupId = securityaudit::GetAuditEventContext(bytes).CgroupId;
         securityaudit::AuditAttribution attribution;
-        attribution.HostDeviceId = hostDeviceId;
-        attribution.WslDeviceId = wslDeviceId;
         if (cgroupId != 0)
         {
             if (const auto found = containerIds.find(cgroupId); found != containerIds.end())
@@ -565,7 +571,11 @@ try
                 attribution.ContainerId = found->second;
             }
         }
-        securityaudit::ReportEvent(source, bytes, Categories, IncludeCommandLine, &attribution);
+        writer.Enqueue(bytes, std::move(attribution));
+        if (FAILED(writer.FatalError()))
+        {
+            return;
+        }
     }
 }
 catch (...)
