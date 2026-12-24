@@ -199,6 +199,12 @@ public:
         }
 
         auto cleanup = wil::scope_exit([&]() { io_uring_queue_exit(&m_ring); });
+        const std::unique_ptr<io_uring_probe, decltype(&io_uring_free_probe)> probe{io_uring_get_probe_ring(&m_ring), io_uring_free_probe};
+        if (!probe || !io_uring_opcode_supported(probe.get(), IORING_OP_READ) || !io_uring_opcode_supported(probe.get(), IORING_OP_WRITE))
+        {
+            return -EOPNOTSUPP;
+        }
+
         m_registrationId = g_Watcher.Add(m_ring.ring_fd, EPOLLIN, [this](int) {
             std::lock_guard lock{m_lock};
             DrainCompletions();
