@@ -1,12 +1,11 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
-#include <algorithm>
 #include <iostream>
+#include <algorithm>
 #include <locale>
 #include <regex>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include "address.h"
 #include "common.h"
 #include "GnsEngine.h"
@@ -18,6 +17,50 @@
 using wsl::shared::hns::GuestEndpointResourceType;
 using wsl::shared::hns::ModifyGuestEndpointSettingRequest;
 using wsl::shared::hns::ModifyRequestType;
+
+extern void SetDockerDaemonMtu(unsigned int NetworkMtu);
+
+namespace
+{
+void UpdateDockerBridgeMtu(unsigned int NetworkMtu)
+try
+{
+    if (NetworkMtu == 0)
+    {
+        return;
+    }
+
+    constexpr auto c_dockerBridgeName = "docker0";
+    const std::filesystem::path bridgeSysfsPath = "/sys/class/net/docker0";
+    std::error_code ec;
+    if (!std::filesystem::exists(bridgeSysfsPath, ec))
+    {
+        return;
+    }
+
+    // Update attached bridge port MTUs first so increasing the bridge MTU is not clamped by stale port MTUs.
+    const auto brifPath = bridgeSysfsPath / "brif";
+    if (std::filesystem::exists(brifPath, ec))
+    {
+        for (const auto& entry : std::filesystem::directory_iterator(brifPath, ec))
+        {
+            const auto portName = entry.path().filename().string();
+            try
+            {
+                auto portInterface = Interface::Open(portName);
+                portInterface.SetMtu(static_cast<int>(NetworkMtu));
+            }
+            CATCH_LOG()
+        }
+    }
+
+    GNS_LOG_INFO("Setting MTU to {} on interfaceName {}", NetworkMtu, c_dockerBridgeName);
+    auto bridgeInterface = Interface::Open(c_dockerBridgeName);
+    bridgeInterface.SetMtu(static_cast<int>(NetworkMtu));
+}
+CATCH_LOG()
+
+} // namespace
 
 constexpr auto c_interfaceLookupTimeout = std::chrono::seconds(30);
 constexpr auto c_interfaceLookupRetryPeriod = std::chrono::milliseconds(100);
@@ -31,8 +74,9 @@ GnsEngine::GnsEngine(
     const StatusRoutine& statusRoutine,
     NetworkManager& manager,
     std::optional<int> dnsTunnelingFd,
-    const std::string& dnsTunnelingIpAddress) :
-    channel(channel), notificationRoutine(notificationRoutine), statusRoutine(statusRoutine), manager(manager)
+    const std::string& dnsTunnelingIpAddress,
+    bool wslc) :
+    m_wslc(wslc), channel(channel), notificationRoutine(notificationRoutine), statusRoutine(statusRoutine), manager(manager)
 {
     if (dnsTunnelingFd.has_value())
     {
@@ -359,6 +403,14 @@ void GnsEngine::ProcessLinkChange(Interface& interface, const wsl::shared::hns::
 
         GNS_LOG_INFO("Setting MTU to {} on interfaceName {}", mtu, interface.Name().c_str());
         interface.SetMtu(mtu);
+
+        if (m_wslc && interface.Name() == "eth0")
+        {
+            // The file supplies Docker's MTU at startup. A running daemon retains its
+            // network defaults, so the live bridge update cannot reconfigure containers.
+            SetDockerDaemonMtu(mtu);
+            UpdateDockerBridgeMtu(mtu);
+        }
     }
 
     if (link.Connected && link.Metric != 0)

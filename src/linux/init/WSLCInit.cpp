@@ -36,6 +36,7 @@ Abstract:
 #include <mutex>
 #include "mountutilcpp.h"
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include "JsonUtils.h"
 #include "cdi_schema.h"
@@ -131,6 +132,8 @@ try
 }
 CATCH_LOG()
 
+int WriteFileAtomic(const std::filesystem::path& Path, const std::string& Content, int Permissions);
+
 void WriteDockerDaemonConfig()
 try
 {
@@ -142,7 +145,35 @@ try
     config["features"]["cdi"] = true;
 
     THROW_LAST_ERROR_IF(UtilMkdirPath("/etc/docker", 0755) < 0);
-    THROW_LAST_ERROR_IF(WriteToFile(c_daemonConfigPath, config.dump().c_str(), O_WRONLY | O_CLOEXEC | O_CREAT | O_TRUNC) < 0);
+    const auto result = WriteFileAtomic(c_daemonConfigPath, config.dump(), 0644);
+    THROW_ERRNO_IF(result, result != 0);
+}
+CATCH_LOG()
+
+void SetDockerDaemonMtu(unsigned int NetworkMtu)
+try
+{
+    constexpr auto c_daemonConfigPath = "/etc/docker/daemon.json";
+    if (NetworkMtu == 0)
+    {
+        return;
+    }
+
+    nlohmann::json config = nlohmann::json::object();
+    if (std::filesystem::exists(c_daemonConfigPath))
+    {
+        std::ifstream configFile(c_daemonConfigPath);
+        configFile >> config;
+    }
+    else
+    {
+        config["features"]["cdi"] = true;
+    }
+
+    config["mtu"] = NetworkMtu;
+    THROW_LAST_ERROR_IF(UtilMkdirPath("/etc/docker", 0755) < 0);
+    const auto result = WriteFileAtomic(c_daemonConfigPath, config.dump(), 0644);
+    THROW_ERRNO_IF(result, result != 0);
 }
 CATCH_LOG()
 
@@ -1101,6 +1132,20 @@ int WriteFileAtomic(const std::filesystem::path& Path, const gsl::span<gsl::byte
     }
 
     const auto name = Path.filename();
+    struct stat existingStat{};
+    const auto statResult = fstatat(directory.get(), name.c_str(), &existingStat, AT_SYMLINK_NOFOLLOW);
+    if (statResult == 0 && S_ISLNK(existingStat.st_mode))
+    {
+        // Replacing a symlink would write the contents read through it into a new
+        // file at the link path, potentially with broader permissions.
+        return ELOOP;
+    }
+    const bool preserveMetadata = statResult == 0 && S_ISREG(existingStat.st_mode);
+    if (preserveMetadata)
+    {
+        Permissions = existingStat.st_mode & 07777;
+    }
+
     auto tmpName = name;
     tmpName += ".tmp";
 
@@ -1112,6 +1157,15 @@ int WriteFileAtomic(const std::filesystem::path& Path, const gsl::span<gsl::byte
 
     wil::unique_fd fd{openat(directory.get(), tmpName.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, Permissions)};
     if (!fd)
+    {
+        return errno;
+    }
+
+    if (preserveMetadata && fchown(fd.get(), existingStat.st_uid, existingStat.st_gid) < 0)
+    {
+        return errno;
+    }
+    if (preserveMetadata && fchmod(fd.get(), existingStat.st_mode & 07777) < 0)
     {
         return errno;
     }
@@ -1139,6 +1193,17 @@ int WriteFileAtomic(const std::filesystem::path& Path, const gsl::span<gsl::byte
     }
 
     return 0;
+}
+
+int WriteFileAtomic(const std::filesystem::path& Path, const std::string& Content, int Permissions)
+{
+    std::vector<gsl::byte> buffer(Content.size());
+    for (size_t i = 0; i < Content.size(); ++i)
+    {
+        buffer[i] = gsl::byte{static_cast<unsigned char>(Content[i])};
+    }
+
+    return WriteFileAtomic(Path, gsl::make_span(buffer), Permissions);
 }
 
 void HandleMessageImpl(
