@@ -40,6 +40,9 @@
         <string id="FirewallUserSettingConfigurable">Allow user setting firewall configuration</string>
         <string id="FirewallExplain"><!-- _locComment_text='{Locked=".wslconfig"}{Locked="wsl2.firewall"}{Locked="Store WSL"}' -->When set to disabled, this policy disables firewall configuration via .wslconfig (wsl2.firewall). This policy only applies to Store WSL.</string>
 
+        <string id="SecurityAuditUserSettingConfigurable">Allow user setting security audit configuration</string>
+        <string id="SecurityAuditExplain"><!-- _locComment_text='{Locked=".wslconfig"}{Locked="general.securityAudit"}{Locked="Store WSL"}' -->When set to disabled, this policy disables security audit configuration via .wslconfig (general.securityAudit). This policy only applies to Store WSL.</string>
+
         <string id="AllowDiskMount">Allow passthrough disk mount</string>
         <string id="AllowDiskMountExplain"><!-- _locComment_text='{Locked="WSL2"}{Locked="wsl.exe"}{Locked="mount"}{Locked="Store WSL"}' -->When set to disabled, this policy disables passthrough disk mounting in WSL2 (wsl.exe --mount). This policy only applies to Store WSL.</string>
 

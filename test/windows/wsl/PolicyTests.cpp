@@ -199,6 +199,14 @@ class PolicyTest
             L"wsl: The .wslconfig setting 'wsl2.kernelDebugPort' is disabled by the computer policy.\r\n");
     }
 
+    WSL2_TEST_METHOD(SecurityAudit)
+    {
+        ValidatePolicy(
+            c_allowSecurityAuditUserSetting,
+            L"\n[general]\nsecurityAudit=false\n",
+            L"wsl: The .wslconfig setting 'general.securityAudit' is disabled by the computer policy.\r\n");
+    }
+
     WSL2_TEST_METHOD(CustomKernel)
     {
         const std::wstring wslConfigPath = wsl::windows::common::helpers::GetWslConfigPath();

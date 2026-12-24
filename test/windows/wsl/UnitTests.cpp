@@ -34,6 +34,7 @@ Abstract:
 #include "WslCoreConfigInterface.h"
 #include "WslCoreFilesystem.h"
 #include "WslSecurity.h"
+#include "wslpolicies.h"
 #include "CommandLine.h"
 #include "retryshared.h"
 #include "RingBuffer.h"
@@ -4020,6 +4021,139 @@ EOF
 
         TerminateDistribution();
         VERIFY_IS_TRUE(isDriveMountingEnabled());
+    }
+
+    TEST_METHOD(SecurityAuditPartialConfigRead)
+    {
+        GUID id{};
+        VERIFY_SUCCEEDED(CoCreateGuid(&id));
+        const auto path = std::filesystem::temp_directory_path() /
+                          std::format(L"audit-parser-{}.ini", wsl::shared::string::GuidToString<wchar_t>(id));
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { std::filesystem::remove(path); });
+        const auto verify = [&](const wchar_t* value, int flags, bool expected, bool warningExpected) {
+            {
+                std::wofstream file(path);
+                file << L"[wsl2]\nmemory=2GB\n[general]\nsecurityAudit=" << value << L"\n";
+                VERIFY_IS_TRUE(file.good());
+            }
+            wil::unique_file input{_wfopen(path.c_str(), L"rt,ccs=UTF-8")};
+            wil::unique_file warnings{tmpfile()};
+            VERIFY_IS_NOT_NULL(input.get());
+            VERIFY_IS_NOT_NULL(warnings.get());
+            wsl::windows::common::ExecutionContext context(wsl::windows::common::ParseConfig, warnings.get());
+            bool enabled = true;
+            std::vector<ConfigKey> keys{ConfigKey(wsl::core::ConfigSetting::SecurityAudit, enabled)};
+            VERIFY_ARE_EQUAL(0, ::ParseConfigFile(keys, input.get(), flags, path.c_str()));
+            VERIFY_ARE_EQUAL(expected, enabled);
+            VERIFY_ARE_EQUAL(warningExpected, ftell(warnings.get()) > 0);
+        };
+        verify(L"false", 0, false, true);
+        verify(L"false", CFG_IGNORE_UNKNOWN_KEYS, false, false);
+        verify(L"invalid", CFG_IGNORE_UNKNOWN_KEYS, true, true);
+    }
+
+    TEST_METHOD(SecurityAuditReadSettingRespectsPolicy)
+    {
+        wil::unique_handle processToken;
+        VERIFY_WIN32_BOOL_SUCCEEDED(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &processToken));
+        wil::unique_handle userToken;
+        VERIFY_WIN32_BOOL_SUCCEEDED(DuplicateTokenEx(
+            processToken.get(), TOKEN_QUERY | TOKEN_IMPERSONATE, nullptr, SecurityImpersonation, TokenImpersonation, &userToken));
+
+        const auto policies = wsl::windows::common::registry::OpenKey(HKEY_LOCAL_MACHINE, ROOT_POLICIES_KEY, KEY_CREATE_SUB_KEY, 0);
+        VERIFY_IS_TRUE(!!policies);
+        const auto wslPolicies = wsl::windows::common::registry::CreateKey(policies.get(), L"WSL");
+        VERIFY_IS_TRUE(!!wslPolicies);
+
+        WslConfigChange config(L"[general]\nsecurityAudit=false\n");
+        const auto readWithPolicy = [&](DWORD policyValue) {
+            RegistryKeyChange policy(
+                HKEY_LOCAL_MACHINE, wsl::windows::policies::c_registryKey, wsl::windows::policies::c_allowSecurityAuditUserSetting, policyValue);
+            wil::unique_file warnings{tmpfile()};
+            VERIFY_IS_NOT_NULL(warnings.get());
+            wsl::windows::common::ExecutionContext context(wsl::windows::common::Empty, warnings.get());
+            const bool enabled = wsl::core::Config::ReadSecurityAuditSetting(userToken.get());
+            return std::pair{enabled, ftell(warnings.get()) > 0};
+        };
+
+        {
+            const auto [enabled, hasWarning] = readWithPolicy(1);
+            VERIFY_IS_FALSE(enabled);
+            VERIFY_IS_FALSE(hasWarning);
+        }
+        {
+            const auto [enabled, hasWarning] = readWithPolicy(0);
+            VERIFY_IS_TRUE(enabled);
+            VERIFY_IS_TRUE(hasWarning);
+        }
+        {
+            const auto [enabled, hasWarning] = readWithPolicy(12);
+            VERIFY_IS_FALSE(enabled);
+            VERIFY_IS_FALSE(hasWarning);
+        }
+    }
+
+    WSL2_TEST_METHOD(SecurityAuditSettingRoundTrip)
+    {
+        WSL_SETTINGS_TEST();
+        const auto installPath = wsl::windows::common::wslutil::GetMsiPackagePath();
+        VERIFY_IS_TRUE(installPath.has_value());
+        const auto libraryPath = std::filesystem::path{installPath.value()} / L"libwsl.dll";
+        LxssDynamicFunction<decltype(CreateWslConfig)> createConfig(libraryPath.c_str(), "CreateWslConfig");
+        LxssDynamicFunction<decltype(FreeWslConfig)> freeConfig(libraryPath.c_str(), "FreeWslConfig");
+        LxssDynamicFunction<decltype(GetWslConfigSetting)> getSetting(libraryPath.c_str(), "GetWslConfigSetting");
+        LxssDynamicFunction<decltype(SetWslConfigSetting)> setSetting(libraryPath.c_str(), "SetWslConfigSetting");
+        LxssDynamicFunction<decltype(IsWslConfigSettingConfigurable)> isConfigurable(
+            libraryPath.c_str(), "IsWslConfigSettingConfigurable");
+        GUID id{};
+        VERIFY_SUCCEEDED(CoCreateGuid(&id));
+        const auto path = std::filesystem::temp_directory_path() /
+                          std::format(L"audit-{}.wslconfig", wsl::shared::string::GuidToString<wchar_t>(id));
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { std::filesystem::remove(path); });
+
+        auto config = createConfig(path.c_str());
+        VERIFY_IS_NOT_NULL(config);
+        auto free = wil::scope_exit([&] { freeConfig(config); });
+        VERIFY_IS_TRUE(isConfigurable(WslConfigEntry::SecurityAuditEnabled));
+        VERIFY_IS_TRUE(getSetting(config, WslConfigEntry::SecurityAuditEnabled).BoolValue);
+        for (bool enabled : {false, true})
+        {
+            WslConfigSetting setting{};
+            setting.ConfigEntry = WslConfigEntry::SecurityAuditEnabled;
+            setting.BoolValue = enabled;
+            VERIFY_ARE_EQUAL(ERROR_SUCCESS, setSetting(config, setting));
+            freeConfig(config);
+            config = nullptr;
+            config = createConfig(path.c_str());
+            VERIFY_IS_NOT_NULL(config);
+            VERIFY_ARE_EQUAL(enabled, getSetting(config, WslConfigEntry::SecurityAuditEnabled).BoolValue);
+        }
+
+        // Verify computer policy disables editing and overrides securityAudit=false back to true.
+        {
+            WslConfigSetting setting{};
+            setting.ConfigEntry = WslConfigEntry::SecurityAuditEnabled;
+            setting.BoolValue = false;
+            VERIFY_ARE_EQUAL(ERROR_SUCCESS, setSetting(config, setting));
+
+            const auto policies = wsl::windows::common::registry::OpenKey(HKEY_LOCAL_MACHINE, ROOT_POLICIES_KEY, KEY_CREATE_SUB_KEY, 0);
+            VERIFY_IS_TRUE(!!policies);
+            const auto wslPolicies = wsl::windows::common::registry::CreateKey(policies.get(), L"WSL");
+            VERIFY_IS_TRUE(!!wslPolicies);
+            RegistryKeyChange policy(
+                HKEY_LOCAL_MACHINE, wsl::windows::policies::c_registryKey, wsl::windows::policies::c_allowSecurityAuditUserSetting, DWORD{0});
+
+            VERIFY_IS_FALSE(isConfigurable(WslConfigEntry::SecurityAuditEnabled));
+            VERIFY_IS_TRUE(getSetting(config, WslConfigEntry::SecurityAuditEnabled).BoolValue);
+            VERIFY_ARE_EQUAL(static_cast<unsigned long>(ERROR_ACCESS_DISABLED_BY_POLICY), setSetting(config, setting));
+
+            freeConfig(config);
+            config = nullptr;
+            config = createConfig(path.c_str());
+            VERIFY_IS_NOT_NULL(config);
+            VERIFY_IS_TRUE(getSetting(config, WslConfigEntry::SecurityAuditEnabled).BoolValue);
+        }
+        VERIFY_IS_TRUE(isConfigurable(WslConfigEntry::SecurityAuditEnabled));
     }
 
     WSL2_TEST_METHOD(WriteWslConfig)
