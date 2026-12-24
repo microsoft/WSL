@@ -183,14 +183,7 @@ class PluginTests
         auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(testFolder); });
 
         const auto user = wil::get_token_information<TOKEN_USER>();
-        EXPLICIT_ACCESSW access{};
-        access.grfAccessPermissions = FILE_ADD_FILE;
-        access.grfAccessMode = DENY_ACCESS;
-        access.grfInheritance = NO_INHERITANCE;
-        access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-        access.Trustee.ptstrName = static_cast<LPWSTR>(user->User.Sid);
-
-        PACL originalAcl = nullptr;
+        PACL originalAcl{};
         wil::unique_hlocal originalDescriptor;
         THROW_IF_WIN32_ERROR(GetNamedSecurityInfoW(
             testFolder.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &originalAcl, nullptr, &originalDescriptor));
@@ -199,11 +192,7 @@ class PluginTests
             THROW_IF_WIN32_ERROR(SetNamedSecurityInfoW(
                 const_cast<LPWSTR>(testFolder.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, originalAcl, nullptr));
         });
-
-        wsl::windows::common::security::unique_acl deniedAcl;
-        THROW_IF_WIN32_ERROR(SetEntriesInAclW(1, &access, originalAcl, &deniedAcl));
-        THROW_IF_WIN32_ERROR(SetNamedSecurityInfoW(
-            const_cast<LPWSTR>(testFolder.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, deniedAcl.get(), nullptr));
+        SetPathAccess(testFolder, FILE_ADD_FILE, DENY_ACCESS, user->User.Sid);
 
         const auto testFile = testFolder / L"plugin-test.txt";
         wil::unique_hfile deniedFile{CreateFileW(testFile.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};

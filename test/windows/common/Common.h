@@ -767,7 +767,8 @@ void VerifyAreEqualUnordered(const std::vector<T>& expected, const std::vector<T
     }
 }
 
-void SetPathAccess(const std::filesystem::path& path, DWORD Permissions, ACCESS_MODE Mode);
+// Adds an ACE for Trustee (Everyone if null) to the path's DACL.
+void SetPathAccess(const std::filesystem::path& path, DWORD Permissions, ACCESS_MODE Mode, PSID Trustee = nullptr);
 
 void WriteSocket(SOCKET Socket, const void* data, size_t size);
 
