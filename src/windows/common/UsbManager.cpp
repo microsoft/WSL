@@ -318,7 +318,8 @@ try
 
                     try
                     {
-                        // With DeleteOnDisconnect set, the WinUSB driver removes the port reservation.
+                        // The WinUSB driver removes the port reservation when the device is unplugged
+                        // (DeleteOnDisconnect) or disabled (DeleteOnReload).
                         uxd::RemoveMapping(record->Id);
                         RemoveJournalEntry(m_journal.get(), record->Id);
                     }
