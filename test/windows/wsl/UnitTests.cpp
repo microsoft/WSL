@@ -1336,7 +1336,7 @@ class UnitTests
     {
         const auto tarFileName = LXSST_IMPORT_DISTRO_TEST_DIR L"test.tar";
         const auto rootfsDirectoryName = LXSST_IMPORT_DISTRO_TEST_DIR L"rootfs";
-        const auto vhdFileName = LXSST_IMPORT_DISTRO_TEST_DIR L"ext4.vhdx";
+        const auto vhdFileName = LXSST_IMPORT_DISTRO_TEST_DIR L"distro.vhdx";
         auto cleanup = wil::scope_exit([&] {
             try
             {
@@ -1385,7 +1385,7 @@ class UnitTests
             validateOutput(
                 commandLine.c_str(),
                 FormatErrorMessage(
-                    std::format(L"Failed to create disk '{}ext4.vhdx': The file exists. ", LXSST_IMPORT_DISTRO_TEST_DIR),
+                    std::format(L"Failed to create disk '{}': The file exists. ", vhdFileName),
                     L"Wsl/Service/RegisterDistro/ERROR_FILE_EXISTS"));
         }
         else
@@ -1476,27 +1476,183 @@ class UnitTests
         }
     }
 
+    // Create one private directory per import. Never unregister a name on the failure path.
+    static void WithRootDistro(
+        LPCWSTR extraArgs, const std::function<void(const std::wstring&)>& test, LPCWSTR image = nullptr, bool expectFailure = false)
+    {
+        GUID id{};
+        THROW_IF_FAILED(CoCreateGuid(&id));
+        const auto name = L"rootfs-test-" + wsl::shared::string::GuidToString<wchar_t>(id, wsl::shared::string::GuidToStringFlags::None);
+        const auto directory = std::filesystem::temp_directory_path() / name;
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !std::filesystem::create_directory(directory));
+        auto removeEmptyDirectory = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+            // Refuse to recursively delete files, even when an import fails.
+            if (std::filesystem::is_directory(directory))
+            {
+                std::filesystem::remove(directory);
+            }
+        });
+
+        const auto command = std::format(
+            L"--import {} \"{}\" \"{}\" --version 2 {}", name, directory.wstring(), image ? image : g_testDistroPath.c_str(), extraArgs);
+        auto commandLine = LxssGenerateWslCommandLine(command.c_str());
+        const auto [out, err, result] = LxsstuLaunchCommandAndCaptureOutputWithResult(commandLine.data());
+        if (result != 0)
+        {
+            VERIFY_IS_TRUE(expectFailure);
+            VERIFY_IS_FALSE(GetDistributionId(name.c_str()).has_value());
+            VERIFY_IS_TRUE(!std::filesystem::exists(directory) || std::filesystem::is_empty(directory));
+            return;
+        }
+
+        const auto distroId = GetDistributionId(name.c_str()).value();
+        const auto key = OpenDistributionKey(name.c_str());
+        const auto base = wsl::windows::common::registry::ReadString(key.get(), nullptr, L"BasePath", L"");
+        THROW_HR_IF(E_UNEXPECTED, !std::filesystem::equivalent(directory, base));
+        auto unregister = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+            wsl::windows::common::SvcComm service;
+            service.UnregisterDistribution(&distroId);
+        });
+
+        VERIFY_IS_FALSE(expectFailure);
+        VERIFY_ARE_EQUAL(L"The operation completed successfully. \r\n", out);
+        test(name);
+    }
+
+    static void VerifyRootMount(const std::wstring& name, LPCWSTR expectedType, const std::vector<std::wstring>& expectedOptions = {})
+    {
+        const auto [output, err] = LxsstuLaunchWslAndCaptureOutput(std::format(L"-d {} --exec grep \" / \" /proc/mounts", name));
+        std::wistringstream fields(output);
+        std::wstring source, target, type, options;
+        VERIFY_IS_TRUE(static_cast<bool>(fields >> source >> target >> type >> options));
+        VERIFY_ARE_EQUAL(L"/", target);
+        VERIFY_ARE_EQUAL(expectedType, type);
+        for (const auto& expected : expectedOptions)
+        {
+            std::wistringstream tokens(options);
+            std::wstring token;
+            bool found = false;
+            while (std::getline(tokens, token, L','))
+            {
+                // Btrfs can append the compression level, e.g. zstd:3.
+                if (token == expected || (expected == L"compress=zstd" && token.starts_with(L"compress=zstd:")))
+                {
+                    found = true;
+                    break;
+                }
+            }
+            VERIFY_IS_TRUE(found);
+        }
+    }
+
+    WSL2_TEST_METHOD(ImportDistroWithFsType)
+    {
+        for (const auto* type : {L"ext4", L"btrfs", L"xfs"})
+        {
+            WithRootDistro(std::format(L"--fs-type {}", type).c_str(), [&](const auto& name) { VerifyRootMount(name, type); });
+        }
+    }
+
+    WSL2_TEST_METHOD(ImportDistroWithFsMountOptions)
+    {
+        WithRootDistro(L"--fs-mount-options discard,data=writeback", [](const auto& name) {
+            VerifyRootMount(name, L"ext4", {L"data=writeback"});
+        });
+        WithRootDistro(L"--fs-type btrfs --fs-mount-options compress=zstd,subvol=@,ssd", [](const auto& name) {
+            VerifyRootMount(name, L"btrfs", {L"compress=zstd", L"subvol=/@", L"ssd"});
+        });
+        WithRootDistro(L"--fs-type xfs --fs-mount-options uquota,gquota", [](const auto& name) {
+            VerifyRootMount(name, L"xfs", {L"usrquota", L"grpquota"});
+        });
+    }
+
+    WSL2_TEST_METHOD(ManageSetFsMountOptions)
+    {
+        auto testOptions = [](LPCWSTR type, LPCWSTR options, const std::vector<std::wstring>& expected) {
+            WithRootDistro(std::format(L"--fs-type {}", type).c_str(), [&](const auto& name) {
+                const auto command = std::format(L"--manage {} --set-fs-mount-options {}", name, options);
+                const auto key = OpenDistributionKey(name.c_str());
+                auto stored = [&]() {
+                    return wsl::windows::common::registry::ReadString(key.get(), nullptr, L"FsMountOptions", L"");
+                };
+                const auto before = stored();
+                {
+                    WslKeepAlive live(nullptr, name);
+                    const auto [failure, err] = LxsstuLaunchWslAndCaptureOutput(command, -1);
+                    VERIFY_IS_TRUE(failure.find(L"WSL_E_DISTRO_NOT_STOPPED") != std::wstring::npos);
+                    VERIFY_ARE_EQUAL(before, stored());
+                    const auto running = LxsstuLaunchWslAndCaptureOutput(L"--list --running --quiet").first;
+                    VERIFY_IS_TRUE(running.find(name) != std::wstring::npos);
+                }
+                TerminateDistribution(name.c_str());
+                // A bad value must be correctable without starting the distro.
+                VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(std::format(L"--manage {} --set-fs-mount-options invalid-option", name)));
+                VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(command));
+                VERIFY_ARE_EQUAL(options, stored());
+                VerifyRootMount(name, type, expected);
+            });
+        };
+
+        testOptions(L"ext4", L"data=journal", {L"data=journal"});
+        testOptions(L"btrfs", L"compress=lzo", {L"compress=lzo"});
+        testOptions(L"xfs", L"uquota,gquota", {L"usrquota", L"grpquota"});
+    }
+
+    WSL2_TEST_METHOD(RootImportNameCollision)
+    {
+        WithRootDistro(L"--fs-type ext4", [](const auto& name) {
+            const auto id = GetDistributionId(name.c_str()).value();
+            const auto directory = std::filesystem::temp_directory_path() / (name + L"-occupied");
+            THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !std::filesystem::create_directory(directory));
+            const auto sentinel = directory / L"sentinel";
+            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+                std::filesystem::remove(sentinel);
+                std::filesystem::remove(directory);
+            });
+            wil::unique_handle file(CreateFileW(sentinel.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr));
+            THROW_LAST_ERROR_IF(!file);
+            file.reset();
+            LxsstuLaunchWslAndCaptureOutput(
+                std::format(L"--import {} \"{}\" \"{}\" --version 2 --fs-type xfs", name, directory.wstring(), g_testDistroPath), -1);
+            VERIFY_IS_TRUE(std::filesystem::exists(sentinel));
+            VERIFY_IS_TRUE(IsEqualGUID(id, GetDistributionId(name.c_str()).value()));
+            VerifyRootMount(name, L"ext4");
+        });
+    }
+
+    static std::wstring RegisteredVhdName(LPCWSTR name)
+    {
+        const auto key = OpenDistributionKey(name);
+        return wsl::windows::common::registry::ReadString(key.get(), nullptr, L"VhdFileName", L"ext4.vhdx");
+    }
+
     TEST_METHOD(AppxDistroDeletion)
     {
-        // Create a dummy distro registration
-        const auto key = wsl::windows::common::registry::CreateKey(
-            HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\{baa405ef-1822-4bbe-84e2-30e4c6330d41}");
+        GUID id{};
+        THROW_IF_FAILED(CoCreateGuid(&id));
+        const auto suffix = wsl::shared::string::GuidToString<wchar_t>(id, wsl::shared::string::GuidToStringFlags::None);
+        const auto name = L"DistroToBeDeleted-" + suffix;
+        const auto vhdDir = std::filesystem::temp_directory_path() / name;
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !std::filesystem::create_directory(vhdDir));
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove(vhdDir); });
 
+        // A legacy registration has no VhdFileName and must still find ext4.vhdx.
+        const auto keyPath = std::format(L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\{{{}}}", suffix);
+        const auto key = wsl::windows::common::registry::CreateKey(HKEY_CURRENT_USER, keyPath.c_str());
         wsl::windows::common::registry::WriteDword(key.get(), nullptr, L"State", 1);
-        wsl::windows::common::registry::WriteString(key.get(), nullptr, L"DistributionName", L"DistroToBeDeleted");
+        wsl::windows::common::registry::WriteString(key.get(), nullptr, L"DistributionName", name.c_str());
         wsl::windows::common::registry::WriteString(
             key.get(), nullptr, L"PackageFamilyName", L"Microsoft.AppThatIsntInstalledForSure.1.0.0.0_8wekyb3d8bbwe");
         wsl::windows::common::registry::WriteDword(key.get(), nullptr, L"Version", 2);
 
-        const auto vhdDir = std::filesystem::current_path();
         wsl::windows::common::registry::WriteString(key.get(), nullptr, L"BasePath", vhdDir.c_str());
         wsl::windows::common::registry::WriteDword(key.get(), nullptr, L"DefaultUid", 0);
         wsl::windows::common::registry::WriteDword(key.get(), nullptr, L"Flags", LXSS_DISTRO_FLAGS_VM_MODE);
 
         // Create a dummy vhd
-        const auto vhdPath = vhdDir.string() + "\\ext4.vhdx";
+        const auto vhdPath = vhdDir / L"ext4.vhdx";
 
-        wil::unique_handle vhdHandle(CreateFileA(vhdPath.c_str(), GENERIC_READ, 0, nullptr, CREATE_ALWAYS, 0, nullptr));
+        wil::unique_handle vhdHandle(CreateFileW(vhdPath.c_str(), GENERIC_READ, 0, nullptr, CREATE_NEW, 0, nullptr));
         VERIFY_IS_TRUE(vhdHandle.is_valid());
         vhdHandle.reset();
 
@@ -1505,7 +1661,7 @@ class UnitTests
             auto distros = service.EnumerateDistributions();
 
             return std::find_if(distros.begin(), distros.end(), [&](const auto& e) {
-                       return wsl::shared::string::IsEqual(e.DistroName, L"DistroToBeDeleted", false);
+                       return wsl::shared::string::IsEqual(e.DistroName, name.c_str(), false);
                    }) != distros.end();
         };
 
@@ -1513,7 +1669,7 @@ class UnitTests
         VERIFY_IS_TRUE(isDistroListed());
 
         // Delete the VHD
-        VERIFY_IS_TRUE(DeleteFileA(vhdPath.c_str()));
+        VERIFY_IS_TRUE(DeleteFileW(vhdPath.c_str()));
 
         // Now the distro should be deleted.
         VERIFY_IS_FALSE(isDistroListed());
@@ -1782,6 +1938,11 @@ class UnitTests
         ValidateErrorMessage(L"--manage test_distro --resize foo", L"Invalid size: foo", L"Wsl/E_INVALIDARG");
 
         ValidateErrorMessage(
+            L"--manage DoesNotExist --set-fs-mount-options discard",
+            L"There is no distribution with the supplied name.",
+            L"Wsl/Service/WSL_E_DISTRO_NOT_FOUND");
+
+        ValidateErrorMessage(
             L"--install --distribution debian --no-distribution",
             L"Arguments --no-distribution and --distribution can't be specified at same time.",
             L"Wsl/E_INVALIDARG");
@@ -2008,6 +2169,13 @@ Arguments for managing Windows Subsystem for Linux:
             --from-file <Path>
                 Install a distribution from a local file.
 
+            --fs-type <FsType>
+                Specify the filesystem type to use for the distribution root.
+                Defaults to ext4.
+
+            --fs-mount-options <Options>
+                Specify additional mount options for the filesystem.
+
             --legacy
                 Use the legacy distribution manifest.
 
@@ -2050,6 +2218,9 @@ Arguments for managing Windows Subsystem for Linux:
 
             --compact
                 Compact the VHDX file of a WSL 2 distribution.
+
+            --set-fs-mount-options <Options>
+                Set the filesystem mount options for the distribution root.
 
     --mount <Disk>
         Attaches and mounts a physical or virtual disk in all WSL 2 distributions.
@@ -2125,6 +2296,13 @@ Arguments for managing distributions in Windows Subsystem for Linux:
             --vhd
                 Specifies that the provided file is a .vhd or .vhdx file, not a tar file.
                 This operation makes a copy of the VHD file at the specified install location.
+
+            --fs-type <FsType>
+                Specify the filesystem type to use for the distribution root.
+                Defaults to ext4.
+
+            --fs-mount-options <Options>
+                Specify additional mount options for the filesystem.
 
     --import-in-place <Distro> <FileName>
         Imports the specified VHD file as a new distribution.
@@ -3060,15 +3238,15 @@ Usage:
             validateOutput(
                 L"-d BrokenDistro echo ok",
                 FormatErrorMessage(
-                    L"The distribution failed to start because its virtual disk is corrupted.",
-                    L"Wsl/Service/CreateInstance/WSL_E_DISK_CORRUPTED"));
+                    L"The distribution failed to start because its virtual disk is corrupted, has an unexpected filesystem type, or has invalid mount options.",
+                    L"Wsl/Service/CreateInstance/WSL_E_MOUNT_FAILED"));
 
             // Validate that trying to export the distribution fails with the correct error code.
             validateOutput(
                 L"--export BrokenDistro dummy.tar",
                 FormatErrorMessage(
-                    L"The distribution failed to start because its virtual disk is corrupted.",
-                    L"Wsl/Service/WSL_E_DISK_CORRUPTED"));
+                    L"The distribution failed to start because its virtual disk is corrupted, has an unexpected filesystem type, or has invalid mount options.",
+                    L"Wsl/Service/WSL_E_MOUNT_FAILED"));
 
             // Shutdown WSL to force the disk to detach.
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--shutdown"), 0L);
@@ -3078,8 +3256,8 @@ Usage:
         validateOutput(
             std::format(L"--import-in-place test-distro-corrupted \"{}\"", vhdPath.wstring()),
             FormatErrorMessage(
-                L"The distribution failed to start because its virtual disk is corrupted.",
-                L"Wsl/Service/RegisterDistro/WSL_E_DISK_CORRUPTED"));
+                L"The distribution failed to start because its virtual disk is corrupted, has an unexpected filesystem type, or has invalid mount options.",
+                L"Wsl/Service/RegisterDistro/WSL_E_MOUNT_FAILED"));
 
         // Ensure the VHD can be deleted to make sure it was properly ejected from the VM.
         VERIFY_ARE_EQUAL(DeleteFileW(vhdPath.c_str()), TRUE);
@@ -3518,7 +3696,7 @@ EOF
 
             // Validate that the distribution still starts
             validateDistro();
-            VERIFY_IS_TRUE(std::filesystem::exists(std::format(L"{}\\ext4.vhdx", testFolder)));
+            VERIFY_IS_TRUE(std::filesystem::exists((std::filesystem::path(testFolder) / RegisteredVhdName(name)).wstring()));
         }
 
         auto absolutePath = wsl::windows::common::filesystem::GetCanonicalPath(".").wstring();
@@ -3530,7 +3708,7 @@ EOF
 
             // Validate that the distribution still starts
             validateDistro();
-            VERIFY_IS_TRUE(std::filesystem::exists(std::format(L"{}\\ext4.vhdx", absolutePath)));
+            VERIFY_IS_TRUE(std::filesystem::exists((std::filesystem::path(absolutePath) / RegisteredVhdName(name)).wstring()));
         }
 
         // Try to move the distribution to a folder that's already in use
@@ -3548,7 +3726,7 @@ EOF
                     L"The supplied install location is already in use.", L"Wsl/Service/MoveDistro/ERROR_FILE_EXISTS"));
             // Validate that the distribution still starts and that the vhd hasn't moved.
             validateDistro();
-            VERIFY_IS_TRUE(std::filesystem::exists(std::format(L"{}\\ext4.vhdx", absolutePath)));
+            VERIFY_IS_TRUE(std::filesystem::exists((std::filesystem::path(absolutePath) / RegisteredVhdName(name)).wstring()));
         }
 
         // Try to move the distribution to an invalid path
@@ -3564,7 +3742,7 @@ EOF
                     L"Wsl/Service/MoveDistro/ERROR_INVALID_NAME"));
             // Validate that the distribution still starts and that the vhd hasn't moved.
             validateDistro();
-            VERIFY_IS_TRUE(std::filesystem::exists(std::format(L"{}\\ext4.vhdx", absolutePath)));
+            VERIFY_IS_TRUE(std::filesystem::exists((std::filesystem::path(absolutePath) / RegisteredVhdName(name)).wstring()));
         }
 
         {
@@ -3572,7 +3750,7 @@ EOF
             auto deleteVolume =
                 wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LOG_IF_WIN32_BOOL_FALSE(DeleteFileW(volumeVhdPath.c_str())); });
 
-            const auto volumeSize = std::filesystem::file_size(std::filesystem::path(absolutePath) / L"ext4.vhdx") + _1GB;
+            const auto volumeSize = std::filesystem::file_size(std::filesystem::path(absolutePath) / RegisteredVhdName(name)) + _1GB;
             LxsstuLaunchPowershellAndCaptureOutput(std::format(
                 L"$ErrorActionPreference = 'Stop'; New-VHD -Path '{}' -Dynamic -SizeBytes {} | Out-Null", volumeVhdPath.wstring(), volumeSize));
 
@@ -3620,19 +3798,20 @@ EOF
 
             WslShutdown();
 
-            const auto vhdSize = std::filesystem::file_size(exportPath / L"ext4.vhdx");
+            const auto vhdName = RegisteredVhdName(copyName);
+            const auto vhdSize = std::filesystem::file_size(exportPath / vhdName);
             wsl::windows::common::SubProcess process(
                 nullptr,
                 LxssGenerateWslCommandLine(std::format(L"--manage {} --move \"\\{}\"", copyName, destinationName).c_str()).c_str());
             process.SetWorkingDirectory(clientDriveRoot.c_str());
             VERIFY_ARE_EQUAL(process.Run(), 0L);
 
-            VERIFY_IS_TRUE(std::filesystem::exists(destination / L"ext4.vhdx"));
-            VERIFY_IS_FALSE(std::filesystem::exists(exportPath / L"ext4.vhdx"));
-            ValidateVhdPermissions(destination / L"ext4.vhdx");
-            VERIFY_ARE_EQUAL(vhdSize, std::filesystem::file_size(destination / L"ext4.vhdx"));
+            VERIFY_IS_TRUE(std::filesystem::exists(destination / vhdName));
+            VERIFY_IS_FALSE(std::filesystem::exists(exportPath / vhdName));
+            ValidateVhdPermissions(destination / vhdName);
+            VERIFY_ARE_EQUAL(vhdSize, std::filesystem::file_size(destination / vhdName));
 
-            const bool encrypted = EncryptFileW((destination / L"ext4.vhdx").c_str());
+            const bool encrypted = EncryptFileW((destination / vhdName).c_str());
             if (!encrypted)
             {
                 const auto error = GetLastError();
@@ -3648,17 +3827,17 @@ EOF
 
             GrantInheritedReadAccess(exportPath);
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--manage {} --move \"{}\"", copyName, exportPath.wstring())), 0L);
-            VERIFY_IS_FALSE(std::filesystem::exists(destination / L"ext4.vhdx"));
-            ValidateVhdPermissions(exportPath / L"ext4.vhdx");
-            VERIFY_ARE_EQUAL(vhdSize, std::filesystem::file_size(exportPath / L"ext4.vhdx"));
+            VERIFY_IS_FALSE(std::filesystem::exists(destination / vhdName));
+            ValidateVhdPermissions(exportPath / vhdName);
+            VERIFY_ARE_EQUAL(vhdSize, std::filesystem::file_size(exportPath / vhdName));
             if (encrypted)
             {
-                const auto attributes = GetFileAttributesW((exportPath / L"ext4.vhdx").c_str());
+                const auto attributes = GetFileAttributesW((exportPath / vhdName).c_str());
                 VERIFY_ARE_NOT_EQUAL(INVALID_FILE_ATTRIBUTES, attributes);
                 VERIFY_IS_TRUE(WI_IsFlagSet(attributes, FILE_ATTRIBUTE_ENCRYPTED));
 
                 // Decrypt the VHD because older Windows builds don't support mounting encrypted VHDs.
-                VERIFY_WIN32_BOOL_SUCCEEDED(DecryptFileW((exportPath / L"ext4.vhdx").c_str(), 0));
+                VERIFY_WIN32_BOOL_SUCCEEDED(DecryptFileW((exportPath / vhdName).c_str(), 0));
 
                 LogInfo("Validated that wsl --manage --move preserves EFS encryption across volumes.");
             }
@@ -3797,7 +3976,7 @@ EOF
             WslShutdown();
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--manage {} --move {}", name, moveElevatedFolder)), 0L);
 
-            auto vhdPath = std::format(L"{}\\ext4.vhdx", moveElevatedFolder);
+            auto vhdPath = (std::filesystem::path(moveElevatedFolder) / RegisteredVhdName(name)).wstring();
             VERIFY_IS_TRUE(std::filesystem::exists(vhdPath));
             verifyVhdOwner(vhdPath);
 
@@ -3818,7 +3997,7 @@ EOF
                     nonElevatedToken.get()),
                 0L);
 
-            auto vhdPath = std::format(L"{}\\ext4.vhdx", moveNonElevatedFolder);
+            auto vhdPath = (std::filesystem::path(moveNonElevatedFolder) / RegisteredVhdName(name)).wstring();
             VERIFY_IS_TRUE(std::filesystem::exists(vhdPath));
             verifyVhdOwner(vhdPath);
 
@@ -3856,7 +4035,7 @@ EOF
         WslShutdown();
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--manage {} --move {}", name, firstFolder)), 0L);
 
-        auto vhdPath = std::format(L"{}\\ext4.vhdx", firstFolder);
+        auto vhdPath = (std::filesystem::path(firstFolder) / RegisteredVhdName(name)).wstring();
         VERIFY_IS_TRUE(std::filesystem::exists(vhdPath));
 
         // Simulate cross-volume MoveFileEx side-effect: change VHD owner to BUILTIN\Administrators.
@@ -3883,7 +4062,7 @@ EOF
         VERIFY_ARE_EQUAL(
             LxsstuLaunchWsl(std::format(L"--manage {} --move {}", name, secondFolder), nullptr, nullptr, nullptr, nonElevatedToken.get()), 0L);
 
-        auto newVhdPath = std::format(L"{}\\ext4.vhdx", secondFolder);
+        auto newVhdPath = (std::filesystem::path(secondFolder) / RegisteredVhdName(name)).wstring();
         VERIFY_IS_TRUE(std::filesystem::exists(newVhdPath));
 
         // A same-volume move preserves the VHD owner.
@@ -4254,8 +4433,8 @@ EOF
 
             // std::pair[0] = Written value, std::pair[1] = Actual/Expected value
             static const std::vector<std::pair<PCWSTR, PCWSTR>> filePathsToTest{
-                {L"C:\\DoesNotExit\\ext4.vhdx", L"C:\\DoesNotExit\\ext4.vhdx"},
-                {L"\\DoesNotExit\\ext4.vhdx", L"\\DoesNotExit\\ext4.vhdx"},
+                {L"C:\\DoesNotExit\\distro.vhdx", L"C:\\DoesNotExit\\distro.vhdx"},
+                {L"\\DoesNotExit\\distro.vhdx", L"\\DoesNotExit\\distro.vhdx"},
                 {L"", L""},
                 // Verifies that reloading preserves BMP Chinese characters and the rocket's UTF-16 surrogate pair (U+1F680).
                 {L"C:\\中文🚀\\ext4.vhdx", L"C:\\中文🚀\\ext4.vhdx"},
@@ -4278,7 +4457,7 @@ EOF
                         {L"", L""},
                         {L"notaport", L""},
                         {L"-5555", L""},
-                        {L"C:\\DoesNotExit\\ext4.vhdx", L""},
+                        {L"C:\\DoesNotExit\\distro.vhdx", L""},
                     },
                 },
                 {
