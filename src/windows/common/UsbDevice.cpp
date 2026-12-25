@@ -184,7 +184,6 @@ PortId::PortId(std::wstring_view Value)
             result = result * 10 + number;
         }
 
-        THROW_HR_IF(E_INVALIDARG, result == 0);
         return result;
     };
 
@@ -337,7 +336,6 @@ std::vector<const Hub*> Inventory::GetHubPath(std::wstring_view InstanceId) cons
 
 PortId Inventory::GetPortId(const PortLocation& Location) const
 {
-    THROW_HR_IF(E_INVALIDARG, Location.PortNumber == 0);
     const auto path = GetHubPath(Location.HubInstanceId);
     const auto root = std::ranges::find_if(m_rootHubs, [&](const auto& id) { return IsEqual(id, path.front()->InstanceId, true); });
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), root == m_rootHubs.end());
@@ -354,14 +352,12 @@ PortId Inventory::GetPortId(const PortLocation& Location) const
 
 PortLocation Inventory::ResolvePortId(const PortId& Port) const
 {
-    THROW_HR_IF(
-        HRESULT_FROM_WIN32(ERROR_NOT_FOUND),
-        Port.Parts.size() < 2 || Port.Parts.front() == 0 || Port.Parts.front() > m_rootHubs.size() ||
-            std::ranges::any_of(Port.Parts | std::views::drop(1), [](uint32_t value) { return value == 0; }));
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), Port.Parts.size() < 2);
+    const auto rootNumber = Port.Parts.front();
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), rootNumber < 1 || rootNumber > m_rootHubs.size());
 
-    auto hub = std::ranges::find_if(Hubs, [&](const auto& value) {
-        return !value.Location && IsEqual(value.InstanceId, m_rootHubs[Port.Parts.front() - 1], true);
-    });
+    auto hub = std::ranges::find_if(
+        Hubs, [&](const auto& value) { return !value.Location && IsEqual(value.InstanceId, m_rootHubs[rootNumber - 1], true); });
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), hub == Hubs.end());
     for (const auto port : Port.Parts | std::views::drop(1) | std::views::take(Port.Parts.size() - 2))
     {

@@ -49,7 +49,7 @@ namespace {
 
     std::wstring GetUxdPortRegistryValueName(uint32_t Port)
     {
-        THROW_HR_IF(E_INVALIDARG, Port == 0 || Port > 999);
+        THROW_HR_IF(E_INVALIDARG, Port > 999);
         return std::format(L"{}{:03}", c_portValuePrefix, Port);
     }
 

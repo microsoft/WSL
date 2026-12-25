@@ -55,8 +55,6 @@ class UsbTests
               L"2",
               L"2-1",
               L"2:1",
-              L"0.1",
-              L"1.0",
               L"-1.2",
               L"1..2",
               L"1.2 ",
@@ -66,7 +64,6 @@ class UsbTests
               L"1.2.",
               L"1.-2",
               L"1.2-3",
-              L"1.2.0",
               L"1.4294967296"})
         {
             VERIFY_THROWS(usb::PortId{invalid}, wil::ResultException);
