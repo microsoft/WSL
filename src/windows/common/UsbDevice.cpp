@@ -43,15 +43,9 @@ namespace {
         uint32_t port = 0;
         DEVPROPTYPE type{};
         ULONG size = sizeof(port);
-        const auto result = CM_Get_DevNode_PropertyW(Node, &DEVPKEY_Device_Address, &type, reinterpret_cast<PBYTE>(&port), &size, 0);
-        if (result == CR_NO_SUCH_VALUE)
-        {
-            return 0;
-        }
-
-        THROW_IF_CM_ERROR(result);
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), type != DEVPROP_TYPE_UINT32 && type != DEVPROP_TYPE_INT32);
-        return size == sizeof(port) ? port : 0;
+        THROW_IF_CM_ERROR(CM_Get_DevNode_PropertyW(Node, &DEVPKEY_Device_Address, &type, reinterpret_cast<PBYTE>(&port), &size, 0));
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), size != sizeof(port) || (type != DEVPROP_TYPE_UINT32 && type != DEVPROP_TYPE_INT32));
+        return port;
     }
 
     std::wstring GetDevicePropertyString(DEVINST Node, const DEVPROPKEY& Key, DEVPROPTYPE Expected = DEVPROP_TYPE_STRING)
@@ -147,6 +141,8 @@ namespace {
 
     std::vector<Hub> EnumerateHubs()
     {
+        // Root and downstream hubs share the same interface class. Only root hubs have a host controller as their parent.
+        const auto controllers = EnumerateDeviceInterfaces(GUID_DEVINTERFACE_USB_HOST_CONTROLLER);
         std::vector<Hub> hubs;
         ForEachDeviceInterface(GUID_DEVINTERFACE_USB_HUB, nullptr, [&](DEVINST node, PCWSTR path) {
             try
@@ -154,24 +150,17 @@ namespace {
                 Hub hub{GetDeviceInstanceId(node), path};
                 DEVINST parent{};
                 THROW_IF_CM_ERROR(CM_Get_Parent(&parent, node, 0));
-                hub.ParentInstanceId = GetDeviceInstanceId(parent);
-                hub.Port = GetDevicePort(node);
+                auto parentId = GetDeviceInstanceId(parent);
+                if (!std::ranges::any_of(
+                        controllers, [&](const auto& controller) { return IsEqual(controller.InstanceId, parentId, true); }))
+                {
+                    hub.Location = PortLocation{std::move(parentId), GetDevicePort(node)};
+                }
                 hubs.push_back(std::move(hub));
             }
             CATCH_LOG()
         });
 
-        const auto controllers = EnumerateDeviceInterfaces(GUID_DEVINTERFACE_USB_HOST_CONTROLLER);
-        for (auto& hub : hubs)
-        {
-            if (std::ranges::any_of(controllers, [&](const auto& controller) {
-                    return IsEqual(controller.InstanceId, hub.ParentInstanceId, true);
-                }))
-            {
-                hub.ParentInstanceId.clear();
-                hub.Port = 0;
-            }
-        }
         return hubs;
     }
 
@@ -229,7 +218,7 @@ Inventory::Inventory(std::vector<Hub> Hubs) : Hubs(std::move(Hubs))
     std::vector<std::wstring> roots;
     for (const auto& hub : this->Hubs)
     {
-        if (hub.ParentInstanceId.empty())
+        if (!hub.Location)
         {
             roots.push_back(hub.InstanceId);
         }
@@ -293,10 +282,6 @@ Inventory Inventory::Enumerate()
 
             // Read the device's physical port number on its parent hub.
             device.Location.PortNumber = GetDevicePort(node.DevInst);
-            if (device.Location.PortNumber == 0)
-            {
-                continue;
-            }
             result.GetHubPath(device.Location.HubInstanceId);
 
             // Prefer the friendly name, then fall back to bus and device descriptions.
@@ -331,17 +316,21 @@ Inventory Inventory::Enumerate()
 std::vector<const Hub*> Inventory::GetHubPath(std::wstring_view InstanceId) const
 {
     std::vector<const Hub*> path;
-    while (!InstanceId.empty())
+    for (;;)
     {
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), InstanceId.empty());
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), path.size() >= Hubs.size());
         const auto hub = std::ranges::find_if(Hubs, [&](const auto& value) { return IsEqual(value.InstanceId, InstanceId, true); });
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), hub == Hubs.end());
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), !hub->ParentInstanceId.empty() && hub->Port == 0);
         path.push_back(&*hub);
-        InstanceId = hub->ParentInstanceId;
+        if (!hub->Location)
+        {
+            break;
+        }
+
+        InstanceId = hub->Location->HubInstanceId;
     }
 
-    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), path.empty());
     std::ranges::reverse(path);
     return path;
 }
@@ -357,7 +346,7 @@ PortId Inventory::GetPortId(const PortLocation& Location) const
     result.Parts.push_back(gsl::narrow_cast<uint32_t>(std::distance(m_rootHubs.begin(), root) + 1));
     for (const auto* hub : path | std::views::drop(1))
     {
-        result.Parts.push_back(hub->Port);
+        result.Parts.push_back(hub->Location->PortNumber);
     }
     result.Parts.push_back(Location.PortNumber);
     return result;
@@ -371,14 +360,12 @@ PortLocation Inventory::ResolvePortId(const PortId& Port) const
             std::ranges::any_of(Port.Parts | std::views::drop(1), [](uint32_t value) { return value == 0; }));
 
     auto hub = std::ranges::find_if(Hubs, [&](const auto& value) {
-        return value.ParentInstanceId.empty() && IsEqual(value.InstanceId, m_rootHubs[Port.Parts.front() - 1], true);
+        return !value.Location && IsEqual(value.InstanceId, m_rootHubs[Port.Parts.front() - 1], true);
     });
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), hub == Hubs.end());
     for (const auto port : Port.Parts | std::views::drop(1) | std::views::take(Port.Parts.size() - 2))
     {
-        const auto& parent = hub->InstanceId;
-        hub = std::ranges::find_if(
-            Hubs, [&](const auto& value) { return value.Port == port && IsEqual(value.ParentInstanceId, parent, true); });
+        hub = std::ranges::find(Hubs, PortLocation{hub->InstanceId, port}, &Hub::Location);
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), hub == Hubs.end());
     }
     return {hub->InstanceId, Port.Parts.back()};

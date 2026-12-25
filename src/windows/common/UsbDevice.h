@@ -17,8 +17,7 @@ struct Hub
 {
     std::wstring InstanceId;
     std::wstring InterfacePath;
-    std::wstring ParentInstanceId;
-    uint32_t Port = 0;
+    std::optional<PortLocation> Location;
 };
 
 struct Device

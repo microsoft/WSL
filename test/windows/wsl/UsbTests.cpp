@@ -75,13 +75,13 @@ class UsbTests
 
     TEST_METHOD(NestedHubPortIds)
     {
+        const usb::PortLocation rootLocation{L"Root", 2};
         const usb::Inventory inventory({
             {.InstanceId = L"Root"},
-            {.InstanceId = L"Hub", .ParentInstanceId = L"Root", .Port = 2},
-            {.InstanceId = L"NestedHub", .ParentInstanceId = L"Hub", .Port = 3},
+            {.InstanceId = L"Hub", .Location = rootLocation},
+            {.InstanceId = L"NestedHub", .Location = usb::PortLocation{L"Hub", 3}},
         });
 
-        const usb::PortLocation rootLocation{L"Root", 2};
         const usb::PortLocation deviceLocation{L"NestedHub", 4};
         const auto rootPort = inventory.GetPortId(rootLocation);
         const auto devicePort = inventory.GetPortId(deviceLocation);
