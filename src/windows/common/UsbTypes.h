@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <guiddef.h>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -26,6 +27,13 @@ struct PortId
 
     std::wstring ToString() const;
     bool operator==(const PortId&) const = default;
+};
+
+struct DeviceReservation
+{
+    GUID Id;
+    PortId Port;
+    std::wstring DeviceInstanceId;
 };
 
 } // namespace wsl::windows::common::usb
