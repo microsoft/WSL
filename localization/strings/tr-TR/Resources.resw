@@ -391,17 +391,17 @@ Kullanım:
         Dağıtımı varsayılan olarak ayarlar.
 
     /t, /terminate &lt;DistributionName&gt;
-        Dağıtımı sonlandırır.
+        Dağıtımı durdurur.
 
     /u, /unregister &lt;DistributionName&gt;
-        Dağıtımın kaydını siler ve kök dosya sistemini siler.</value>
+        Dağıtımı kaldırır ve tüm dosyalarını kalıcı olarak siler.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
     <value>Telif Hakkı (C) Microsoft Corporation. Tüm hakları saklıdır.
 Bu ürünle ilgili gizlilik bilgileri için lütfen https://aka.ms/privacy sayfasını ziyaret edin.
 
-Kullanım: wsl.exe [Bağımsız Değişken] [Seçenekler...] [KomutSatırı]
+Kullanım: wsl.exe [Bağımsız Değişken] [Seçenekler...] [Komut Satırı]
 
 Linux ikili dosyalarını çalıştırmak için bağımsız değişkenler:
 
@@ -606,10 +606,10 @@ Linux için Windows Alt Sistemi'nde dağıtımı yönetmek için bağımsız de�
         Belirtilen dağıtımın sürümünü değiştirir.
 
     --terminate, -t &lt;Distro&gt;
-        Belirtilen dağıtımı sonlandırır.
+        Belirtilen dağıtımı durdurur.
 
     --unregister &lt;Distro&gt;
-        Dağıtımın kaydını kaydırır ve kök dosya sistemini siler.</value>
+        Dağıtımı kaldırır ve tüm dosyalarını kalıcı olarak siler.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell

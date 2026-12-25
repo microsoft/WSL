@@ -391,10 +391,10 @@ Brug:
         Angiver distributionen som standard.
 
     /t, /terminate &lt;DistributionName&gt;
-        Afslutter distributionen.
+        Stopper distributionen.
 
     /u, /unregister &lt;DistributionName&gt;
-        Fjerner distributionen og sletter rodfilsystemet.</value>
+        Fjerner distributionen og sletter alle dens filer permanent.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
@@ -508,19 +508,19 @@ Argumenter til administration af Windows-undersystem til Linux:
                 Angiver, at &lt;Disk&gt; refererer til en virtuel harddisk.
 
             --bare
-                Knytter disken til WSL2, men tilslutter den ikke.
+                Knytter disken til WSL2, men indsætter den ikke.
 
             --name &lt;Name&gt;
-                Tilslutter disken ved hjælp af et brugerdefineret navn på tilslutningspunktet.
+                Tilslutter disken ved hjælp af et brugerdefineret navn på indsætningspunktet.
 
             --type &lt;Type&gt;
-                Filsystem, der skal bruges, når en disk tilsluttes, hvis den ikke som standard er angivet til ext4.
+                Filsystem, der skal bruges, når en disk indsættes, hvis den ikke som standard er angivet til ext4.
 
             --options &lt;Options&gt;
-                Yderligere tilslutningsindstillinger.
+                Yderligere indsætningsindstillinger.
 
             --partition &lt;Index&gt;
-                Indeks for den partition, der skal tilsluttes, hvis der ikke som standard er angivet for hele disken.
+                Indeks for den partition, der skal indsættes, hvis der ikke som standard er angivet for hele disken.
 
     --set-default-version &lt;Version&gt;
         Ændrer standardinstallationsversionen for nye distributioner.
@@ -537,7 +537,7 @@ Argumenter til administration af Windows-undersystem til Linux:
         Vis status for Windows-undersystem til Linux.
 
     --unmount [Disk]
-        Frakobler og fjerner tilknytningen mellem en disk og alle WSL2-distributioner.
+        Frakobler og fjerner indsætningen mellem en disk og alle WSL2-distributioner.
         Frakobler og fjerner indsætning af alle diske, hvis de kaldes uden et argument.
 
     --uninstall
@@ -572,7 +572,7 @@ Argumenter for administration af distributioner i Windows-undersystem til Linux:
                 Angiver den version, der skal bruges til den nye distribution.
 
             --vhd
-                Angiver, at den angivne fil er en .vhd- eller .vhdx-fil, og ikke en tar-fil.
+                Angiver, at den angivne fil er en .vhd- eller .vhdx-fil, og ikke en TAR-fil.
                 Denne handling opretter en kopi af VHD-filen på den angivne installationsplacering.
 
     --import-in-place &lt;Distro&gt; &lt;FileName&gt;
@@ -606,10 +606,10 @@ Argumenter for administration af distributioner i Windows-undersystem til Linux:
         Ændrer versionen af den angivne distribution.
 
     --terminate, -t &lt;Distro&gt;
-        Afslutter den angivne distribution.
+        Stop den angivne distribution.
 
     --unregister &lt;Distro&gt;
-        Fjerner distributionen og sletter rodfilsystemet.</value>
+        Fjerner distributionen og sletter alle dens filer permanent.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell

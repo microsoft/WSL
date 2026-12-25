@@ -391,14 +391,14 @@ Bruk:
         Setter distribusjonen som standard.
 
     /t, /terminate &lt;DistributionName&gt;
-        Avslutter distribusjonen.
+        Stopper distribusjonen.
 
     /u, /unregister &lt;DistributionName&gt;
-        Avregistrerer distribusjonen og sletter rotfilsystemet.</value>
+        Fjerner distribusjonen og sletter alle filene permanent.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
-    <value>Copyright (C) Microsoft Corporation. Med enerett.
+    <value>Copyright (c) Microsoft Corporation. Med enerett.
 Hvis du vil ha informasjon om personvern vedrørende dette produktet, kan du gå til https://aka.ms/privacy.
 
 Bruk: wsl.exe [argument] [alternativer...] [kommandolinje]
@@ -536,7 +536,7 @@ Argumenter for å behandle Windows-undersystemet for Linux:
     --status
         Vis statusen til Windows-undersystem for Linux.
 
-    --unmount [disk]
+    --unmount [Disk]
         Avmonterer og kobler fra en disk fra alle WSL2-distribusjoner.
         Avmonterer og kobler fra alle disker hvis det kalles uten argument.
 
@@ -606,10 +606,10 @@ Argumenter for behandling av distribusjoner i Windows-undersystem for Linux:
         Endrer versjonen av den angitte distribusjonen.
 
     --terminate, -t &lt;distribusjon&gt;
-        Avslutter den angitte distribusjonen.
+        Stopper den angitte distribusjonen.
 
     --unregister &lt;distribusjon&gt;
-        Avregistrerer distribusjonen og sletter rotfilsystemet.</value>
+        Fjerner distribusjonen og sletter alle filene permanent.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell

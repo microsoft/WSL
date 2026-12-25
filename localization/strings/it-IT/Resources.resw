@@ -385,8 +385,8 @@ Esempio: wslpath 'c:\\users'</value>
   <data name="MessageWslconfigUsage" xml:space="preserve">
     <value>Esegue operazioni amministrative su sottosistema Windows per Linux
 
-Utilizzo:
-    /l, /list [Opzione]
+Sintassi:
+    /l, /list [Option]
         Elenca le distribuzioni registrate.
         /all - Elenca facoltativamente tutte le distribuzioni, incluse quelle che
                sono attualmente in fase di installazione o disinstallazione.
@@ -397,14 +397,14 @@ Utilizzo:
         Imposta la distribuzione come predefinita.
 
     /t, /terminate &lt;DistributionName&gt;
-        Termina la distribuzione.
+        Arresta la distribuzione.
 
     /u, /unregister &lt;DistributionName&gt;
-        Annulla la registrazione della distribuzione ed elimina il file system radice.</value>
+        Rimuove la distribuzione e ne elimina definitivamente tutti i file.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
-    <value>Copyright (c) Microsoft Corporation. Tutti i diritti sono riservati.
+    <value>Copyright (c) Microsoft Corporation. Tutti i diritti riservati.
 Per informazioni sulla privacy di questo prodotto, visita https://aka.ms/privacy.
 
 Sintassi: wsl.exe [Argument] [Options...] [CommandLine]
@@ -414,10 +414,10 @@ Argomenti per l'esecuzione di file binari Linux:
     Se non viene specificata alcuna riga di comando, wsl.exe avvia la shell predefinita.
 
     --exec, -e &lt;CommandLine&gt;
-        Esegui il comando specificato senza usare la shell Linux predefinita.
+        Esegue il comando specificato senza usare la shell Linux predefinita.
 
     --shell-type &lt;standard|login|none&gt;
-        Esegui il comando specificato con il tipo di shell fornito.
+        Esegue il comando specificato con il tipo di shell fornito.
 
     --
         Passa la riga di comando rimanente senza modifiche.
@@ -425,18 +425,18 @@ Argomenti per l'esecuzione di file binari Linux:
 Opzioni:
     --cd &lt;Directory&gt;
         Imposta la directory specificata come directory di lavoro corrente.
-        Se viene usato ~, verrà usato il percorso home dell'utente Linux. Se il percorso inizia
+        Se si usa ~, verrà usato il percorso home dell'utente Linux. Se il percorso inizia
         con un carattere /, verrà interpretato come un percorso Linux assoluto.
         In caso contrario, il valore deve essere un percorso assoluto di Windows.
 
     --distribution, -d &lt;DistroName&gt;
-        Esegui la distribuzione specificata.
+        Esegue la distribuzione specificata.
 
     --distribution-id &lt;DistroGuid&gt;
-        Esegui l'ID distribuzione specificato.
+        Esegue l'ID distribuzione specificato.
 
     --user, -u &lt;UserName&gt;
-        Esegui il comando con il nome utente specificato.
+        Esegue il comando con il nome utente specificato.
 
     --system
         Avvia una shell per la distribuzione del sistema.
@@ -447,7 +447,7 @@ Argomenti per la gestione del sottosistema Windows per Linux:
         Visualizza le informazioni sulla sintassi.
 
     --debug-shell
-        Apri una shell di debug WSL2 a scopo di diagnostica.
+        Apre una shell di debug WSL2 a scopo di diagnostica.
 
     --install [Distro] [Options...]
         Installa una distribuzione di un sottosistema Windows per Linux.
@@ -458,7 +458,7 @@ Argomenti per la gestione del sottosistema Windows per Linux:
                 Abilita il supporto di WSL1.
 
             --fixed-vhd
-                Crea un disco a dimensione fissa per archiviare la distribuzione.
+                Crea un disco di dimensioni fisse per archiviare la distribuzione.
 
             --from-file &lt;Path&gt;
                 Installa una distribuzione da un file locale.
@@ -476,7 +476,7 @@ Argomenti per la gestione del sottosistema Windows per Linux:
                 Installa solo i componenti facoltativi necessari, senza installare una distribuzione.
 
             --no-launch, -n
-                lancioNon avviare la distribuzione dopo l'installazione.
+                Non avvia la distribuzione dopo l'installazione.
 
             --version &lt;Version&gt;
                 Specifica la versione da usare per la nuova distribuzione.
@@ -506,7 +506,7 @@ Argomenti per la gestione del sottosistema Windows per Linux:
             --compact
                 Compatta il file VHDX di una distribuzione WSL 2.
 
-    --mount &lt;Disco&gt;
+    --mount &lt;Disk&gt;
         Collega e monta un disco fisico in tutte le distribuzioni WSL2.
 
         Opzioni:
@@ -547,7 +547,7 @@ Argomenti per la gestione del sottosistema Windows per Linux:
         Smonta e scollega tutti i dischi se viene chiamata senza argomento.
 
     --uninstall
-        Disinstalla il pacchetto sottosistema Windows per Linux da questo computer.
+        Disinstalla il pacchetto sottosistema Windows per Linux dal computer.
 
     --update
         Aggiorna il pacchetto del sottosistema Windows per Linux.
@@ -570,7 +570,7 @@ Argomenti per la gestione delle distribuzioni del sottosistema Windows per Linux
                 Specifica il formato di esportazione. Valori supportati: tar, tar.gz, tar.xz, vhd.
 
     --import &lt;Distro&gt; &lt;InstallLocation&gt; &lt;FileName&gt; [Options]
-        Importa il file TAR specificato come nuova distribuzione.
+        Importa il file tar specificato come nuova distribuzione.
         Il nome file può essere - per STDIN.
 
         Opzioni:
@@ -578,7 +578,7 @@ Argomenti per la gestione delle distribuzioni del sottosistema Windows per Linux
                 Specifica la versione da usare per la nuova distribuzione.
 
             --vhd
-                Specifica che il file fornito è un file con estensione vhd o vhdx, non un file TAR.
+                Specifica che il file fornito è un file con estensione vhd o vhdx, non un file tar.
                 Questa operazione crea una copia del file VHD nel percorso di installazione specificato.
 
     --import-in-place &lt;Distro&gt; &lt;FileName&gt;
@@ -603,7 +603,7 @@ Argomenti per la gestione delle distribuzioni del sottosistema Windows per Linux
                 Mostra informazioni dettagliate su tutte le distribuzioni.
 
             --online, -o
-                Visualizza un elenco di distribuzioni disponibili per l'installazione con 'wsl.exe --install'.
+                Visualizza un elenco di distribuzioni disponibili per l'installazione con 'wsl--install'.
 
     --set-default, -s &lt;Distro&gt;
         Imposta la distribuzione come predefinita.
@@ -612,10 +612,10 @@ Argomenti per la gestione delle distribuzioni del sottosistema Windows per Linux
         Cambia la versione della distribuzione specificata.
 
     --terminate, -t &lt;Distro&gt;
-        Termina la distribuzione specificata.
+        Arresta la distribuzione specificata.
 
     --unregister &lt;Distro&gt;
-        Annulla la registrazione della distribuzione ed elimina il file system radice.</value>
+        Rimuove la distribuzione e ne elimina definitivamente tutti i file.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell
