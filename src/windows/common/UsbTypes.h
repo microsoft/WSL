@@ -9,6 +9,14 @@
 
 namespace wsl::windows::common::usb {
 
+struct PortLocation
+{
+    std::wstring HubInstanceId;
+    uint32_t PortNumber = 0;
+
+    bool operator==(const PortLocation& Other) const;
+};
+
 struct PortId
 {
     std::vector<uint32_t> Parts;

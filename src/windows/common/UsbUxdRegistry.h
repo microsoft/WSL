@@ -2,10 +2,12 @@
 
 #pragma once
 
+#include "UsbTypes.h"
 #include <windows.h>
 #include <cstdint>
 #include <optional>
-#include <string>
+#include <utility>
+#include <vector>
 
 namespace wsl::windows::common::usb::uxd {
 
@@ -24,21 +26,15 @@ struct Reservation
 };
 #pragma pack(pop)
 
-struct ReservationIdentity
-{
-    std::wstring HubInstanceId;
-    uint32_t Port = 0;
-    GUID Id{};
-};
-
 bool IsSupported();
-bool HasReservation(const ReservationIdentity& Value);
-std::optional<Reservation> ReadReservation(const ReservationIdentity& Value);
+bool HasReservation(const PortLocation& Location);
+std::optional<Reservation> ReadReservation(const PortLocation& Location);
 bool OwnsReservation(const GUID& Owner, const Reservation& Value) noexcept;
-void CreateMapping(const ReservationIdentity& Value);
-bool MappingMatches(const ReservationIdentity& Value);
-void PublishReservation(const ReservationIdentity& Value);
-bool RemoveReservation(const ReservationIdentity& Value);
-void RemoveMapping(const ReservationIdentity& Value);
+std::vector<std::pair<PortLocation, Reservation>> FindReservations(const std::vector<GUID>& ReservationIds);
+void CreateMapping(const GUID& Id);
+bool IsMappingValid(const GUID& Id);
+void PublishReservation(const PortLocation& Location, const GUID& Id);
+bool RemoveReservationIfIdMatches(const PortLocation& Location, const GUID& Id);
+void RemoveMapping(const GUID& Id);
 
 } // namespace wsl::windows::common::usb::uxd

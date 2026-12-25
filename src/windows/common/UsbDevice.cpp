@@ -177,6 +177,11 @@ namespace {
 
 } // namespace
 
+bool PortLocation::operator==(const PortLocation& Other) const
+{
+    return PortNumber == Other.PortNumber && IsEqual(HubInstanceId, Other.HubInstanceId, true);
+}
+
 PortId::PortId(std::wstring_view Value)
 {
     const auto parse = [](std::wstring_view text) {
@@ -270,10 +275,10 @@ Inventory Inventory::Enumerate()
             DEVINST parent{};
             THROW_IF_CM_ERROR(CM_Get_Parent(&parent, node.DevInst, 0));
             Device device;
-            device.HubInstanceId = GetDeviceInstanceId(parent);
+            device.Location.HubInstanceId = GetDeviceInstanceId(parent);
             device.InstanceId = GetDeviceInstanceId(node.DevInst);
             if (!std::ranges::any_of(
-                    result.Hubs, [&](const auto& hub) { return IsEqual(hub.InstanceId, device.HubInstanceId, true); }) ||
+                    result.Hubs, [&](const auto& hub) { return IsEqual(hub.InstanceId, device.Location.HubInstanceId, true); }) ||
                 std::ranges::any_of(result.Hubs, [&](const auto& hub) { return IsEqual(hub.InstanceId, device.InstanceId, true); }))
             {
                 continue;
@@ -287,12 +292,12 @@ Inventory Inventory::Enumerate()
             }
 
             // Read the device's physical port number on its parent hub.
-            device.Port = GetDevicePort(node.DevInst);
-            if (device.Port == 0)
+            device.Location.PortNumber = GetDevicePort(node.DevInst);
+            if (device.Location.PortNumber == 0)
             {
                 continue;
             }
-            result.GetHubPath(device.HubInstanceId);
+            result.GetHubPath(device.Location.HubInstanceId);
 
             // Prefer the friendly name, then fall back to bus and device descriptions.
             device.Name = GetDevicePropertyString(node.DevInst, DEVPKEY_Device_FriendlyName);
@@ -341,10 +346,10 @@ std::vector<const Hub*> Inventory::GetHubPath(std::wstring_view InstanceId) cons
     return path;
 }
 
-PortId Inventory::GetPortId(const Device& Value) const
+PortId Inventory::GetPortId(const PortLocation& Location) const
 {
-    THROW_HR_IF(E_INVALIDARG, Value.Port == 0);
-    const auto path = GetHubPath(Value.HubInstanceId);
+    THROW_HR_IF(E_INVALIDARG, Location.PortNumber == 0);
+    const auto path = GetHubPath(Location.HubInstanceId);
     const auto root = std::ranges::find_if(m_rootHubs, [&](const auto& id) { return IsEqual(id, path.front()->InstanceId, true); });
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), root == m_rootHubs.end());
 
@@ -354,11 +359,11 @@ PortId Inventory::GetPortId(const Device& Value) const
     {
         result.Parts.push_back(hub->Port);
     }
-    result.Parts.push_back(Value.Port);
+    result.Parts.push_back(Location.PortNumber);
     return result;
 }
 
-const Hub& Inventory::ResolveParentHub(const PortId& Port) const
+PortLocation Inventory::ResolvePortId(const PortId& Port) const
 {
     THROW_HR_IF(
         HRESULT_FROM_WIN32(ERROR_NOT_FOUND),
@@ -376,7 +381,7 @@ const Hub& Inventory::ResolveParentHub(const PortId& Port) const
             Hubs, [&](const auto& value) { return value.Port == port && IsEqual(value.ParentInstanceId, parent, true); });
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), hub == Hubs.end());
     }
-    return *hub;
+    return {hub->InstanceId, Port.Parts.back()};
 }
 
 bool Device::IsRedirected() const
@@ -438,28 +443,28 @@ void GrantDeviceAccess(const std::wstring& InterfacePath, PSID UserSid)
     THROW_IF_WIN32_ERROR(SetSecurityInfo(file.get(), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, acl.get(), nullptr));
 }
 
-void CyclePort(const std::wstring& HubInstanceId, uint32_t Port)
+void CyclePort(const PortLocation& Location)
 {
-    const auto hubs = EnumerateDeviceInterfaces(GUID_DEVINTERFACE_USB_HUB, HubInstanceId.c_str());
+    const auto hubs = EnumerateDeviceInterfaces(GUID_DEVINTERFACE_USB_HUB, Location.HubInstanceId.c_str());
     THROW_WIN32_IF(ERROR_NOT_FOUND, hubs.empty());
     wil::unique_hfile file(CreateFileW(
         hubs.front().InterfacePath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr));
-    THROW_LAST_ERROR_IF_MSG(!file, "Opening USB hub '%ls'", HubInstanceId.c_str());
+    THROW_LAST_ERROR_IF_MSG(!file, "Opening USB hub '%ls'", Location.HubInstanceId.c_str());
 
     USB_CYCLE_PORT_PARAMS parameters{};
-    parameters.ConnectionIndex = Port;
+    parameters.ConnectionIndex = Location.PortNumber;
     DWORD returned = 0;
     THROW_IF_WIN32_BOOL_FALSE_MSG(
         DeviceIoControl(file.get(), IOCTL_USB_HUB_CYCLE_PORT, &parameters, sizeof(parameters), &parameters, sizeof(parameters), &returned, nullptr),
         "Cycling USB hub '%ls' port %u",
-        HubInstanceId.c_str(),
-        Port);
+        Location.HubInstanceId.c_str(),
+        Location.PortNumber);
     THROW_HR_IF_MSG(
         HRESULT_FROM_WIN32(ERROR_GEN_FAILURE),
         parameters.StatusReturned != 0,
         "Cycling USB hub '%ls' port %u failed with USB status 0x%08X",
-        HubInstanceId.c_str(),
-        Port,
+        Location.HubInstanceId.c_str(),
+        Location.PortNumber,
         parameters.StatusReturned);
 }
 

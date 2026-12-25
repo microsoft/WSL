@@ -27,8 +27,7 @@ struct Device
     bool IsReady() const;
     std::optional<std::wstring> ProbeWinUsb() const;
 
-    std::wstring HubInstanceId;
-    uint32_t Port = 0;
+    PortLocation Location;
     std::wstring InstanceId;
     std::wstring Name;
     std::wstring DisplayInstanceId;
@@ -44,8 +43,8 @@ public:
     explicit Inventory(std::vector<Hub> Hubs);
 
     static Inventory Enumerate();
-    PortId GetPortId(const Device& Value) const;
-    const Hub& ResolveParentHub(const PortId& Port) const;
+    PortId GetPortId(const PortLocation& Location) const;
+    PortLocation ResolvePortId(const PortId& Port) const;
 
     std::vector<Hub> Hubs;
     std::vector<Device> Devices;
@@ -59,6 +58,6 @@ private:
 };
 
 void GrantDeviceAccess(const std::wstring& InterfacePath, PSID UserSid);
-void CyclePort(const std::wstring& HubInstanceId, uint32_t Port);
+void CyclePort(const PortLocation& Location);
 
 } // namespace wsl::windows::common::usb

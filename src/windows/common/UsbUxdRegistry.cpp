@@ -2,12 +2,15 @@
 
 #include "precomp.h"
 #include "UsbUxdRegistry.h"
+#include "helpers.hpp"
 #include "registry.hpp"
 #include "stringshared.h"
 #include <cfgmgr32.h>
 #include <cstddef>
 #include <ktmw32.h>
+#include <set>
 #include <setupapi.h>
+#include <string_view>
 #include <type_traits>
 
 namespace wsl::windows::common::usb::uxd {
@@ -18,6 +21,7 @@ namespace {
     constexpr wchar_t c_mappingPath[] = L"SYSTEM\\CurrentControlSet\\Services\\UsbHub\\uxd_control\\pnp";
     constexpr wchar_t c_enumPath[] = L"SYSTEM\\CurrentControlSet\\Enum\\";
     constexpr wchar_t c_portKey[] = L"Device Parameters\\uxd";
+    constexpr std::wstring_view c_portValuePrefix = L"uxd_port_";
     constexpr uint32_t c_reservationVersion = 1;
 
     static_assert(std::is_standard_layout_v<Reservation> && std::is_trivially_copyable_v<Reservation>);
@@ -30,23 +34,23 @@ namespace {
     static_assert(offsetof(Reservation, DeleteOnDisconnect) == 44);
     static_assert(offsetof(Reservation, Reserved) == 48);
 
-    std::wstring GetReservationRegistryPath(const ReservationIdentity& Value)
+    std::wstring GetReservationRegistryPath(const std::wstring& HubInstanceId)
     {
         constexpr std::wstring_view c_prefix = L"USB\\";
-        const auto& instance = Value.HubInstanceId;
-        const auto separator = instance.find(L'\\', c_prefix.size());
+        const auto separator = HubInstanceId.find(L'\\', c_prefix.size());
         THROW_HR_IF(
             E_INVALIDARG,
-            !wsl::shared::string::StartsWith(instance, c_prefix, true) || separator == std::wstring::npos || separator == c_prefix.size() ||
-                separator + 1 == instance.size() || instance.find(L'\\', separator + 1) != std::wstring::npos ||
-                instance.find(L'\0') != std::wstring::npos || instance.size() >= MAX_DEVICE_ID_LEN);
-        return std::format(L"{}{}\\{}", c_enumPath, instance, c_portKey);
+            !wsl::shared::string::StartsWith(HubInstanceId, c_prefix, true) || separator == std::wstring::npos ||
+                separator == c_prefix.size() || separator + 1 == HubInstanceId.size() ||
+                HubInstanceId.find(L'\\', separator + 1) != std::wstring::npos ||
+                HubInstanceId.find(L'\0') != std::wstring::npos || HubInstanceId.size() >= MAX_DEVICE_ID_LEN);
+        return std::format(L"{}{}\\{}", c_enumPath, HubInstanceId, c_portKey);
     }
 
     std::wstring GetUxdPortRegistryValueName(uint32_t Port)
     {
         THROW_HR_IF(E_INVALIDARG, Port == 0 || Port > 999);
-        return std::format(L"uxd_port_{:03}", Port);
+        return std::format(L"{}{:03}", c_portValuePrefix, Port);
     }
 
     wil::unique_handle CreateRegistryTransaction()
@@ -119,12 +123,12 @@ namespace {
                wsl::shared::string::IsEqual(text, c_winusbHardwareId, true);
     }
 
-    bool MappingReferenced(const GUID& Id)
+    void ForEachReservation(const auto& Callback)
     {
         const auto root = OpenRegistryKeyIfExists(HKEY_LOCAL_MACHINE, std::wstring(c_enumPath) + L"USB");
         if (!root)
         {
-            return false;
+            return;
         }
 
         for (const auto& [hardwareName, hardware] : registry::EnumKeys(root.get(), KEY_READ))
@@ -139,28 +143,29 @@ namespace {
 
                 for (const auto& [name, type] : registry::EnumValues(key.get()))
                 {
-                    if (type != REG_BINARY || !wsl::shared::string::StartsWith(name, L"uxd_port_", true))
+                    if (type != REG_BINARY || !wsl::shared::string::StartsWith(name, c_portValuePrefix, true))
                     {
                         continue;
                     }
 
+                    std::optional<Reservation> entry;
                     try
                     {
-                        const auto entry = ReadReservationRegistryValue(key.get(), name);
-                        if (entry && IsEqualGUID(entry->PnpGuid, Id))
-                        {
-                            return true;
-                        }
+                        entry = ReadReservationRegistryValue(key.get(), name);
                     }
                     catch (...)
                     {
                         const auto error = wil::ResultFromCaughtException();
                         THROW_HR_IF(error, error != HRESULT_FROM_WIN32(ERROR_INVALID_DATA) && error != HRESULT_FROM_WIN32(ERROR_MORE_DATA));
                     }
+
+                    if (entry && Callback(*entry, hardwareName, instanceName, name))
+                    {
+                        return;
+                    }
                 }
             }
         }
-        return false;
     }
 
     HRESULT QuerySupport() noexcept
@@ -239,20 +244,20 @@ bool IsSupported()
     return supported;
 }
 
-bool HasReservation(const ReservationIdentity& Value)
+bool HasReservation(const PortLocation& Location)
 {
-    const auto key = OpenRegistryKeyIfExists(HKEY_LOCAL_MACHINE, GetReservationRegistryPath(Value));
-    return key && RegistryValueExists(key.get(), GetUxdPortRegistryValueName(Value.Port));
+    const auto key = OpenRegistryKeyIfExists(HKEY_LOCAL_MACHINE, GetReservationRegistryPath(Location.HubInstanceId));
+    return key && RegistryValueExists(key.get(), GetUxdPortRegistryValueName(Location.PortNumber));
 }
 
-std::optional<Reservation> ReadReservation(const ReservationIdentity& Value)
+std::optional<Reservation> ReadReservation(const PortLocation& Location)
 {
-    const auto key = OpenRegistryKeyIfExists(HKEY_LOCAL_MACHINE, GetReservationRegistryPath(Value));
+    const auto key = OpenRegistryKeyIfExists(HKEY_LOCAL_MACHINE, GetReservationRegistryPath(Location.HubInstanceId));
     if (!key)
     {
         return {};
     }
-    return ReadReservationRegistryValue(key.get(), GetUxdPortRegistryValueName(Value.Port));
+    return ReadReservationRegistryValue(key.get(), GetUxdPortRegistryValueName(Location.PortNumber));
 }
 
 bool OwnsReservation(const GUID& Owner, const Reservation& Value) noexcept
@@ -260,7 +265,37 @@ bool OwnsReservation(const GUID& Owner, const Reservation& Value) noexcept
     return IsEqualGUID(Owner, Value.PnpGuid) && IsEqualGUID(Owner, Value.OwnerGuid);
 }
 
-void CreateMapping(const ReservationIdentity& Value)
+std::vector<std::pair<PortLocation, Reservation>> FindReservations(const std::vector<GUID>& ReservationIds)
+{
+    if (ReservationIds.empty())
+    {
+        return {};
+    }
+
+    std::set<GUID, helpers::GuidLess> pending(ReservationIds.begin(), ReservationIds.end());
+    std::vector<std::pair<PortLocation, Reservation>> reservations;
+    reservations.reserve(pending.size());
+    ForEachReservation([&](const Reservation& entry, const auto& hardware, const auto& instance, const auto& name) {
+        const auto match = pending.find(entry.PnpGuid);
+        if (match == pending.end() || !OwnsReservation(*match, entry))
+        {
+            return false;
+        }
+
+        try
+        {
+            const auto port = gsl::narrow_cast<uint32_t>(wsl::shared::string::ToUInt64(name.c_str() + c_portValuePrefix.size()));
+            THROW_WIN32_IF(ERROR_INVALID_DATA, !wsl::shared::string::IsEqual(name, GetUxdPortRegistryValueName(port), true));
+            reservations.emplace_back(PortLocation{std::format(L"USB\\{}\\{}", hardware, instance), port}, entry);
+            pending.erase(match);
+        }
+        CATCH_LOG_MSG("Reading USB reservation '%ls' on '%ls\\%ls'", name.c_str(), hardware.c_str(), instance.c_str())
+        return pending.empty();
+    });
+    return reservations;
+}
+
+void CreateMapping(const GUID& Id)
 {
     const auto policy = registry::CreateKey(HKEY_LOCAL_MACHINE, c_policyPath);
     if (registry::ReadDword(policy.get(), nullptr, L"UxdGlobalEnable", 0) != 1)
@@ -269,24 +304,24 @@ void CreateMapping(const ReservationIdentity& Value)
     }
 
     const auto key = registry::CreateKey(HKEY_LOCAL_MACHINE, c_mappingPath);
-    const auto name = wsl::shared::string::GuidToString<wchar_t>(Value.Id);
+    const auto name = wsl::shared::string::GuidToString<wchar_t>(Id);
     THROW_WIN32_IF(ERROR_ALREADY_EXISTS, RegistryValueExists(key.get(), name));
     registry::WriteString(key.get(), nullptr, name.c_str(), c_winusbHardwareId);
 }
 
-bool MappingMatches(const ReservationIdentity& Value)
+bool IsMappingValid(const GUID& Id)
 {
     const auto key = OpenRegistryKeyIfExists(HKEY_LOCAL_MACHINE, c_mappingPath);
-    return key && IsWinUsbMapping(key.get(), wsl::shared::string::GuidToString<wchar_t>(Value.Id));
+    return key && IsWinUsbMapping(key.get(), wsl::shared::string::GuidToString<wchar_t>(Id));
 }
 
-void PublishReservation(const ReservationIdentity& Value)
+void PublishReservation(const PortLocation& Location, const GUID& Id)
 {
     const auto transaction = CreateRegistryTransaction();
     wil::unique_hkey key;
     THROW_IF_WIN32_ERROR(RegCreateKeyTransactedW(
         HKEY_LOCAL_MACHINE,
-        GetReservationRegistryPath(Value).c_str(),
+        GetReservationRegistryPath(Location.HubInstanceId).c_str(),
         0,
         nullptr,
         REG_OPTION_NON_VOLATILE,
@@ -297,48 +332,54 @@ void PublishReservation(const ReservationIdentity& Value)
         transaction.get(),
         nullptr));
 
-    const auto name = GetUxdPortRegistryValueName(Value.Port);
+    const auto name = GetUxdPortRegistryValueName(Location.PortNumber);
     THROW_WIN32_IF(ERROR_BUSY, RegistryValueExists(key.get(), name));
     const Reservation entry{
-        .Version = c_reservationVersion, .PnpGuid = Value.Id, .OwnerGuid = Value.Id, .DeleteOnShutdown = 1, .DeleteOnReload = 1, .DeleteOnDisconnect = 1};
+        .Version = c_reservationVersion, .PnpGuid = Id, .OwnerGuid = Id, .DeleteOnShutdown = 1, .DeleteOnReload = 1, .DeleteOnDisconnect = 1};
     THROW_IF_WIN32_ERROR(RegSetValueExW(key.get(), name.c_str(), 0, REG_BINARY, reinterpret_cast<const BYTE*>(&entry), sizeof(entry)));
     THROW_IF_WIN32_BOOL_FALSE(CommitTransaction(transaction.get()));
 }
 
-bool RemoveReservation(const ReservationIdentity& Value)
+bool RemoveReservationIfIdMatches(const PortLocation& Location, const GUID& Id)
 {
     const auto transaction = CreateRegistryTransaction();
     wil::unique_hkey key;
     const auto error = RegOpenKeyTransactedW(
-        HKEY_LOCAL_MACHINE, GetReservationRegistryPath(Value).c_str(), 0, KEY_READ | KEY_WRITE, key.put(), transaction.get(), nullptr);
+        HKEY_LOCAL_MACHINE,
+        GetReservationRegistryPath(Location.HubInstanceId).c_str(),
+        0,
+        KEY_READ | KEY_WRITE,
+        key.put(),
+        transaction.get(),
+        nullptr);
     if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
     {
         return false;
     }
     THROW_IF_WIN32_ERROR(error);
 
-    const auto name = GetUxdPortRegistryValueName(Value.Port);
+    const auto name = GetUxdPortRegistryValueName(Location.PortNumber);
     const auto entry = ReadReservationRegistryValue(key.get(), name);
-    if (!entry)
+    if (!entry || !OwnsReservation(Id, *entry))
     {
         return false;
     }
 
-    THROW_HR_IF(E_ACCESSDENIED, !OwnsReservation(Value.Id, *entry));
     DeleteRegistryValueIfExists(key.get(), name);
     THROW_IF_WIN32_BOOL_FALSE(CommitTransaction(transaction.get()));
     return true;
 }
 
-void RemoveMapping(const ReservationIdentity& Value)
+void RemoveMapping(const GUID& Id)
 {
-    THROW_WIN32_IF(ERROR_BUSY, MappingReferenced(Value.Id));
-
     const auto key = OpenRegistryKeyIfExists(HKEY_LOCAL_MACHINE, c_mappingPath, KEY_SET_VALUE);
     if (key)
     {
-        DeleteRegistryValueIfExists(key.get(), wsl::shared::string::GuidToString<wchar_t>(Value.Id));
+        DeleteRegistryValueIfExists(key.get(), wsl::shared::string::GuidToString<wchar_t>(Id));
     }
+
+    const auto systemKey = registry::OpenKey(HKEY_LOCAL_MACHINE, L"SYSTEM", KEY_QUERY_VALUE);
+    THROW_IF_WIN32_ERROR(RegFlushKey(systemKey.get()));
 }
 
 } // namespace wsl::windows::common::usb::uxd
