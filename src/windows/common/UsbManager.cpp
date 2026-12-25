@@ -147,7 +147,7 @@ void Manager::Start(HKEY JournalRoot)
 
     auto lock = m_lock.lock_exclusive();
     THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
-    m_worker = std::thread([this]() { RunNotificationWorker(); });
+    m_worker = std::thread([this]() { RunDeviceRemovalWorker(); });
     m_journal = std::move(journal);
     m_interfaceNotification = std::move(interfaceNotification);
     m_instanceNotification = std::move(instanceNotification);
@@ -271,7 +271,7 @@ DWORD CALLBACK Manager::OnDeviceNotification(HCMNOTIFICATION, PVOID Context, CM_
 
         if (removed)
         {
-            auto lock = manager.m_notificationLock.lock_exclusive();
+            auto lock = manager.m_removalQueueLock.lock_exclusive();
             manager.m_removals.push_back({identifier, instance});
             manager.m_work.SetEvent();
         }
@@ -281,26 +281,7 @@ DWORD CALLBACK Manager::OnDeviceNotification(HCMNOTIFICATION, PVOID Context, CM_
     return ERROR_SUCCESS;
 }
 
-void Manager::ProcessDeviceRemovals()
-{
-    std::vector<Removal> removals;
-    {
-        auto lock = m_notificationLock.lock_exclusive();
-        removals.swap(m_removals);
-    }
-
-    for (auto& record : m_records)
-    {
-        if (std::ranges::any_of(removals, [&](const auto& removal) {
-                return IsEqual(removal.Identifier, removal.IsInstance ? record.InstanceId : record.InterfacePath, true);
-            }))
-        {
-            record.Removed = true;
-        }
-    }
-}
-
-void Manager::RunNotificationWorker() noexcept
+void Manager::RunDeviceRemovalWorker() noexcept
 try
 {
     auto initialize = wil::CoInitializeEx(COINIT_MULTITHREADED);
@@ -316,45 +297,46 @@ try
 
         try
         {
-            std::vector<std::pair<GUID, RemovalCallback>> notifications;
+            std::vector<Removal> removals;
+            {
+                auto lock = m_removalQueueLock.lock_exclusive();
+                removals.swap(m_removals);
+            }
+
+            std::list<Record> removed;
             {
                 auto lock = m_lock.lock_exclusive();
-                ProcessDeviceRemovals();
-                for (auto& record : m_records)
+                for (auto next = m_records.begin(); next != m_records.end();)
                 {
-                    if (record.Removed)
+                    const auto record = next++;
+                    if (!std::ranges::any_of(removals, [&](const auto& removal) {
+                            return IsEqual(removal.Identifier, removal.IsInstance ? record->InstanceId : record->InterfacePath, true);
+                        }))
                     {
-                        notifications.emplace_back(record.Id, std::exchange(record.OnRemoval, {}));
+                        continue;
                     }
+
+                    try
+                    {
+                        // With DeleteOnDisconnect set, the WinUSB driver removes the port reservation.
+                        uxd::RemoveMapping(record->Id);
+                        RemoveJournalEntry(m_journal.get(), record->Id);
+                    }
+                    CATCH_LOG_MSG("Cleaning up removed USB device '%ls'", record->InstanceId.c_str())
+
+                    removed.splice(removed.end(), m_records, record);
                 }
             }
 
-            for (const auto& [reservationId, callback] : notifications)
+            for (const auto& record : removed)
             {
-                if (m_stop.is_signaled())
-                {
-                    return;
-                }
-
-                if (callback)
+                if (record.OnRemoval && !m_stop.is_signaled())
                 {
                     try
                     {
-                        callback(reservationId);
+                        record.OnRemoval(record.Id);
                     }
                     CATCH_LOG()
-                }
-
-                auto lock = m_lock.lock_exclusive();
-                const auto record = FindReservationRecord(reservationId);
-                if (record != m_records.end())
-                {
-                    try
-                    {
-                        ReleaseReservationIfOwned(*record);
-                        m_records.erase(record);
-                    }
-                    CATCH_LOG_MSG("Releasing removed USB device '%ls'", record->InstanceId.c_str())
                 }
             }
         }
@@ -370,7 +352,6 @@ DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCall
     auto lock = m_lock.lock_exclusive();
     THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
     THROW_HR_IF(E_UNEXPECTED, !m_journal);
-    ProcessDeviceRemovals();
 
     const auto inventory = Inventory::Enumerate();
     const auto location = inventory.ResolvePortId(Port);
@@ -378,8 +359,7 @@ DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCall
     if (existing != m_records.end())
     {
         THROW_HR_IF(E_ACCESSDENIED, existing->OwnerSid != sid.get());
-        THROW_WIN32_IF(ERROR_ALREADY_EXISTS, ValidateReservation(*existing));
-        THROW_WIN32(ERROR_BUSY);
+        THROW_WIN32(ERROR_ALREADY_EXISTS);
     }
 
     const auto* source = FindDeviceAtPort(inventory, location);
@@ -436,9 +416,8 @@ void Manager::Release(PSID UserSid, const GUID& ReservationId, bool WaitForReapp
 GUID Manager::GetReservationId(PSID UserSid, const PortId& Port)
 {
     const auto sid = wslutil::SidToString(UserSid);
-    auto lock = m_lock.lock_exclusive();
+    auto lock = m_lock.lock_shared();
     THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
-    ProcessDeviceRemovals();
 
     const auto record = FindReservationRecord(Inventory::Enumerate().ResolvePortId(Port));
     THROW_WIN32_IF(ERROR_NOT_FOUND, record == m_records.end());
@@ -449,9 +428,8 @@ GUID Manager::GetReservationId(PSID UserSid, const PortId& Port)
 bool Manager::IsValid(PSID UserSid, const GUID& ReservationId)
 {
     const auto sid = wslutil::SidToString(UserSid);
-    auto lock = m_lock.lock_exclusive();
+    auto lock = m_lock.lock_shared();
     THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
-    ProcessDeviceRemovals();
 
     const auto record = FindReservationRecord(ReservationId);
     if (record == m_records.end())
@@ -460,27 +438,7 @@ bool Manager::IsValid(PSID UserSid, const GUID& ReservationId)
     }
 
     THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid.get());
-    return ValidateReservation(*record);
-}
-
-bool Manager::ValidateReservation(Record& Value)
-{
-    if (Value.Removed)
-    {
-        return false;
-    }
-
-    const auto inventory = Inventory::Enumerate();
-    const auto* current = FindDeviceAtPort(inventory, Value.Location);
-    if (current && current->IsReady() && IsEqual(current->InstanceId, Value.InstanceId, true) &&
-        HasValidReservationWithId(Value.Location, Value.Id))
-    {
-        return true;
-    }
-
-    Value.Removed = true;
-    m_work.SetEvent();
-    return false;
+    return HasValidReservationWithId(record->Location, record->Id);
 }
 
 std::list<Manager::Record>::iterator Manager::FindReservationRecord(const PortLocation& Location)

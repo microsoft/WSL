@@ -44,7 +44,6 @@ private:
         std::wstring InterfacePath;
         std::wstring InstanceId;
         RemovalCallback OnRemoval;
-        bool Removed = false;
     };
 
     struct Removal
@@ -58,13 +57,9 @@ private:
     bool WaitForDeviceChange(ULONGLONG Deadline) const;
     void WaitForWinUsbDevice(Record& Value) const;
     void WaitForDeviceReappearance(const PortLocation& Location) const noexcept;
-    void RunNotificationWorker() noexcept;
-    _Requires_lock_held_(m_lock)
-    void ProcessDeviceRemovals();
+    void RunDeviceRemovalWorker() noexcept;
     _Requires_lock_held_(m_lock)
     bool ReleaseReservationIfOwned(Record& Value);
-    _Requires_lock_held_(m_lock)
-    bool ValidateReservation(Record& Value);
     _Requires_lock_held_(m_lock)
     std::list<Record>::iterator FindReservationRecord(const PortLocation& Location);
     _Requires_lock_held_(m_lock)
@@ -76,8 +71,8 @@ private:
     wil::unique_event m_stop{wil::EventOptions::ManualReset};
     wil::unique_event m_changed{wil::EventOptions::None};
     wil::unique_event m_work{wil::EventOptions::None};
-    wil::srwlock m_notificationLock;
-    _Guarded_by_(m_notificationLock) std::vector<Removal> m_removals;
+    wil::srwlock m_removalQueueLock;
+    _Guarded_by_(m_removalQueueLock) std::vector<Removal> m_removals;
 
     using NotificationHandle = wil::unique_any<HCMNOTIFICATION, decltype(&CM_Unregister_Notification), CM_Unregister_Notification>;
     wil::srwlock m_lifecycleLock;
