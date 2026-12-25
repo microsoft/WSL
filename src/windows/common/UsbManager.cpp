@@ -204,6 +204,9 @@ void Manager::WaitForWinUsbDevice(Record& Value) const
 {
     const auto& location = Value.Location;
     const auto deadline = GetTickCount64() + c_readyTimeoutMs;
+
+    // This naive wait can time out if the device returns with its original driver.
+    // Correlating PnP events across the port cycle could detect failed redirection sooner.
     do
     {
         THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
@@ -242,7 +245,6 @@ CATCH_LOG_MSG("Waiting for USB hub '%ls' port %u to return to Windows", Location
 
 bool Manager::ReleaseReservationIfOwned(Record& Value)
 {
-    Value.Active = false;
     const bool cycled = ReleaseReservation(Value.Location, Value.Id);
     RemoveJournalEntry(m_journal.get(), Value.Id);
     return cycled;
@@ -293,7 +295,6 @@ void Manager::ProcessDeviceRemovals()
                 return IsEqual(removal.Identifier, removal.IsInstance ? record.InstanceId : record.InterfacePath, true);
             }))
         {
-            record.Active = false;
             record.Removed = true;
         }
     }
@@ -377,7 +378,7 @@ DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCall
     if (existing != m_records.end())
     {
         THROW_HR_IF(E_ACCESSDENIED, existing->OwnerSid != sid.get());
-        THROW_WIN32_IF(ERROR_ALREADY_EXISTS, existing->Active && ValidateReservation(*existing));
+        THROW_WIN32_IF(ERROR_ALREADY_EXISTS, ValidateReservation(*existing));
         THROW_WIN32(ERROR_BUSY);
     }
 
@@ -411,20 +412,6 @@ DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCall
     DeviceReservation result{id, Port, record->InstanceId};
     rollback.release();
     return result;
-}
-
-void Manager::Commit(PSID UserSid, const GUID& ReservationId)
-{
-    const auto sid = wslutil::SidToString(UserSid);
-    auto lock = m_lock.lock_exclusive();
-    THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
-    ProcessDeviceRemovals();
-
-    const auto record = FindReservationRecord(ReservationId);
-    THROW_HR_IF(E_CHANGED_STATE, record == m_records.end());
-    THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid.get());
-    THROW_WIN32_IF(ERROR_DEVICE_NOT_CONNECTED, !ValidateReservation(*record));
-    record->Active = true;
 }
 
 void Manager::Release(PSID UserSid, const GUID& ReservationId, bool WaitForReappearance)
@@ -473,7 +460,7 @@ bool Manager::IsValid(PSID UserSid, const GUID& ReservationId)
     }
 
     THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid.get());
-    return record->Active && ValidateReservation(*record);
+    return ValidateReservation(*record);
 }
 
 bool Manager::ValidateReservation(Record& Value)
@@ -491,7 +478,6 @@ bool Manager::ValidateReservation(Record& Value)
         return true;
     }
 
-    Value.Active = false;
     Value.Removed = true;
     m_work.SetEvent();
     return false;

@@ -272,11 +272,9 @@ class UsbTests
                 manager.Release(owner->User.Sid, id);
                 removal.set_value(id);
             });
-            VERIFY_IS_FALSE(manager.IsValid(owner->User.Sid, reservation.Id));
-            VERIFY_THROWS_SPECIFIC(manager.Commit(otherSid, reservation.Id), wil::ResultException, accessDenied);
-            manager.Commit(owner->User.Sid, reservation.Id);
-            VERIFY_THROWS_SPECIFIC(manager.Release(otherSid, reservation.Id), wil::ResultException, accessDenied);
             VERIFY_IS_TRUE(manager.IsValid(owner->User.Sid, reservation.Id));
+            VERIFY_THROWS_SPECIFIC(manager.IsValid(otherSid, reservation.Id), wil::ResultException, accessDenied);
+            VERIFY_THROWS_SPECIFIC(manager.Release(otherSid, reservation.Id), wil::ResultException, accessDenied);
             VERIFY_IS_TRUE(IsEqualGUID(reservation.Id, manager.GetReservationId(owner->User.Sid, port)));
         }
 
@@ -302,19 +300,18 @@ class UsbTests
         manager.Start(journal.Root.get());
         const auto entries = registry::OpenKey(journal.Root.get(), LXSS_REGISTRY_PATH L"\\Usb", KEY_READ | KEY_WRITE);
 
-        const auto pending = manager.Reserve(owner->User.Sid, port, [](const GUID&) {});
-        manager.Release(owner->User.Sid, pending.Id, true);
+        const auto first = manager.Reserve(owner->User.Sid, port, [](const GUID&) {});
+        manager.Release(owner->User.Sid, first.Id, true);
         VERIFY_IS_TRUE(registry::EnumValues(entries.get()).empty());
         VERIFY_IS_FALSE(usb::uxd::HasReservation(device.Location));
-        VERIFY_IS_FALSE(usb::uxd::IsMappingValid(pending.Id));
+        VERIFY_IS_FALSE(usb::uxd::IsMappingValid(first.Id));
         VERIFY_ARE_EQUAL(device.Service, WaitForSerial(instanceId).Service);
 
-        const auto active = manager.Reserve(owner->User.Sid, port, [](const GUID&) {});
-        manager.Commit(owner->User.Sid, active.Id);
-        const auto name = wsl::shared::string::GuidToString<wchar_t>(active.Id);
+        const auto reservation = manager.Reserve(owner->User.Sid, port, [](const GUID&) {});
+        const auto name = wsl::shared::string::GuidToString<wchar_t>(reservation.Id);
         VERIFY_IS_TRUE(registry::ReadString(entries.get(), nullptr, name.c_str()).empty());
 
-        const auto orphanId = pending.Id;
+        const auto orphanId = first.Id;
         registry::WriteString(entries.get(), nullptr, wsl::shared::string::GuidToString<wchar_t>(orphanId).c_str(), L"{}");
         usb::uxd::CreateMapping(orphanId);
         auto unmap = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { usb::uxd::RemoveMapping(orphanId); });
@@ -325,7 +322,7 @@ class UsbTests
         unmap.release();
         VERIFY_IS_TRUE(registry::EnumValues(entries.get()).empty());
         VERIFY_IS_FALSE(usb::uxd::HasReservation(device.Location));
-        VERIFY_IS_FALSE(usb::uxd::IsMappingValid(active.Id));
+        VERIFY_IS_FALSE(usb::uxd::IsMappingValid(reservation.Id));
         VERIFY_ARE_EQUAL(device.Service, WaitForSerial(instanceId).Service);
     }
 };

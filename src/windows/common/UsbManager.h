@@ -31,7 +31,6 @@ public:
     void Stop() noexcept;
 
     DeviceReservation Reserve(PSID UserSid, const PortId& Port, RemovalCallback OnRemoval);
-    void Commit(PSID UserSid, const GUID& ReservationId);
     void Release(PSID UserSid, const GUID& ReservationId, bool WaitForReappearance = false);
     GUID GetReservationId(PSID UserSid, const PortId& Port);
     bool IsValid(PSID UserSid, const GUID& ReservationId);
@@ -45,7 +44,6 @@ private:
         std::wstring InterfacePath;
         std::wstring InstanceId;
         RemovalCallback OnRemoval;
-        bool Active = false;
         bool Removed = false;
     };
 
