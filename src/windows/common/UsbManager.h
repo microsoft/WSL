@@ -57,7 +57,6 @@ private:
 
     static DWORD CALLBACK OnDeviceNotification(HCMNOTIFICATION, PVOID Context, CM_NOTIFY_ACTION Action, PCM_NOTIFY_EVENT_DATA Data, DWORD) noexcept;
 
-    void ThrowIfStopping() const;
     bool WaitForDeviceChange(ULONGLONG Deadline) const;
     void WaitForWinUsbDevice(Record& Value) const;
     void WaitForDeviceReappearance(const PortLocation& Location) const noexcept;

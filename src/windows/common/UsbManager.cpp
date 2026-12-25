@@ -32,13 +32,7 @@ namespace {
         return key;
     }
 
-    std::wstring GetOwnerSid(PSID UserSid)
-    {
-        THROW_HR_IF(E_INVALIDARG, UserSid == nullptr || !IsValidSid(UserSid));
-        return wslutil::SidToString(UserSid).get();
-    }
-
-    bool MatchesRecordedReservation(const PortLocation& Location, const GUID& Id)
+    bool HasValidReservationWithId(const PortLocation& Location, const GUID& Id)
     {
         const auto reservation = uxd::ReadReservation(Location);
         return reservation && uxd::OwnsReservation(Id, *reservation) && uxd::IsMappingValid(Id);
@@ -124,15 +118,10 @@ try
 }
 CATCH_LOG()
 
-void Manager::ThrowIfStopping() const
-{
-    THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
-}
-
 void Manager::Start(HKEY JournalRoot)
 {
     auto lifecycleLock = m_lifecycleLock.lock_exclusive();
-    ThrowIfStopping();
+    THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
     if (m_worker.joinable())
     {
         return;
@@ -157,7 +146,7 @@ void Manager::Start(HKEY JournalRoot)
         CM_Register_Notification(&filter, this, OnDeviceNotification, instanceNotification.put()), ERROR_GEN_FAILURE));
 
     auto lock = m_lock.lock_exclusive();
-    ThrowIfStopping();
+    THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
     m_worker = std::thread([this]() { RunNotificationWorker(); });
     m_journal = std::move(journal);
     m_interfaceNotification = std::move(interfaceNotification);
@@ -217,13 +206,7 @@ void Manager::WaitForWinUsbDevice(Record& Value) const
     const auto deadline = GetTickCount64() + c_readyTimeoutMs;
     do
     {
-        ThrowIfStopping();
-        THROW_HR_IF_MSG(
-            E_CHANGED_STATE,
-            !MatchesRecordedReservation(location, Value.Id),
-            "Lost reservation for USB hub '%ls' port %u",
-            location.HubInstanceId.c_str(),
-            location.PortNumber);
+        THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
 
         const auto inventory = Inventory::Enumerate();
         if (const auto* current = FindDeviceAtPort(inventory, location))
@@ -237,7 +220,7 @@ void Manager::WaitForWinUsbDevice(Record& Value) const
         }
     } while (WaitForDeviceChange(deadline));
 
-    ThrowIfStopping();
+    THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
     THROW_WIN32_MSG(ERROR_TIMEOUT, "Waiting for WinUSB on hub '%ls' port %u", location.HubInstanceId.c_str(), location.PortNumber);
 }
 
@@ -382,9 +365,9 @@ CATCH_LOG()
 DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCallback OnRemoval)
 {
     THROW_HR_IF(E_INVALIDARG, !OnRemoval);
-    auto sid = GetOwnerSid(UserSid);
+    const auto sid = wslutil::SidToString(UserSid);
     auto lock = m_lock.lock_exclusive();
-    ThrowIfStopping();
+    THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
     THROW_HR_IF(E_UNEXPECTED, !m_journal);
     ProcessDeviceRemovals();
 
@@ -393,7 +376,7 @@ DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCall
     const auto existing = FindReservationRecord(location);
     if (existing != m_records.end())
     {
-        THROW_HR_IF(E_ACCESSDENIED, existing->OwnerSid != sid);
+        THROW_HR_IF(E_ACCESSDENIED, existing->OwnerSid != sid.get());
         THROW_WIN32_IF(ERROR_ALREADY_EXISTS, existing->Active && ValidateReservation(*existing));
         THROW_WIN32(ERROR_BUSY);
     }
@@ -405,7 +388,7 @@ DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCall
     GUID id{};
     THROW_IF_FAILED(CoCreateGuid(&id));
     const auto record = m_records.emplace(
-        m_records.end(), Record{.Id = id, .Location = location, .OwnerSid = std::move(sid), .OnRemoval = std::move(OnRemoval)});
+        m_records.end(), Record{.Id = id, .Location = location, .OwnerSid = sid.get(), .OnRemoval = std::move(OnRemoval)});
     bool journaled = false;
     auto rollback = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
         if (journaled)
@@ -432,21 +415,21 @@ DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCall
 
 void Manager::Commit(PSID UserSid, const GUID& ReservationId)
 {
-    const auto sid = GetOwnerSid(UserSid);
+    const auto sid = wslutil::SidToString(UserSid);
     auto lock = m_lock.lock_exclusive();
-    ThrowIfStopping();
+    THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
     ProcessDeviceRemovals();
 
     const auto record = FindReservationRecord(ReservationId);
     THROW_HR_IF(E_CHANGED_STATE, record == m_records.end());
-    THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid);
+    THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid.get());
     THROW_WIN32_IF(ERROR_DEVICE_NOT_CONNECTED, !ValidateReservation(*record));
     record->Active = true;
 }
 
 void Manager::Release(PSID UserSid, const GUID& ReservationId, bool WaitForReappearance)
 {
-    const auto sid = GetOwnerSid(UserSid);
+    const auto sid = wslutil::SidToString(UserSid);
     auto lock = m_lock.lock_exclusive();
     const auto record = FindReservationRecord(ReservationId);
     if (record == m_records.end())
@@ -454,7 +437,7 @@ void Manager::Release(PSID UserSid, const GUID& ReservationId, bool WaitForReapp
         return;
     }
 
-    THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid);
+    THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid.get());
     const bool cycled = ReleaseReservationIfOwned(*record);
     if (WaitForReappearance && cycled)
     {
@@ -465,22 +448,22 @@ void Manager::Release(PSID UserSid, const GUID& ReservationId, bool WaitForReapp
 
 GUID Manager::GetReservationId(PSID UserSid, const PortId& Port)
 {
-    const auto sid = GetOwnerSid(UserSid);
+    const auto sid = wslutil::SidToString(UserSid);
     auto lock = m_lock.lock_exclusive();
-    ThrowIfStopping();
+    THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
     ProcessDeviceRemovals();
 
     const auto record = FindReservationRecord(Inventory::Enumerate().ResolvePortId(Port));
     THROW_WIN32_IF(ERROR_NOT_FOUND, record == m_records.end());
-    THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid);
+    THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid.get());
     return record->Id;
 }
 
 bool Manager::IsValid(PSID UserSid, const GUID& ReservationId)
 {
-    const auto sid = GetOwnerSid(UserSid);
+    const auto sid = wslutil::SidToString(UserSid);
     auto lock = m_lock.lock_exclusive();
-    ThrowIfStopping();
+    THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
     ProcessDeviceRemovals();
 
     const auto record = FindReservationRecord(ReservationId);
@@ -489,7 +472,7 @@ bool Manager::IsValid(PSID UserSid, const GUID& ReservationId)
         return false;
     }
 
-    THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid);
+    THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid.get());
     return record->Active && ValidateReservation(*record);
 }
 
@@ -503,7 +486,7 @@ bool Manager::ValidateReservation(Record& Value)
     const auto inventory = Inventory::Enumerate();
     const auto* current = FindDeviceAtPort(inventory, Value.Location);
     if (current && current->IsReady() && IsEqual(current->InstanceId, Value.InstanceId, true) &&
-        MatchesRecordedReservation(Value.Location, Value.Id))
+        HasValidReservationWithId(Value.Location, Value.Id))
     {
         return true;
     }
