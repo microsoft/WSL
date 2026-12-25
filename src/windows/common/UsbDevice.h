@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <wil/resource.h>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,14 +17,16 @@ struct Hub
 {
     std::wstring InstanceId;
     std::wstring InterfacePath;
-    std::wstring ParentInstanceId;
-    uint32_t Port = 0;
+    std::optional<PortLocation> Location;
 };
 
 struct Device
 {
-    std::wstring HubInstanceId;
-    uint32_t Port = 0;
+    bool IsRedirected() const;
+    bool IsReady() const;
+    std::optional<std::wstring> ProbeWinUsb() const;
+
+    PortLocation Location;
     std::wstring InstanceId;
     std::wstring Name;
     std::wstring DisplayInstanceId;
@@ -39,8 +42,8 @@ public:
     explicit Inventory(std::vector<Hub> Hubs);
 
     static Inventory Enumerate();
-    PortId GetPortId(const Device& Value) const;
-    const Hub& ResolveParentHub(const PortId& Port) const;
+    PortId GetPortId(const PortLocation& Location) const;
+    PortLocation ResolvePortId(const PortId& Port) const;
 
     std::vector<Hub> Hubs;
     std::vector<Device> Devices;
@@ -52,5 +55,8 @@ private:
     _Guarded_by_(s_rootHubNumberingLock) static std::vector<std::wstring> s_rootHubNumberingTable;
     std::vector<std::wstring> m_rootHubs;
 };
+
+void GrantDeviceAccess(const std::wstring& InterfacePath, PSID UserSid);
+void CyclePort(const PortLocation& Location);
 
 } // namespace wsl::windows::common::usb

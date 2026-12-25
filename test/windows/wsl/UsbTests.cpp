@@ -6,7 +6,10 @@
 #include "UsbIpTestClient.hpp"
 #include "UsbTypes.h"
 #include "UsbUxdRegistry.h"
+#include "retryshared.h"
 #include "stringshared.h"
+#include <cfgmgr32.h>
+#include <cstring>
 
 #define WSL_GET_USBIP_CLI_OR_SKIP(_cli) \
     const auto _cli = ::wsl::test::usbip::FindClient(); \
@@ -52,8 +55,6 @@ class UsbTests
               L"2",
               L"2-1",
               L"2:1",
-              L"0.1",
-              L"1.0",
               L"-1.2",
               L"1..2",
               L"1.2 ",
@@ -63,7 +64,6 @@ class UsbTests
               L"1.2.",
               L"1.-2",
               L"1.2-3",
-              L"1.2.0",
               L"1.4294967296"})
         {
             VERIFY_THROWS(usb::PortId{invalid}, wil::ResultException);
@@ -72,17 +72,19 @@ class UsbTests
 
     TEST_METHOD(NestedHubPortIds)
     {
+        const usb::PortLocation rootLocation{L"Root", 2};
         const usb::Inventory inventory({
             {.InstanceId = L"Root"},
-            {.InstanceId = L"Hub", .ParentInstanceId = L"Root", .Port = 2},
-            {.InstanceId = L"NestedHub", .ParentInstanceId = L"Hub", .Port = 3},
+            {.InstanceId = L"Hub", .Location = rootLocation},
+            {.InstanceId = L"NestedHub", .Location = usb::PortLocation{L"Hub", 3}},
         });
 
-        const auto rootPort = inventory.GetPortId({.HubInstanceId = L"Root", .Port = 2});
-        const auto devicePort = inventory.GetPortId({.HubInstanceId = L"NestedHub", .Port = 4});
+        const usb::PortLocation deviceLocation{L"NestedHub", 4};
+        const auto rootPort = inventory.GetPortId(rootLocation);
+        const auto devicePort = inventory.GetPortId(deviceLocation);
         VERIFY_ARE_EQUAL(rootPort.ToString() + L".3.4", devicePort.ToString());
-        VERIFY_ARE_EQUAL(std::wstring(L"Root"), inventory.ResolveParentHub(rootPort).InstanceId);
-        VERIFY_ARE_EQUAL(std::wstring(L"NestedHub"), inventory.ResolveParentHub(devicePort).InstanceId);
+        VERIFY_IS_TRUE(inventory.ResolvePortId(rootPort) == rootLocation);
+        VERIFY_IS_TRUE(inventory.ResolvePortId(devicePort) == deviceLocation);
     }
 
     TEST_METHOD(RootHubNumbering)
@@ -91,7 +93,7 @@ class UsbTests
         const usb::Hub rootB{.InstanceId = L"RootB"};
         const usb::Hub rootC{.InstanceId = L"RootC"};
         const auto rootNumber = [](const usb::Inventory& inventory, const usb::Hub& root) {
-            return inventory.GetPortId({.HubInstanceId = root.InstanceId, .Port = 1}).Parts.front();
+            return inventory.GetPortId({root.InstanceId, 1}).Parts.front();
         };
 
         const usb::Inventory initial({rootC, rootB});
@@ -130,12 +132,85 @@ class UsbTests
                                return wsl::shared::string::IsEqual(entry.InstanceId, instanceId, true);
                            });
             VERIFY_ARE_EQUAL(1, std::ranges::distance(matches), instanceId.c_str());
-            return inventory.GetPortId(matches.front());
+            return inventory.GetPortId(matches.front().Location);
         };
 
         const auto serialPort = getPortId(fixture::Device::Serial);
         const auto audioPort = getPortId(fixture::Device::Audio);
         VERIFY_IS_FALSE(serialPort == audioPort);
+    }
+
+    WSL2_TEST_METHOD(RedirectAndReleasePort)
+    {
+        namespace fixture = wsl::test::usbip;
+        namespace uxd = usb::uxd;
+        WSL_GET_USBIP_CLI_IF_SUPPORTED_OR_SKIP(cli);
+
+        const fixture::Server server;
+        const fixture::ScopedImport serial(*cli, server, fixture::Device::Serial);
+        const auto instanceId = server.InstanceId(fixture::Device::Serial);
+        const auto waitForDevice = [&](const auto& match, const char* state) {
+            return wsl::shared::retry::RetryWithTimeout<usb::Device>(
+                [&] {
+                    auto inventory = usb::Inventory::Enumerate();
+                    const auto device = std::ranges::find_if(inventory.Devices, match);
+                    THROW_HR_IF_MSG(E_PENDING, device == inventory.Devices.end(), "Waiting for %ls to %hs", instanceId.c_str(), state);
+                    return std::move(*device);
+                },
+                100ms,
+                20s,
+                [] { return wil::ResultFromCaughtException() == E_PENDING; });
+        };
+        const auto isSerial = [&](const usb::Device& device) {
+            return wsl::shared::string::IsEqual(device.InstanceId, instanceId, true) && !device.IsRedirected() &&
+                   !device.Service.empty() && WI_IsFlagSet(device.Status, DN_STARTED) && WI_IsFlagClear(device.Status, DN_HAS_PROBLEM);
+        };
+        const auto original = waitForDevice(isSerial, "start");
+        const auto& location = original.Location;
+        GUID id{};
+        VERIFY_SUCCEEDED(CoCreateGuid(&id));
+        const auto isWinUSB = [&](const usb::Device& device) { return device.Location == location && device.IsReady(); };
+
+        {
+            uxd::CreateMapping(id);
+            auto unmap = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { uxd::RemoveMapping(id); });
+            uxd::PublishReservation(location, id);
+            auto release = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
+                if (uxd::RemoveReservationIfIdMatches(location, id))
+                {
+                    usb::CyclePort(location);
+                }
+            });
+
+            const auto before = uxd::ReadReservation(location);
+            VERIFY_IS_TRUE(before.has_value());
+            VERIFY_IS_TRUE(uxd::IsMappingValid(id));
+            GUID otherId{};
+            VERIFY_SUCCEEDED(CoCreateGuid(&otherId));
+            VERIFY_IS_FALSE(uxd::RemoveReservationIfIdMatches(location, otherId));
+            const auto matches = uxd::FindReservations({otherId, id});
+            VERIFY_ARE_EQUAL(size_t{1}, matches.size());
+            const auto& [foundLocation, after] = matches.front();
+            VERIFY_IS_TRUE(foundLocation == location);
+            VERIFY_ARE_EQUAL(0, std::memcmp(&*before, &after, sizeof(after)));
+
+            usb::CyclePort(location);
+            const auto redirected = waitForDevice(isWinUSB, "switch to WinUSB");
+            const auto path = redirected.ProbeWinUsb();
+            VERIFY_IS_TRUE(path.has_value());
+            const auto token = GetNonElevatedToken(TokenImpersonation);
+            const auto owner = wil::get_token_information<TOKEN_USER>(token.get());
+            usb::GrantDeviceAccess(*path, owner->User.Sid);
+
+            const auto runAsOwner = wil::impersonate_token(token.get());
+            VERIFY_IS_TRUE(redirected.ProbeWinUsb().has_value());
+        }
+
+        VERIFY_IS_FALSE(uxd::HasReservation(location));
+        const auto restored = waitForDevice(isSerial, "return to Windows");
+        VERIFY_IS_TRUE(restored.Location == location);
+        VERIFY_ARE_EQUAL(original.Service, restored.Service);
+        VERIFY_IS_FALSE(uxd::IsMappingValid(id));
     }
 };
 

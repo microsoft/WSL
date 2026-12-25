@@ -2,11 +2,15 @@
 
 #include "precomp.h"
 #include "UsbDevice.h"
+#include "UsbUxdRegistry.h"
 #include "stringshared.h"
+#include <aclapi.h>
 #include <cfgmgr32.h>
 #include <limits>
 #include <setupapi.h>
 #include <usbiodef.h>
+#include <usbioctl.h>
+#include <winusb.h>
 
 #define THROW_IF_CM_ERROR(result) THROW_IF_WIN32_ERROR(CM_MapCrToWin32Err((result), ERROR_GEN_FAILURE))
 
@@ -19,6 +23,7 @@ namespace {
     constexpr std::wstring_view c_hubClassPrefix = L"USB\\Class_09";
 
     using DeviceInfoSet = wil::unique_any<HDEVINFO, decltype(&SetupDiDestroyDeviceInfoList), SetupDiDestroyDeviceInfoList>;
+    using WinUsbHandle = wil::unique_any<WINUSB_INTERFACE_HANDLE, decltype(&WinUsb_Free), WinUsb_Free>;
 
     struct DeviceInterface
     {
@@ -38,15 +43,9 @@ namespace {
         uint32_t port = 0;
         DEVPROPTYPE type{};
         ULONG size = sizeof(port);
-        const auto result = CM_Get_DevNode_PropertyW(Node, &DEVPKEY_Device_Address, &type, reinterpret_cast<PBYTE>(&port), &size, 0);
-        if (result == CR_NO_SUCH_VALUE)
-        {
-            return 0;
-        }
-
-        THROW_IF_CM_ERROR(result);
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), type != DEVPROP_TYPE_UINT32 && type != DEVPROP_TYPE_INT32);
-        return size == sizeof(port) ? port : 0;
+        THROW_IF_CM_ERROR(CM_Get_DevNode_PropertyW(Node, &DEVPKEY_Device_Address, &type, reinterpret_cast<PBYTE>(&port), &size, 0));
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), size != sizeof(port) || (type != DEVPROP_TYPE_UINT32 && type != DEVPROP_TYPE_INT32));
+        return port;
     }
 
     std::wstring GetDevicePropertyString(DEVINST Node, const DEVPROPKEY& Key, DEVPROPTYPE Expected = DEVPROP_TYPE_STRING)
@@ -142,6 +141,8 @@ namespace {
 
     std::vector<Hub> EnumerateHubs()
     {
+        // Root and downstream hubs share the same interface class. Only root hubs have a host controller as their parent.
+        const auto controllers = EnumerateDeviceInterfaces(GUID_DEVINTERFACE_USB_HOST_CONTROLLER);
         std::vector<Hub> hubs;
         ForEachDeviceInterface(GUID_DEVINTERFACE_USB_HUB, nullptr, [&](DEVINST node, PCWSTR path) {
             try
@@ -149,28 +150,26 @@ namespace {
                 Hub hub{GetDeviceInstanceId(node), path};
                 DEVINST parent{};
                 THROW_IF_CM_ERROR(CM_Get_Parent(&parent, node, 0));
-                hub.ParentInstanceId = GetDeviceInstanceId(parent);
-                hub.Port = GetDevicePort(node);
+                auto parentId = GetDeviceInstanceId(parent);
+                if (!std::ranges::any_of(
+                        controllers, [&](const auto& controller) { return IsEqual(controller.InstanceId, parentId, true); }))
+                {
+                    hub.Location = PortLocation{std::move(parentId), GetDevicePort(node)};
+                }
                 hubs.push_back(std::move(hub));
             }
             CATCH_LOG()
         });
 
-        const auto controllers = EnumerateDeviceInterfaces(GUID_DEVINTERFACE_USB_HOST_CONTROLLER);
-        for (auto& hub : hubs)
-        {
-            if (std::ranges::any_of(controllers, [&](const auto& controller) {
-                    return IsEqual(controller.InstanceId, hub.ParentInstanceId, true);
-                }))
-            {
-                hub.ParentInstanceId.clear();
-                hub.Port = 0;
-            }
-        }
         return hubs;
     }
 
 } // namespace
+
+bool PortLocation::operator==(const PortLocation& Other) const
+{
+    return PortNumber == Other.PortNumber && IsEqual(HubInstanceId, Other.HubInstanceId, true);
+}
 
 PortId::PortId(std::wstring_view Value)
 {
@@ -185,7 +184,6 @@ PortId::PortId(std::wstring_view Value)
             result = result * 10 + number;
         }
 
-        THROW_HR_IF(E_INVALIDARG, result == 0);
         return result;
     };
 
@@ -219,7 +217,7 @@ Inventory::Inventory(std::vector<Hub> Hubs) : Hubs(std::move(Hubs))
     std::vector<std::wstring> roots;
     for (const auto& hub : this->Hubs)
     {
-        if (hub.ParentInstanceId.empty())
+        if (!hub.Location)
         {
             roots.push_back(hub.InstanceId);
         }
@@ -265,10 +263,10 @@ Inventory Inventory::Enumerate()
             DEVINST parent{};
             THROW_IF_CM_ERROR(CM_Get_Parent(&parent, node.DevInst, 0));
             Device device;
-            device.HubInstanceId = GetDeviceInstanceId(parent);
+            device.Location.HubInstanceId = GetDeviceInstanceId(parent);
             device.InstanceId = GetDeviceInstanceId(node.DevInst);
             if (!std::ranges::any_of(
-                    result.Hubs, [&](const auto& hub) { return IsEqual(hub.InstanceId, device.HubInstanceId, true); }) ||
+                    result.Hubs, [&](const auto& hub) { return IsEqual(hub.InstanceId, device.Location.HubInstanceId, true); }) ||
                 std::ranges::any_of(result.Hubs, [&](const auto& hub) { return IsEqual(hub.InstanceId, device.InstanceId, true); }))
             {
                 continue;
@@ -282,12 +280,8 @@ Inventory Inventory::Enumerate()
             }
 
             // Read the device's physical port number on its parent hub.
-            device.Port = GetDevicePort(node.DevInst);
-            if (device.Port == 0)
-            {
-                continue;
-            }
-            result.GetHubPath(device.HubInstanceId);
+            device.Location.PortNumber = GetDevicePort(node.DevInst);
+            result.GetHubPath(device.Location.HubInstanceId);
 
             // Prefer the friendly name, then fall back to bus and device descriptions.
             device.Name = GetDevicePropertyString(node.DevInst, DEVPKEY_Device_FriendlyName);
@@ -321,25 +315,28 @@ Inventory Inventory::Enumerate()
 std::vector<const Hub*> Inventory::GetHubPath(std::wstring_view InstanceId) const
 {
     std::vector<const Hub*> path;
-    while (!InstanceId.empty())
+    for (;;)
     {
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), InstanceId.empty());
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), path.size() >= Hubs.size());
         const auto hub = std::ranges::find_if(Hubs, [&](const auto& value) { return IsEqual(value.InstanceId, InstanceId, true); });
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), hub == Hubs.end());
-        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_DATA), !hub->ParentInstanceId.empty() && hub->Port == 0);
         path.push_back(&*hub);
-        InstanceId = hub->ParentInstanceId;
+        if (!hub->Location)
+        {
+            break;
+        }
+
+        InstanceId = hub->Location->HubInstanceId;
     }
 
-    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), path.empty());
     std::ranges::reverse(path);
     return path;
 }
 
-PortId Inventory::GetPortId(const Device& Value) const
+PortId Inventory::GetPortId(const PortLocation& Location) const
 {
-    THROW_HR_IF(E_INVALIDARG, Value.Port == 0);
-    const auto path = GetHubPath(Value.HubInstanceId);
+    const auto path = GetHubPath(Location.HubInstanceId);
     const auto root = std::ranges::find_if(m_rootHubs, [&](const auto& id) { return IsEqual(id, path.front()->InstanceId, true); });
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), root == m_rootHubs.end());
 
@@ -347,31 +344,111 @@ PortId Inventory::GetPortId(const Device& Value) const
     result.Parts.push_back(gsl::narrow_cast<uint32_t>(std::distance(m_rootHubs.begin(), root) + 1));
     for (const auto* hub : path | std::views::drop(1))
     {
-        result.Parts.push_back(hub->Port);
+        result.Parts.push_back(hub->Location->PortNumber);
     }
-    result.Parts.push_back(Value.Port);
+    result.Parts.push_back(Location.PortNumber);
     return result;
 }
 
-const Hub& Inventory::ResolveParentHub(const PortId& Port) const
+PortLocation Inventory::ResolvePortId(const PortId& Port) const
 {
-    THROW_HR_IF(
-        HRESULT_FROM_WIN32(ERROR_NOT_FOUND),
-        Port.Parts.size() < 2 || Port.Parts.front() == 0 || Port.Parts.front() > m_rootHubs.size() ||
-            std::ranges::any_of(Port.Parts | std::views::drop(1), [](uint32_t value) { return value == 0; }));
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), Port.Parts.size() < 2);
+    const auto rootNumber = Port.Parts.front();
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), rootNumber < 1 || rootNumber > m_rootHubs.size());
 
-    auto hub = std::ranges::find_if(Hubs, [&](const auto& value) {
-        return value.ParentInstanceId.empty() && IsEqual(value.InstanceId, m_rootHubs[Port.Parts.front() - 1], true);
-    });
+    auto hub = std::ranges::find_if(
+        Hubs, [&](const auto& value) { return !value.Location && IsEqual(value.InstanceId, m_rootHubs[rootNumber - 1], true); });
     THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), hub == Hubs.end());
     for (const auto port : Port.Parts | std::views::drop(1) | std::views::take(Port.Parts.size() - 2))
     {
-        const auto& parent = hub->InstanceId;
-        hub = std::ranges::find_if(
-            Hubs, [&](const auto& value) { return value.Port == port && IsEqual(value.ParentInstanceId, parent, true); });
+        hub = std::ranges::find(Hubs, PortLocation{hub->InstanceId, port}, &Hub::Location);
         THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), hub == Hubs.end());
     }
-    return *hub;
+    return {hub->InstanceId, Port.Parts.back()};
+}
+
+bool Device::IsRedirected() const
+{
+    return std::ranges::any_of(HardwareIds, [](const auto& id) { return IsEqual(id, uxd::c_winusbHardwareId, true); });
+}
+
+bool Device::IsReady() const
+{
+    return IsRedirected() && IsEqual(Service, L"WINUSB", true) && WI_IsFlagSet(Status, DN_STARTED) &&
+           WI_IsFlagClear(Status, DN_HAS_PROBLEM) && !InterfacePaths.empty();
+}
+
+std::optional<std::wstring> Device::ProbeWinUsb() const
+{
+    if (!IsReady())
+    {
+        return {};
+    }
+
+    const auto& path = InterfacePaths.front();
+    wil::unique_hfile file(CreateFileW(
+        path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr));
+    THROW_LAST_ERROR_IF_MSG(!file, "Opening USB device '%ls'", path.c_str());
+
+    WinUsbHandle usb;
+    THROW_IF_WIN32_BOOL_FALSE_MSG(WinUsb_Initialize(file.get(), usb.put()), "Initializing WinUSB device '%ls'", path.c_str());
+    return path;
+}
+
+void GrantDeviceAccess(const std::wstring& InterfacePath, PSID UserSid)
+{
+    THROW_HR_IF(E_INVALIDARG, UserSid == nullptr || !IsValidSid(UserSid));
+
+    wil::unique_hfile file(CreateFileW(
+        InterfacePath.c_str(), READ_CONTROL | WRITE_DAC, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr));
+    THROW_LAST_ERROR_IF_MSG(!file, "Opening USB device '%ls' to set permissions", InterfacePath.c_str());
+
+    BYTE systemSid[SECURITY_MAX_SID_SIZE]{};
+    BYTE adminSid[SECURITY_MAX_SID_SIZE]{};
+    DWORD size = sizeof(systemSid);
+    THROW_IF_WIN32_BOOL_FALSE(CreateWellKnownSid(WinLocalSystemSid, nullptr, systemSid, &size));
+    size = sizeof(adminSid);
+    THROW_IF_WIN32_BOOL_FALSE(CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, adminSid, &size));
+
+    const auto makeAccess = [](PSID sid, DWORD permissions) {
+        EXPLICIT_ACCESSW access{};
+        access.grfAccessPermissions = permissions;
+        access.grfAccessMode = SET_ACCESS;
+        access.grfInheritance = NO_INHERITANCE;
+        BuildTrusteeWithSidW(&access.Trustee, sid);
+        return access;
+    };
+    EXPLICIT_ACCESSW access[] = {
+        makeAccess(systemSid, GENERIC_ALL), makeAccess(adminSid, GENERIC_ALL), makeAccess(UserSid, GENERIC_READ | GENERIC_WRITE)};
+
+    wil::unique_hlocal_ptr<ACL> acl;
+    THROW_IF_WIN32_ERROR(SetEntriesInAclW(ARRAYSIZE(access), access, nullptr, wil::out_param(acl)));
+    THROW_IF_WIN32_ERROR(SetSecurityInfo(file.get(), SE_KERNEL_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, acl.get(), nullptr));
+}
+
+void CyclePort(const PortLocation& Location)
+{
+    const auto hubs = EnumerateDeviceInterfaces(GUID_DEVINTERFACE_USB_HUB, Location.HubInstanceId.c_str());
+    THROW_WIN32_IF(ERROR_NOT_FOUND, hubs.empty());
+    wil::unique_hfile file(CreateFileW(
+        hubs.front().InterfacePath.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr));
+    THROW_LAST_ERROR_IF_MSG(!file, "Opening USB hub '%ls'", Location.HubInstanceId.c_str());
+
+    USB_CYCLE_PORT_PARAMS parameters{};
+    parameters.ConnectionIndex = Location.PortNumber;
+    DWORD returned = 0;
+    THROW_IF_WIN32_BOOL_FALSE_MSG(
+        DeviceIoControl(file.get(), IOCTL_USB_HUB_CYCLE_PORT, &parameters, sizeof(parameters), &parameters, sizeof(parameters), &returned, nullptr),
+        "Cycling USB hub '%ls' port %u",
+        Location.HubInstanceId.c_str(),
+        Location.PortNumber);
+    THROW_HR_IF_MSG(
+        HRESULT_FROM_WIN32(ERROR_GEN_FAILURE),
+        parameters.StatusReturned != 0,
+        "Cycling USB hub '%ls' port %u failed with USB status 0x%08X",
+        Location.HubInstanceId.c_str(),
+        Location.PortNumber,
+        parameters.StatusReturned);
 }
 
 } // namespace wsl::windows::common::usb
