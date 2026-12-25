@@ -7,7 +7,6 @@
 #include "registry.hpp"
 #include "stringshared.h"
 #include "wslutil.h"
-#include <nlohmann/json.hpp>
 #include <usbiodef.h>
 #include <utility>
 
@@ -15,8 +14,6 @@ namespace wsl::windows::common::usb {
 
 using wsl::shared::string::GuidToString;
 using wsl::shared::string::IsEqual;
-using wsl::shared::string::MultiByteToWide;
-using wsl::shared::string::WideToMultiByte;
 
 namespace {
 
@@ -53,6 +50,27 @@ namespace {
         return device == Current.Devices.end() ? nullptr : &*device;
     }
 
+    void RemoveJournalEntry(HKEY Journal, const GUID& Id)
+    {
+        const auto error = RegDeleteValueW(Journal, GuidToString<wchar_t>(Id).c_str());
+        if (error != ERROR_FILE_NOT_FOUND)
+        {
+            THROW_IF_WIN32_ERROR(error);
+        }
+    }
+
+    bool ReleaseReservation(const PortLocation& Location, const GUID& Id)
+    {
+        const bool removed = uxd::RemoveReservationIfIdMatches(Location, Id);
+        if (removed)
+        {
+            CyclePort(Location);
+        }
+
+        uxd::RemoveMapping(Id);
+        return removed;
+    }
+
 } // namespace
 
 Manager::~Manager()
@@ -70,22 +88,41 @@ try
     }
     THROW_IF_FAILED(result);
 
-    auto records = LoadReservationRecords(journal.get());
-    CleanupRecords(records, journal.get());
-}
-CATCH_LOG()
-
-void Manager::CleanupRecords(std::list<Record>& Records, HKEY Journal) noexcept
-{
-    for (auto& record : Records)
+    std::vector<GUID> reservationIds;
+    for (const auto& [name, type] : registry::EnumValues(journal.get()))
     {
         try
         {
-            ReleaseReservation(record, Journal);
+            GUID id{};
+            THROW_IF_FAILED(CLSIDFromString(name.c_str(), &id));
+            THROW_WIN32_IF(ERROR_INVALID_DATA, IsEqualGUID(id, GUID_NULL));
+            reservationIds.push_back(id);
         }
-        CATCH_LOG_MSG("Recovering USB hub '%ls' port %u", record.Location.HubInstanceId.c_str(), record.Location.PortNumber)
+        CATCH_LOG_MSG("Reading USB journal entry '%ls'", name.c_str())
+    }
+
+    const auto reservations = uxd::FindReservations(reservationIds);
+    for (const auto& id : reservationIds)
+    {
+        try
+        {
+            const auto match =
+                std::ranges::find_if(reservations, [&](const auto& entry) { return IsEqualGUID(entry.second.PnpGuid, id); });
+            if (match != reservations.end())
+            {
+                ReleaseReservation(match->first, id);
+            }
+            else
+            {
+                uxd::RemoveMapping(id);
+            }
+
+            RemoveJournalEntry(journal.get(), id);
+        }
+        CATCH_LOG_MSG("Recovering USB reservation '%ls'", GuidToString<wchar_t>(id).c_str())
     }
 }
+CATCH_LOG()
 
 void Manager::ThrowIfStopping() const
 {
@@ -102,7 +139,6 @@ void Manager::Start(HKEY JournalRoot)
     }
 
     auto journal = CreateJournalKey(JournalRoot);
-    auto records = LoadReservationRecords(journal.get());
     NotificationHandle interfaceNotification;
     NotificationHandle instanceNotification;
 
@@ -123,7 +159,6 @@ void Manager::Start(HKEY JournalRoot)
     auto lock = m_lock.lock_exclusive();
     ThrowIfStopping();
     m_worker = std::thread([this]() { RunNotificationWorker(); });
-    m_records.swap(records);
     m_journal = std::move(journal);
     m_interfaceNotification = std::move(interfaceNotification);
     m_instanceNotification = std::move(instanceNotification);
@@ -149,7 +184,14 @@ try
     m_worker.join();
 
     auto lock = m_lock.lock_exclusive();
-    CleanupRecords(m_records, m_journal.get());
+    for (auto& record : m_records)
+    {
+        try
+        {
+            ReleaseReservationIfOwned(record);
+        }
+        CATCH_LOG_MSG("Releasing USB hub '%ls' port %u", record.Location.HubInstanceId.c_str(), record.Location.PortNumber)
+    }
     m_records.clear();
     m_journal.reset();
 }
@@ -215,52 +257,12 @@ try
 }
 CATCH_LOG_MSG("Waiting for USB hub '%ls' port %u to return to Windows", Location.HubInstanceId.c_str(), Location.PortNumber)
 
-std::list<Manager::Record> Manager::LoadReservationRecords(HKEY Journal)
-{
-    std::list<Record> records;
-    for (const auto& [name, type] : registry::EnumValues(Journal))
-    {
-        try
-        {
-            THROW_WIN32_IF(ERROR_INVALID_DATA, type != REG_SZ);
-            Record record;
-            THROW_IF_FAILED(CLSIDFromString(name.c_str(), &record.Id));
-            THROW_WIN32_IF(ERROR_INVALID_DATA, IsEqualGUID(record.Id, GUID_NULL));
-
-            const auto json = nlohmann::json::parse(WideToMultiByte(registry::ReadString(Journal, nullptr, name.c_str())));
-            record.Location.HubInstanceId = MultiByteToWide(json.at("Hub").get<std::string>());
-            record.Location.PortNumber = json.at("Port").get<uint32_t>();
-            records.push_back(std::move(record));
-        }
-        CATCH_LOG_MSG("Reading USB reservation '%ls'", name.c_str())
-    }
-    return records;
-}
-
-void Manager::WriteReservationRecord(const PortLocation& Location, const GUID& Id)
-{
-    const nlohmann::json record{{"Hub", WideToMultiByte(Location.HubInstanceId)}, {"Port", Location.PortNumber}};
-    const auto text = MultiByteToWide(record.dump());
-    registry::WriteString(m_journal.get(), nullptr, GuidToString<wchar_t>(Id).c_str(), text.c_str());
-}
-
-bool Manager::ReleaseReservation(Record& Value, HKEY Journal)
+bool Manager::ReleaseReservationIfOwned(Record& Value)
 {
     Value.Active = false;
-    const bool removed = uxd::RemoveReservationIfIdMatches(Value.Location, Value.Id);
-    if (removed)
-    {
-        CyclePort(Value.Location);
-    }
-
-    uxd::RemoveMapping(Value.Id);
-    const auto error = RegDeleteValueW(Journal, GuidToString<wchar_t>(Value.Id).c_str());
-    if (error != ERROR_FILE_NOT_FOUND)
-    {
-        THROW_IF_WIN32_ERROR(error);
-    }
-    THROW_IF_WIN32_ERROR(RegFlushKey(Journal));
-    return removed;
+    const bool cycled = ReleaseReservation(Value.Location, Value.Id);
+    RemoveJournalEntry(m_journal.get(), Value.Id);
+    return cycled;
 }
 
 DWORD CALLBACK Manager::OnDeviceNotification(HCMNOTIFICATION, PVOID Context, CM_NOTIFY_ACTION Action, PCM_NOTIFY_EVENT_DATA Data, DWORD) noexcept
@@ -365,7 +367,7 @@ try
                 {
                     try
                     {
-                        ReleaseReservation(*record, m_journal.get());
+                        ReleaseReservationIfOwned(*record);
                         m_records.erase(record);
                     }
                     CATCH_LOG_MSG("Releasing removed USB device '%ls'", record->InstanceId.c_str())
@@ -409,12 +411,12 @@ DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCall
         if (journaled)
         {
             record->OnRemoval = {};
-            ReleaseReservation(*record, m_journal.get());
+            ReleaseReservationIfOwned(*record);
         }
         m_records.erase(record);
     });
 
-    WriteReservationRecord(location, id);
+    registry::WriteString(m_journal.get(), nullptr, GuidToString<wchar_t>(id).c_str(), L"");
     journaled = true;
     THROW_IF_WIN32_ERROR(RegFlushKey(m_journal.get()));
     uxd::CreateMapping(id);
@@ -453,7 +455,7 @@ void Manager::Release(PSID UserSid, const GUID& ReservationId, bool WaitForReapp
     }
 
     THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid);
-    const bool cycled = ReleaseReservation(*record, m_journal.get());
+    const bool cycled = ReleaseReservationIfOwned(*record);
     if (WaitForReappearance && cycled)
     {
         WaitForDeviceReappearance(record->Location);

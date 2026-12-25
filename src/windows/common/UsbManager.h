@@ -56,9 +56,6 @@ private:
     };
 
     static DWORD CALLBACK OnDeviceNotification(HCMNOTIFICATION, PVOID Context, CM_NOTIFY_ACTION Action, PCM_NOTIFY_EVENT_DATA Data, DWORD) noexcept;
-    static std::list<Record> LoadReservationRecords(HKEY Journal);
-    static void CleanupRecords(std::list<Record>& Records, HKEY Journal) noexcept;
-    static bool ReleaseReservation(Record& Value, HKEY Journal);
 
     void ThrowIfStopping() const;
     bool WaitForDeviceChange(ULONGLONG Deadline) const;
@@ -68,7 +65,7 @@ private:
     _Requires_lock_held_(m_lock)
     void ProcessDeviceRemovals();
     _Requires_lock_held_(m_lock)
-    void WriteReservationRecord(const PortLocation& Location, const GUID& Id);
+    bool ReleaseReservationIfOwned(Record& Value);
     _Requires_lock_held_(m_lock)
     bool ValidateReservation(Record& Value);
     _Requires_lock_held_(m_lock)
