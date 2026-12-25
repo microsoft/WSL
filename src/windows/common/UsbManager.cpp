@@ -230,7 +230,6 @@ std::list<Manager::Record> Manager::LoadReservationRecords(HKEY Journal)
             const auto json = nlohmann::json::parse(WideToMultiByte(registry::ReadString(Journal, nullptr, name.c_str())));
             record.Location.HubInstanceId = MultiByteToWide(json.at("Hub").get<std::string>());
             record.Location.PortNumber = json.at("Port").get<uint32_t>();
-            record.OwnerSid = MultiByteToWide(json.at("OwnerSid").get<std::string>());
             records.push_back(std::move(record));
         }
         CATCH_LOG_MSG("Reading USB reservation '%ls'", name.c_str())
@@ -238,15 +237,11 @@ std::list<Manager::Record> Manager::LoadReservationRecords(HKEY Journal)
     return records;
 }
 
-void Manager::WriteReservationRecord(const Record& Value)
+void Manager::WriteReservationRecord(const PortLocation& Location, const GUID& Id)
 {
-    const nlohmann::json record{
-        {"Hub", WideToMultiByte(Value.Location.HubInstanceId)},
-        {"Port", Value.Location.PortNumber},
-        {"OwnerSid", WideToMultiByte(Value.OwnerSid)}};
-
+    const nlohmann::json record{{"Hub", WideToMultiByte(Location.HubInstanceId)}, {"Port", Location.PortNumber}};
     const auto text = MultiByteToWide(record.dump());
-    registry::WriteString(m_journal.get(), nullptr, GuidToString<wchar_t>(Value.Id).c_str(), text.c_str());
+    registry::WriteString(m_journal.get(), nullptr, GuidToString<wchar_t>(Id).c_str(), text.c_str());
 }
 
 bool Manager::ReleaseReservation(Record& Value, HKEY Journal)
@@ -419,7 +414,7 @@ DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCall
         m_records.erase(record);
     });
 
-    WriteReservationRecord(*record);
+    WriteReservationRecord(location, id);
     journaled = true;
     THROW_IF_WIN32_ERROR(RegFlushKey(m_journal.get()));
     uxd::CreateMapping(id);

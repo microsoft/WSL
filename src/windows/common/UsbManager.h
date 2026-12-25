@@ -68,7 +68,7 @@ private:
     _Requires_lock_held_(m_lock)
     void ProcessDeviceRemovals();
     _Requires_lock_held_(m_lock)
-    void WriteReservationRecord(const Record& Value);
+    void WriteReservationRecord(const PortLocation& Location, const GUID& Id);
     _Requires_lock_held_(m_lock)
     bool ValidateReservation(Record& Value);
     _Requires_lock_held_(m_lock)
