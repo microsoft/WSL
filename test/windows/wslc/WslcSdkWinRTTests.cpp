@@ -2348,8 +2348,30 @@ class WslcSdkWinRtTests
     }
 
     // -----------------------------------------------------------------------
-    // Process IO event tests
+    // Process IO tests
     // -----------------------------------------------------------------------
+
+    WSLC_TEST_METHOD(ExecProcessDrainsDiscardedOutput)
+    {
+        const std::wstring_view initCommand[] = {L"/bin/sleep", L"infinity"};
+        auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+        containerSettings.InitProcess(MakeProcessSettings(initCommand));
+        auto container = m_defaultSession.CreateContainer(containerSettings);
+        auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+        container.Start();
+
+        // Fill each pipe well past its buffer capacity while using the default output mode.
+        auto settings = WSLCSDK::ProcessSettings();
+        settings.CommandLine(
+            winrt::single_threaded_vector<winrt::hstring>(
+                {L"/bin/sh",
+                 L"-c",
+                 L"dd if=/dev/zero bs=65536 count=256 status=none && dd if=/dev/zero bs=65536 count=256 status=none >&2"}));
+        auto process = container.CreateProcess(settings);
+
+        StartProcessAndWaitForExit(process);
+        VERIFY_ARE_EQUAL(process.ExitCode(), 0);
+    }
 
     WSLC_TEST_METHOD(ProcessIoEventsUnit)
     {
