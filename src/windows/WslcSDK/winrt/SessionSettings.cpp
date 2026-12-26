@@ -205,37 +205,39 @@ WslcSessionSettings* SessionSettings::ToStructPointer()
         return m_sessionSettings.get();
     }
 
-    m_sessionSettings = std::make_unique<WslcSessionSettings>();
-    winrt::check_hresult(WslcInitSessionSettings(m_name.c_str(), m_storagePath.c_str(), m_sessionSettings.get()));
+    auto settings = std::make_unique<WslcSessionSettings>();
+    winrt::check_hresult(WslcInitSessionSettings(m_name.c_str(), m_storagePath.c_str(), settings.get()));
 
     if (m_cpuCount)
     {
-        winrt::check_hresult(WslcSetSessionSettingsCpuCount(m_sessionSettings.get(), m_cpuCount.Value()));
+        winrt::check_hresult(WslcSetSessionSettingsCpuCount(settings.get(), m_cpuCount.Value()));
     }
 
     if (m_memorySizeInMB)
     {
-        winrt::check_hresult(WslcSetSessionSettingsMemory(m_sessionSettings.get(), m_memorySizeInMB.Value()));
+        winrt::check_hresult(WslcSetSessionSettingsMemory(settings.get(), m_memorySizeInMB.Value()));
     }
 
     if (m_timeout)
     {
         auto timeoutMS = std::chrono::duration_cast<std::chrono::milliseconds>(m_timeout.Value()).count();
-        winrt::check_hresult(WslcSetSessionSettingsTimeout(m_sessionSettings.get(), static_cast<uint32_t>(timeoutMS)));
+        winrt::check_hresult(WslcSetSessionSettingsTimeout(settings.get(), static_cast<uint32_t>(timeoutMS)));
     }
 
     if (m_vhdRequirements)
     {
-        winrt::check_hresult(WslcSetSessionSettingsVhd(m_sessionSettings.get(), GetStructPointer(m_vhdRequirements)));
+        winrt::check_hresult(WslcSetSessionSettingsVhd(settings.get(), GetStructPointer(m_vhdRequirements)));
     }
 
-    winrt::check_hresult(WslcSetSessionSettingsFeatureFlags(m_sessionSettings.get(), m_featureFlags));
+    winrt::check_hresult(WslcSetSessionSettingsFeatureFlags(settings.get(), m_featureFlags));
 
     if (!m_hostLoopback.empty())
     {
-        winrt::check_hresult(WslcSetSessionSettingsHostLoopback(m_sessionSettings.get(), m_hostLoopback.c_str()));
+        winrt::check_hresult(WslcSetSessionSettingsHostLoopback(settings.get(), m_hostLoopback.c_str()));
     }
 
+    // Cache only fully initialized settings, so a retry cannot skip validation.
+    m_sessionSettings = std::move(settings);
     return m_sessionSettings.get();
 }
 
