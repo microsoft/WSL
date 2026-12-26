@@ -63,7 +63,7 @@ configuration:
     - if:
       - payloadType: Issue_Comment
       - commentContains:
-          pattern: '\/dup(licate|e)?(\s+of)?\s+\#[\d]+'
+          pattern: '(^|\s)\/dup(licate|e)?(\s+of)?\s+\#[\d]+'
           isRegex: True
       - or:
         - activitySenderHasPermission:
@@ -84,7 +84,7 @@ configuration:
     - if:
       - payloadType: Issue_Comment
       - commentContains:
-          pattern: '\/need-repro'
+          pattern: '(^|\s)\/need-repro\b'
           isRegex: True
       - or:
         - activitySenderHasPermission:
@@ -112,7 +112,7 @@ configuration:
     - if:
       - payloadType: Issue_Comment
       - commentContains:
-          pattern: '\/template'
+          pattern: '(^|\s)\/template\b'
           isRegex: True
       - or:
         - activitySenderHasPermission:
@@ -132,7 +132,7 @@ configuration:
     - if:
       - payloadType: Issue_Comment
       - commentContains:
-          pattern: '\/fixed'
+          pattern: '(^|\s)\/fixed\b'
           isRegex: True
       - or:
         - activitySenderHasPermission:
@@ -155,7 +155,7 @@ configuration:
     - if:
       - payloadType: Issue_Comment
       - commentContains:
-          pattern: '\/logs?'
+          pattern: '(^|\s)\/logs?\b'
           isRegex: True
       - or:
         - activitySenderHasPermission:
@@ -200,7 +200,7 @@ configuration:
     - if:
       - payloadType: Issue_Comment
       - commentContains:
-          pattern: '\/dump?'
+          pattern: '(^|\s)\/dump?\b'
           isRegex: True
       - or:
         - activitySenderHasPermission:
@@ -242,7 +242,7 @@ configuration:
     - if:
       - payloadType: Issue_Comment
       - commentContains:
-          pattern: '\/bsod?'
+          pattern: '(^|\s)\/bsod?\b'
           isRegex: True
       - or:
         - activitySenderHasPermission:
@@ -262,7 +262,7 @@ configuration:
     - if:
       - payloadType: Issue_Comment
       - commentContains:
-          pattern: '\/hyperv'
+          pattern: '(^|\s)\/hyperv\b'
           isRegex: True
       - or:
         - activitySenderHasPermission:
