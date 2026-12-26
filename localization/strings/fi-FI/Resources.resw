@@ -391,10 +391,10 @@ Käyttö:
         Määrittää jakelun oletukseksi.
 
     /t, /terminate &lt;DistributionName&gt;
-        Lopettaa määritetyn jakelun.
+        Pysäyttää jakelun.
 
     /u, /unregister &lt;DistributionName&gt;
-        Poistaa jakelun rekisteröinnin ja päätiedostojärjestelmän.</value>
+        Poistaa jakelun rekisteröinnin ja poistaa pysyvästi kaikki sen tiedostot.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
@@ -560,7 +560,7 @@ Windows-alijärjestelmässä Linuxille olevien jakeluiden hallinnan argumentit:
         Tiedostonimi voi olla - STDOUT-siirrännälle.
 
         Asetuksia:
-            --format &lt;Muotoilu&gt;
+            --format &lt;Format&gt;
                 Määrittää vientimuodon. Tuetut arvot: tar, tar.gz, tar.xz, vhd.
 
     --import &lt;Distro&gt; &lt;InstallLocation&gt; &lt;FileName&gt; [Asetukset]
@@ -606,10 +606,10 @@ Windows-alijärjestelmässä Linuxille olevien jakeluiden hallinnan argumentit:
         Muuttaa määritetyn jakelun versiota.
 
     --terminate, -t &lt;Distro&gt;
-        Lopettaa määritetyn jakelun.
+        Pysäyttää määritetyn jakelun.
 
     --unregister &lt;Distro&gt;
-        Poistaa jakelun rekisteröinnin ja päätiedostojärjestelmän.</value>
+        Poistaa jakelun rekisteröinnin ja poistaa pysyvästi kaikki sen tiedostot.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell
