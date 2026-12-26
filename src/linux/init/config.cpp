@@ -3016,7 +3016,28 @@ try
         }
         catch (...)
         {
-            LOG_ERROR("Timed out waiting for user session for uid={}", Uid);
+            // The login session may still be initializing (e.g. systemd-logind and
+            // user@UID are started late on a slow cold boot). Re-check once before
+            // reporting failure, and distinguish "not ready yet" from "login exited".
+            std::string Output;
+            auto exitCode = UtilExecCommandLine(cmd.c_str(), &Output, {0}, false);
+            if (exitCode == 0)
+            {
+                LOG_INFO("user session for uid={} became active after the initial timeout", Uid);
+                return true;
+            }
+
+            int Status = 0;
+            const pid_t WaitResult = waitpid(LoginLeader, &Status, WNOHANG);
+            if (WaitResult == LoginLeader && WIFEXITED(Status) && WEXITSTATUS(Status) != 0)
+            {
+                LOG_ERROR("login leader for uid={} exited with status {}", Uid, WEXITSTATUS(Status));
+                return false;
+            }
+
+            // Distinguish "not ready yet" from "login actually failed" before
+            // reporting a user-visible failure.
+            LOG_WARNING("Timed out waiting for user session for uid={}; login session is still initializing", Uid);
             return false;
         }
     }
