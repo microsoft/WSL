@@ -2960,6 +2960,15 @@ try
         return true;
     }
 
+    //
+    // N.B. Init needs to not ignore SIGCHLD so it can wait for the child process. Restore
+    // the default disposition before forkpty(): the interop server runs with SIGCHLD
+    // ignored (auto-reap), so a login child exiting between the fork and the poll loop
+    // would lose its exit status and waitpid() would only see ECHILD.
+    //
+    signal(SIGCHLD, SIG_DFL);
+    auto restoreDisposition = wil::scope_exit([]() { signal(SIGCHLD, SIG_IGN); });
+
     int LoginLeader;
     const int Result = forkpty(&LoginLeader, nullptr, nullptr, nullptr);
     if (Result < 0)
@@ -2990,12 +2999,6 @@ try
     // LoginLeader; waitpid() below must be given the child pid, not the fd.
     //
     const pid_t LoginPid = Result;
-
-    //
-    // N.B. Init needs to not ignore SIGCHLD so it can wait for the child process.
-    //
-    signal(SIGCHLD, SIG_DFL);
-    auto restoreDisposition = wil::scope_exit([]() { signal(SIGCHLD, SIG_IGN); });
 
     if (Config.BootInitTimeout > 0)
     {
