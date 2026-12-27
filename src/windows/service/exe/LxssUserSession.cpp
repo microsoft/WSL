@@ -1190,10 +1190,26 @@ HRESULT LxssUserSessionImpl::ExportDistribution(_In_opt_ LPCGUID DistroGuid, _In
                     }
                 }
 
+                // Stopping the distro unmounts its root, but the VM can retain the writable attachment.
+                // The export lock prevents a new instance from starting while we detach and copy the disk.
+                {
+                    std::lock_guard lock(m_instanceLock);
+                    if (m_utilityVm)
+                    {
+                        // A wait for init can time out. Never eject a disk while its init is still exiting.
+                        const auto stopping = std::ranges::any_of(m_pidTerminations, [&](const auto& pending) {
+                            return IsEqualGUID(pending.second.DistroId, configuration.DistroId);
+                        });
+                        THROW_HR_IF(WSL_E_DISTRO_NOT_STOPPED, stopping);
+
+                        m_utilityVm->EjectVhd(configuration.VhdFilePath.c_str(), WslCoreVm::EjectMode::IfUnused);
+                    }
+                }
+
                 const wil::unique_hfile vhdFile(CreateFileW(
                     configuration.VhdFilePath.c_str(), GENERIC_READ, (FILE_SHARE_READ | FILE_SHARE_DELETE), nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
 
-                RETURN_LAST_ERROR_IF(!vhdFile);
+                THROW_LAST_ERROR_IF(!vhdFile);
 
                 wsl::windows::common::relay::InterruptableRelay(vhdFile.get(), FileHandle, clientProcess.get(), LXSS_RELAY_BUFFER_SIZE);
             }

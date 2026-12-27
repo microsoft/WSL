@@ -226,8 +226,6 @@ class UnitTests
         // Validate that exporting as vhd works
         if (LxsstuVmMode())
         {
-            WslShutdown(); // TODO: detach disk when distribution is stopped to remove this requirement.
-
             auto [out, err] =
                 LxsstuLaunchWslAndCaptureOutput(std::format(L"--export {} {} --format vhd", LXSS_DISTRO_NAME_TEST_L, vhdPath));
 
@@ -8426,6 +8424,59 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         auto [out, _] = LxsstuLaunchWslAndCaptureOutput(L"stat -c %a /init");
 
         VERIFY_ARE_EQUAL(out, L"755\n");
+    }
+
+    WSL2_TEST_METHOD(ExportVhdAfterImport)
+    {
+        // Keep the utility VM alive so that shutdown cannot release the disk for us.
+        WslKeepAlive keepAlive;
+        GUID id;
+        THROW_IF_FAILED(CoCreateGuid(&id));
+        const auto name = L"export-" + wsl::shared::string::GuidToString<wchar_t>(id, wsl::shared::string::GuidToStringFlags::None);
+        const auto root = std::filesystem::temp_directory_path() / name;
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !std::filesystem::create_directory(root));
+        const auto source = root / L"source";
+        const auto image = root / L"copy.vhdx";
+        const auto output = root / L"exported.vhdx";
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+            std::filesystem::remove(output);
+            std::filesystem::remove(image);
+            std::filesystem::remove(source);
+            std::filesystem::remove(root);
+        });
+
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"--import {} \"{}\" \"{}\" --version 2", name, source.wstring(), g_testDistroPath)));
+        auto unregister =
+            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"--unregister {}", name)); });
+
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"--export {} \"{}\" --format vhd", name, image.wstring())));
+
+        const auto copy = name + L"-copy";
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"--import-in-place {} \"{}\"", copy, image.wstring())));
+        auto unregisterCopy =
+            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"--unregister {}", copy)); });
+
+        const auto exportCopy = std::format(L"--export {} \"{}\" --format vhd", copy, output.wstring());
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(exportCopy));
+        VERIFY_IS_TRUE(std::filesystem::remove(output));
+
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"-d {} --exec test -f /etc/os-release", copy)));
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"--terminate {}", copy)));
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(exportCopy));
+
+        // A bare user attachment must survive a refused export. ARM64 mount support starts at build 27653.
+        if (!wsl::shared::Arm64 || wsl::windows::common::helpers::GetWindowsVersion().BuildNumber >= 27653)
+        {
+            VERIFY_IS_TRUE(std::filesystem::remove(output));
+            VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"--mount \"{}\" --vhd --bare", image.wstring())));
+            const auto unmount = std::format(L"--unmount \"{}\"", image.wstring());
+            auto detach = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(unmount); });
+            const auto [out, err] = LxsstuLaunchWslAndCaptureOutput(exportCopy, -1);
+            VERIFY_IS_TRUE(out.find(L"ERROR_SHARING_VIOLATION") != std::wstring::npos);
+            VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(unmount));
+            detach.release();
+            VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(exportCopy));
+        }
     }
 
     WSL2_TEST_METHOD(ExportImportVhd)
