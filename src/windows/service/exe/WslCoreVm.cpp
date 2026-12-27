@@ -1365,7 +1365,7 @@ void WslCoreVm::EjectVhdLockHeld(_In_ PCWSTR VhdPath, _In_ EjectMode Mode)
     const auto disks = m_backend->GetAttachedDisks();
     const bool requireUnused = Mode == EjectMode::IfUnused;
     const auto disk = std::find_if(disks.begin(), disks.end(), [VhdPath, requireUnused](const VmDiskAttachment& entry) {
-        // --mount --vhd adds the extended path prefix. Only accept this alternate spelling to refuse a user attachment.
+        // Match the --mount --vhd prefix only to reject user attachments.
         constexpr std::wstring_view prefix = L"\\\\?\\";
         const std::wstring_view path = entry.Path;
         const bool userAlias = requireUnused && entry.UserDisk && path.starts_with(prefix) &&
@@ -1374,7 +1374,7 @@ void WslCoreVm::EjectVhdLockHeld(_In_ PCWSTR VhdPath, _In_ EjectMode Mode)
     });
     if (disk != disks.end())
     {
-        // A bare user attachment has no guest mount. Leave user, boot and swap disks alone.
+        // A --bare attachment has no guest mount to prevent ejection.
         if (requireUnused && (disk->UserDisk || disk->ReadOnly || IsPathComponentEqual(disk->Path, m_vmConfig.SwapFilePath.native())))
         {
             THROW_HR_WITH_USER_ERROR(HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION), Localization::MessageVhdInUse());

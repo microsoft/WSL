@@ -593,8 +593,7 @@ Return Value:
 
 try
 {
-    // A different distro can mount the block device directly. Keep the exclusive
-    // claim through removal so a new mount cannot race the export.
+    // Hold the claim through removal to prevent a concurrent mount.
     wil::unique_fd device;
     if (RequireExclusiveAccess)
     {
@@ -605,7 +604,6 @@ try
         }
 
         THROW_LAST_ERROR_IF(!device);
-        // The disk is unmounted. Flush this device without waiting for other distros.
         THROW_LAST_ERROR_IF(fsync(device.get()) < 0);
     }
     else

@@ -8428,7 +8428,6 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
     WSL2_TEST_METHOD(ExportVhdAfterImport)
     {
-        // Keep the utility VM alive so that shutdown cannot release the disk for us.
         WslKeepAlive keepAlive;
         GUID id;
         THROW_IF_FAILED(CoCreateGuid(&id));
@@ -8464,7 +8463,6 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"--terminate {}", copy)));
         VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(exportCopy));
 
-        // A bare user attachment must survive a refused export. ARM64 mount support starts at build 27653.
         if (!wsl::shared::Arm64 || wsl::windows::common::helpers::GetWindowsVersion().BuildNumber >= 27653)
         {
             VERIFY_IS_TRUE(std::filesystem::remove(output));

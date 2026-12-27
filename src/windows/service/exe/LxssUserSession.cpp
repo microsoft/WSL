@@ -1190,13 +1190,11 @@ HRESULT LxssUserSessionImpl::ExportDistribution(_In_opt_ LPCGUID DistroGuid, _In
                     }
                 }
 
-                // Stopping the distro unmounts its root, but the VM can retain the writable attachment.
-                // The export lock prevents a new instance from starting while we detach and copy the disk.
                 {
                     std::lock_guard lock(m_instanceLock);
                     if (m_utilityVm)
                     {
-                        // A wait for init can time out. Never eject a disk while its init is still exiting.
+                        // _WaitForPidTerminations can return success after a timeout.
                         const auto stopping = std::ranges::any_of(m_pidTerminations, [&](const auto& pending) {
                             return IsEqualGUID(pending.second.DistroId, configuration.DistroId);
                         });
