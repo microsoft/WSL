@@ -2966,8 +2966,16 @@ try
     // ignored (auto-reap), so a login child exiting between the fork and the poll loop
     // would lose its exit status and waitpid() would only see ECHILD.
     //
-    signal(SIGCHLD, SIG_DFL);
-    auto restoreDisposition = wil::scope_exit([]() { signal(SIGCHLD, SIG_IGN); });
+    // N.B. signal() is process-wide, and the disposition in effect on entry is not
+    // guaranteed to be SIG_IGN: when this process's main loop watches the distro init
+    // process it sets SIGCHLD to SIG_DFL and relies on signalfd to deliver child exits
+    // (InitEntryUtilityVm in init.cpp). Save the previous disposition and restore exactly
+    // that, mirroring UtilCreateProcessAndWait() in util.cpp, so leaving this function
+    // cannot silently clobber the disposition the watcher needs.
+    //
+    const auto PreviousSigchldDisposition = signal(SIGCHLD, SIG_DFL);
+    auto restoreDisposition =
+        wil::scope_exit([PreviousSigchldDisposition]() { signal(SIGCHLD, PreviousSigchldDisposition); });
 
     int LoginLeader;
     const int Result = forkpty(&LoginLeader, nullptr, nullptr, nullptr);

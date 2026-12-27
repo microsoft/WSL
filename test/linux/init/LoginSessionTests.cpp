@@ -24,7 +24,8 @@ Abstract:
     the fd instead of the pid is observable). The SIGCHLD auto-reap
     disposition is modeled: a child that exits while SIGCHLD is SIG_IGN has
     its status discarded (waitpid -> ECHILD), like the interop-server startup
-    disposition in config.cpp.
+    disposition in config.cpp. The modeled signal() also returns the previous
+    disposition, so the production's save/restore of it is observable.
 
     Each case runs in a forked process so the function-local static
     LoginSessions memoization map starts empty and cannot leak between cases.
@@ -146,23 +147,30 @@ static constexpr double ExecCost = 0.25;
 
 // Models a concurrent process-wide reaper (waitpid(-1)) stealing the login child's exit
 // status before CreateLoginSession's waitpid(LoginPid) runs, so the code under test sees
-// ECHILD. init.cpp runs its waitpid(-1) loops only in separate processes (session leader,
-// command relay, shutdown thread), never in the interop worker thread, but the fail-safe
-// is exercised explicitly here. See config.cpp structural assertion "no waitpid(-1)".
+// ECHILD. init.cpp does run waitpid(-1) reapers: the InitEntryUtilityVm main loop reaps
+// every child when it watches a distro init pid through a signalfd, command relay
+// processes reap on their own, and the shutdown thread reaps during teardown. They are
+// not in the interop worker thread that calls this function, but the fail-safe for losing
+// the status is exercised explicitly here. See config.cpp structural assertion
+// "no waitpid(-1)".
 static bool g_reaper_eats_status = false;
 
 // SIGCHLD disposition as the interop-server startup leaves it (SIG_IGN). The modeled
 // signal() below updates this flag instead of touching the real disposition, so the
-// auto-reap behavior below is deterministic.
+// auto-reap behavior below is deterministic. It also returns the previous disposition so
+// the save/restore pattern is observable: a hard-coded SIG_IGN restore would clobber a
+// SIG_DFL steady state (e.g. a signalfd SIGCHLD watcher running in the same process).
 static bool g_sigchld_ignored = true;
 
 static void (*HarnessSignal(int sig, void (*handler)(int)))(int)
 {
+    void (*previous)(int) = SIG_DFL;
     if (sig == SIGCHLD)
     {
+        previous = g_sigchld_ignored ? SIG_IGN : SIG_DFL;
         g_sigchld_ignored = (handler == SIG_IGN);
     }
-    return handler;
+    return previous;
 }
 #define signal HarnessSignal
 
@@ -694,8 +702,8 @@ static Case g_edgeCases[] = {
     // A concurrent waitpid(-1) reaper steals the login child's status (ECHILD for the
     // code under test). Fail-safe: losing the status must not mask anything — a unit that
     // never activates still warns at grace exhaustion, and a unit that activates in the
-    // window still succeeds. (init.cpp runs its waitpid(-1) loops only in other processes;
-    // config.cpp itself has none — asserted below.)
+    // window still succeeds. (config.cpp itself has no waitpid(-1) — asserted below; the
+    // init main loop does reap every child when it watches a distro init pid.)
     {"reaper_race_never_active",  7.0, -1.0, 10.0, 1, 0,  false, true, true, 70.0, 75.0, true, "Timed out waiting for user session"},
     {"reaper_race_active_13s",    7.0, 13.0, 10.0, 1, 0,  false, true, true, -1,   -1,   false, nullptr},
 };
@@ -790,20 +798,26 @@ static void run_structural_tests(const std::string& path)
            "<sys/wait.h> is included");
 
     // config.cpp runs no process-wide reaper that could race CreateLoginSession for the
-    // login child's exit status (the multithreaded-waitpid(-1) concern). init.cpp's
-    // waitpid(-1) loops live in separate processes (session leader / relay / shutdown),
-    // never in the interop worker thread that calls this function.
+    // login child's exit status (the multithreaded-waitpid(-1) concern). The init main
+    // loop's waitpid(-1) reaper runs only when it watches a distro init pid through a
+    // signalfd; command relay and shutdown reapers are in other processes.
     expect(!str_contains(text, "waitpid(-1"),
            "config.cpp contains no process-wide waitpid(-1) reaper");
 
-    // Ordering inside the function: SIGCHLD restored to SIG_DFL before forkpty().
+    // Ordering inside the function: SIGCHLD switched to SIG_DFL before forkpty(), and the
+    // PREVIOUS disposition saved/restored instead of hard-coding SIG_IGN. Restoring a
+    // hard-coded SIG_IGN would clobber a SIG_DFL steady state (the init main loop's
+    // signalfd SIGCHLD watcher).
     size_t sigdfl = body.find("signal(SIGCHLD, SIG_DFL);");
     size_t forkpty = body.find("forkpty(&LoginLeader");
     expect(sigdfl != std::string::npos && forkpty != std::string::npos && sigdfl < forkpty,
            "signal(SIGCHLD, SIG_DFL) precedes forkpty() (no early auto-reap of login child)");
-    size_t sigign = body.find("signal(SIGCHLD, SIG_IGN);");
-    expect(sigdfl != std::string::npos && sigign != std::string::npos && sigdfl < sigign,
-           "SIGCHLD disposition is restored (SIG_IGN) after the wait loop");
+    expect(str_contains(body, "const auto PreviousSigchldDisposition = signal(SIGCHLD, SIG_DFL);"),
+           "previous SIGCHLD disposition is saved before switching to SIG_DFL");
+    expect(str_contains(body, "signal(SIGCHLD, PreviousSigchldDisposition)"),
+           "scope_exit restores the saved previous SIGCHLD disposition");
+    expect(!str_contains(body, "signal(SIGCHLD, SIG_IGN)"),
+           "no hard-coded SIG_IGN restore (would clobber a SIG_DFL steady state)");
 }
 
 int main(int argc, char** argv)
@@ -849,6 +863,40 @@ int main(int argc, char** argv)
                out.ret == 1 ? "ok" : "FAIL",
                out.waited,
                ok ? "PASS" : "FAIL");
+    }
+
+    printf("\n== SIGCHLD disposition is preserved (save/restore, not hard-coded SIG_IGN) ==\n");
+    {
+        // Steady state SIG_DFL, e.g. a signalfd-based SIGCHLD watcher in the same process.
+        // A hard-coded SIG_IGN restore would silently clobber this after the call.
+        g_model = BootModel{6.41, 6.50, -1, 0, 0, false};
+        RunOutcome out = RunIsolated([]() {
+            g_sigchld_ignored = false; // modeled disposition before the call: SIG_DFL
+            bool ret = CreateLoginSession_Production(1000);
+            return ret && !g_sigchld_ignored; // still SIG_DFL after return
+        });
+        bool ok = out.ret == 1;
+        if (!ok)
+        {
+            g_fail++;
+        }
+        printf("%-26s %-10s result=%-5s (expect SIG_DFL preserved) %s\n",
+               "disposition_dfl_kept", "production", out.ret == 1 ? "ok" : "FAIL", ok ? "PASS" : "FAIL");
+    }
+    {
+        // Steady state SIG_IGN (the interop-server startup disposition): restored to SIG_IGN.
+        g_model = BootModel{6.41, 6.50, -1, 0, 0, false};
+        RunOutcome out = RunIsolated([]() {
+            bool ret = CreateLoginSession_Production(1000); // g_sigchld_ignored starts true
+            return ret && g_sigchld_ignored;
+        });
+        bool ok = out.ret == 1;
+        if (!ok)
+        {
+            g_fail++;
+        }
+        printf("%-26s %-10s result=%-5s (expect SIG_IGN restored) %s\n",
+               "disposition_ign_kept", "production", out.ret == 1 ? "ok" : "FAIL", ok ? "PASS" : "FAIL");
     }
 
     printf("\n== decision logic: LEGACY baseline model (fixed BootInitTimeout) ==\n");
