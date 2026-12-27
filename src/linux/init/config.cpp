@@ -2986,6 +2986,12 @@ try
     LoginSessions.emplace(Uid, LoginLeader);
 
     //
+    // N.B. forkpty() returns the child pid in the parent and stores the pty master fd in
+    // LoginLeader; waitpid() below must be given the child pid, not the fd.
+    //
+    const pid_t LoginPid = Result;
+
+    //
     // N.B. Init needs to not ignore SIGCHLD so it can wait for the child process.
     //
     signal(SIGCHLD, SIG_DFL);
@@ -3029,7 +3035,7 @@ try
                     //
 
                     int Status = 0;
-                    if (waitpid(LoginLeader, &Status, WNOHANG) == LoginLeader)
+                    if (waitpid(LoginPid, &Status, WNOHANG) == LoginPid)
                     {
                         if ((WIFEXITED(Status) && WEXITSTATUS(Status) != 0) || WIFSIGNALED(Status))
                         {
