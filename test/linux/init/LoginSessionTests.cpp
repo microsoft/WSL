@@ -546,8 +546,10 @@ struct Case
     int child_signal;
     bool unit_failed;
     bool expect_warn_legacy;
+    double expect_waited_current_min; // min seconds for the production shape (<0 => don't check)
     double expect_waited_current_max; // max seconds for the production shape (<0 => don't check)
     bool expect_warn_current;
+    const char* expect_log_current; // substring expected in the production's last log line (nullptr => don't check)
 };
 
 struct RunOutcome
@@ -623,17 +625,24 @@ static RunOutcome RunIsolated(const std::function<bool()>& fn)
     return out;
 }
 
+// Checks both bounds: timeout-path cases carry a lower bound so a warning produced by
+// stopping to poll early (before the full BootInitTimeout + grace window) is rejected,
+// and expect_log pins which path produced the warning (timeout vs affirmative failure).
 static void RunCase(
     const Case& c,
     const char* label,
     const std::function<bool(uid_t)>& fn,
     bool expect_warn,
-    double max_waited)
+    double min_waited,
+    double max_waited,
+    const char* expect_log)
 {
     g_model = BootModel{c.req, c.act, c.child_exit, c.child_status, c.child_signal, c.unit_failed};
     RunOutcome out = RunIsolated([&]() { return fn(1000); });
     bool warned = out.ret == 0;
-    bool ok = (out.ret >= 0) && (warned == expect_warn) && (max_waited < 0 || out.waited <= max_waited);
+    bool ok = (out.ret >= 0) && (warned == expect_warn) && (min_waited < 0 || out.waited >= min_waited) &&
+              (max_waited < 0 || out.waited <= max_waited) &&
+              (expect_log == nullptr || std::strstr(out.lastlog, expect_log) != nullptr);
     if (!ok)
     {
         g_fail++;
@@ -651,24 +660,26 @@ static void RunCase(
 
 // Measured anchors (seconds since boot) from 20-round cold-start trials; child stays
 // alive on these boots (the /bin/login session leader survives the session).
+// Timeout-path cases (login_exit_0, stuck, late_beyond_grace) assert min 70 s = 10 s
+// BootInitTimeout + 60 s LoginSessionGraceTimeout before the warning is accepted.
 static Case g_bootCases[] = {
-    {"iter01",        6.41,  6.50, -1, 0, 0, false, false, -1,   false},
-    {"iter12",        7.09, 12.82, -1, 0, 0, false, false, 10.5, false},
-    {"iter14",        0.02, 31.46, -1, 0, 0, false, true,  32.0, false},
-    {"iter15",        0.02, 33.55, -1, 0, 0, false, true,  34.0, false},
-    {"iter17",        4.32, 16.10, -1, 0, 0, false, true,  16.5, false},
-    {"iter20",        5.82, 28.24, -1, 0, 0, false, true,  28.5, false},
+    {"iter01",        6.41,  6.50, -1, 0, 0, false, false, -1,   -1,   false, nullptr},
+    {"iter12",        7.09, 12.82, -1, 0, 0, false, false, -1,   10.5, false, nullptr},
+    {"iter14",        0.02, 31.46, -1, 0, 0, false, true,  -1,   32.0, false, nullptr},
+    {"iter15",        0.02, 33.55, -1, 0, 0, false, true,  -1,   34.0, false, nullptr},
+    {"iter17",        4.32, 16.10, -1, 0, 0, false, true,  -1,   16.5, false, nullptr},
+    {"iter20",        5.82, 28.24, -1, 0, 0, false, true,  -1,   28.5, false, nullptr},
 };
 
 static Case g_edgeCases[] = {
-    {"login_exit_1",        7.0, -1.0, 10.0, 1, 0,       false, true, 12.0, true},
-    {"login_signaled",      7.0, -1.0, 10.0, 0, SIGKILL, false, true, 12.0, true},
-    {"login_exit_0",        7.0, -1.0, 10.0, 0, 0,       false, true, 75.0, true},
-    {"login_exit_0_active", 7.0, 20.0, 10.0, 0, 0,       false, true, -1,   false},
-    {"unit_failed",         7.0, -1.0, -1.0, 0, 0,       true,  true, 10.0, true},
-    {"stuck",               7.0, -1.0, -1.0, 0, 0,       false, true, 75.0, true},
-    {"late_beyond_grace",   7.0, 80.0, -1.0, 0, 0,       false, true, 75.0, true},
-    {"early_exit_at_fork",  7.0, -1.0, 0.0,  1, 0,       false, true, 5.0,  true},
+    {"login_exit_1",        7.0, -1.0, 10.0, 1, 0,       false, true, -1,   12.0, true, "exited with status 1"},
+    {"login_signaled",      7.0, -1.0, 10.0, 0, SIGKILL, false, true, -1,   12.0, true, "was signaled with 9"},
+    {"login_exit_0",        7.0, -1.0, 10.0, 0, 0,       false, true, 70.0, 75.0, true, "Timed out waiting for user session"},
+    {"login_exit_0_active", 7.0, 20.0, 10.0, 0, 0,       false, true, -1,   -1,   false, nullptr},
+    {"unit_failed",         7.0, -1.0, -1.0, 0, 0,       true,  true, -1,   10.0, true, "returned: failed"},
+    {"stuck",               7.0, -1.0, -1.0, 0, 0,       false, true, 70.0, 75.0, true, "Timed out waiting for user session"},
+    {"late_beyond_grace",   7.0, 80.0, -1.0, 0, 0,       false, true, 70.0, 75.0, true, "Timed out waiting for user session"},
+    {"early_exit_at_fork",  7.0, -1.0, 0.0,  1, 0,       false, true, -1,   5.0,  true, "exited with status 1"},
 };
 
 // ---------------- structural assertions on config.cpp ----------------
@@ -782,11 +793,13 @@ int main(int argc, char** argv)
     printf("== decision logic: PRODUCTION CreateLoginSession (compiled from config.cpp) ==\n");
     for (auto& c : g_bootCases)
     {
-        RunCase(c, "production", production, c.expect_warn_current, c.expect_waited_current_max);
+        RunCase(c, "production", production, c.expect_warn_current, c.expect_waited_current_min,
+                c.expect_waited_current_max, c.expect_log_current);
     }
     for (auto& c : g_edgeCases)
     {
-        RunCase(c, "production", production, c.expect_warn_current, c.expect_waited_current_max);
+        RunCase(c, "production", production, c.expect_warn_current, c.expect_waited_current_min,
+                c.expect_waited_current_max, c.expect_log_current);
     }
 
     printf("\n== memoization: second call for the same uid returns immediately ==\n");
@@ -816,7 +829,7 @@ int main(int argc, char** argv)
     printf("\n== decision logic: LEGACY baseline model (fixed BootInitTimeout) ==\n");
     for (auto& c : g_bootCases)
     {
-        RunCase(c, "legacy", legacy, c.expect_warn_legacy, -1);
+        RunCase(c, "legacy", legacy, c.expect_warn_legacy, -1, -1, nullptr);
     }
 
     printf("\n== regression locks: historical bug shapes must stay detectable ==\n");
