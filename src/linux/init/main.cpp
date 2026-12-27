@@ -2047,8 +2047,14 @@ try
     // Perform the mount.
     //
 
-    const unsigned long MountFlags = (Flags & LxMiniInitMessageFlagMountReadOnly) ? MS_RDONLY : 0;
-    if (UtilMount(DevicePath.c_str(), MountPoint.c_str(), FsType, MountFlags, Options, c_defaultRetryTimeout) < 0)
+    // Separate VFS flags (e.g. noatime) from filesystem-specific options.
+    // This is a new mount, never a request to change an existing mount.
+    const auto ParsedOptions = mountutil::MountParseFlags(Options == nullptr ? "" : Options);
+    THROW_ERRNO_IF(EINVAL, WI_IsFlagSet(ParsedOptions.MountFlags, MS_REMOUNT));
+
+    const unsigned long MountFlags = ParsedOptions.MountFlags | ((Flags & LxMiniInitMessageFlagMountReadOnly) ? MS_RDONLY : 0);
+    const char* MountData = ParsedOptions.StringOptions.empty() ? nullptr : ParsedOptions.StringOptions.c_str();
+    if (UtilMount(DevicePath.c_str(), MountPoint.c_str(), FsType, MountFlags, MountData, c_defaultRetryTimeout) < 0)
     {
         return -1;
     }

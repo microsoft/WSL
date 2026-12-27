@@ -1604,8 +1604,8 @@ class UnitTests
         WithRootDistro(L"--fs-mount-options discard,data=writeback", [](const auto& name) {
             VerifyRootMount(name, L"ext4", {L"data=writeback"});
         });
-        WithRootDistro(L"--fs-type btrfs --fs-mount-options compress=zstd,subvol=@,ssd", [](const auto& name) {
-            VerifyRootMount(name, L"btrfs", {L"compress=zstd", L"subvol=/@", L"ssd"});
+        WithRootDistro(L"--fs-type btrfs --fs-mount-options compress=zstd,noatime,subvol=@,ssd", [](const auto& name) {
+            VerifyRootMount(name, L"btrfs", {L"compress=zstd", L"noatime", L"subvol=/@", L"ssd"});
         });
         WithRootDistro(L"--fs-type xfs --fs-mount-options uquota,gquota", [](const auto& name) {
             VerifyRootMount(name, L"xfs", {L"usrquota", L"grpquota"});
@@ -1640,7 +1640,7 @@ class UnitTests
         };
 
         testOptions(L"ext4", L"data=journal", {L"data=journal"});
-        testOptions(L"btrfs", L"compress=lzo", {L"compress=lzo"});
+        testOptions(L"btrfs", L"compress=lzo,noatime", {L"compress=lzo", L"noatime"});
         testOptions(L"xfs", L"uquota,gquota", {L"usrquota", L"grpquota"});
     }
 
