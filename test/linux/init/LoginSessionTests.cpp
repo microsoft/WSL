@@ -144,6 +144,13 @@ struct BootModel
 static BootModel g_model;
 static constexpr double ExecCost = 0.25;
 
+// Models a concurrent process-wide reaper (waitpid(-1)) stealing the login child's exit
+// status before CreateLoginSession's waitpid(LoginPid) runs, so the code under test sees
+// ECHILD. init.cpp runs its waitpid(-1) loops only in separate processes (session leader,
+// command relay, shutdown thread), never in the interop worker thread, but the fail-safe
+// is exercised explicitly here. See config.cpp structural assertion "no waitpid(-1)".
+static bool g_reaper_eats_status = false;
+
 // SIGCHLD disposition as the interop-server startup leaves it (SIG_IGN). The modeled
 // signal() below updates this flag instead of touching the real disposition, so the
 // auto-reap behavior below is deterministic.
@@ -242,9 +249,10 @@ static void SignalChildExit()
         g_pipe_write = -1;
     }
     ObserveChildExit();
-    if (g_sigchld_ignored)
+    if (g_sigchld_ignored || g_reaper_eats_status)
     {
-        // Auto-reap disposition: the kernel discards the exit status.
+        // Either the SIG_IGN disposition auto-reaps, or a concurrent waitpid(-1) reaper
+        // steals the status. In both cases the code under test later sees ECHILD.
         int st = 0;
         waitpid(g_child_pid, &st, 0);
         g_child_reaped = true;
@@ -545,6 +553,7 @@ struct Case
     int child_status;
     int child_signal;
     bool unit_failed;
+    bool reaper; // a concurrent waitpid(-1) reaper steals the child's exit status
     bool expect_warn_legacy;
     double expect_waited_current_min; // min seconds for the production shape (<0 => don't check)
     double expect_waited_current_max; // max seconds for the production shape (<0 => don't check)
@@ -638,7 +647,9 @@ static void RunCase(
     const char* expect_log)
 {
     g_model = BootModel{c.req, c.act, c.child_exit, c.child_status, c.child_signal, c.unit_failed};
+    g_reaper_eats_status = c.reaper;
     RunOutcome out = RunIsolated([&]() { return fn(1000); });
+    g_reaper_eats_status = false;
     bool warned = out.ret == 0;
     bool ok = (out.ret >= 0) && (warned == expect_warn) && (min_waited < 0 || out.waited >= min_waited) &&
               (max_waited < 0 || out.waited <= max_waited) &&
@@ -663,23 +674,30 @@ static void RunCase(
 // Timeout-path cases (login_exit_0, stuck, late_beyond_grace) assert min 70 s = 10 s
 // BootInitTimeout + 60 s LoginSessionGraceTimeout before the warning is accepted.
 static Case g_bootCases[] = {
-    {"iter01",        6.41,  6.50, -1, 0, 0, false, false, -1,   -1,   false, nullptr},
-    {"iter12",        7.09, 12.82, -1, 0, 0, false, false, -1,   10.5, false, nullptr},
-    {"iter14",        0.02, 31.46, -1, 0, 0, false, true,  -1,   32.0, false, nullptr},
-    {"iter15",        0.02, 33.55, -1, 0, 0, false, true,  -1,   34.0, false, nullptr},
-    {"iter17",        4.32, 16.10, -1, 0, 0, false, true,  -1,   16.5, false, nullptr},
-    {"iter20",        5.82, 28.24, -1, 0, 0, false, true,  -1,   28.5, false, nullptr},
+    {"iter01",        6.41,  6.50, -1, 0, 0, false, false, false, -1,   -1,   false, nullptr},
+    {"iter12",        7.09, 12.82, -1, 0, 0, false, false, false, -1,   10.5, false, nullptr},
+    {"iter14",        0.02, 31.46, -1, 0, 0, false, false, true,  -1,   32.0, false, nullptr},
+    {"iter15",        0.02, 33.55, -1, 0, 0, false, false, true,  -1,   34.0, false, nullptr},
+    {"iter17",        4.32, 16.10, -1, 0, 0, false, false, true,  -1,   16.5, false, nullptr},
+    {"iter20",        5.82, 28.24, -1, 0, 0, false, false, true,  -1,   28.5, false, nullptr},
 };
 
 static Case g_edgeCases[] = {
-    {"login_exit_1",        7.0, -1.0, 10.0, 1, 0,       false, true, -1,   12.0, true, "exited with status 1"},
-    {"login_signaled",      7.0, -1.0, 10.0, 0, SIGKILL, false, true, -1,   12.0, true, "was signaled with 9"},
-    {"login_exit_0",        7.0, -1.0, 10.0, 0, 0,       false, true, 70.0, 75.0, true, "Timed out waiting for user session"},
-    {"login_exit_0_active", 7.0, 20.0, 10.0, 0, 0,       false, true, -1,   -1,   false, nullptr},
-    {"unit_failed",         7.0, -1.0, -1.0, 0, 0,       true,  true, -1,   10.0, true, "returned: failed"},
-    {"stuck",               7.0, -1.0, -1.0, 0, 0,       false, true, 70.0, 75.0, true, "Timed out waiting for user session"},
-    {"late_beyond_grace",   7.0, 80.0, -1.0, 0, 0,       false, true, 70.0, 75.0, true, "Timed out waiting for user session"},
-    {"early_exit_at_fork",  7.0, -1.0, 0.0,  1, 0,       false, true, -1,   5.0,  true, "exited with status 1"},
+    {"login_exit_1",        7.0, -1.0, 10.0, 1, 0,       false, false, true, -1,   12.0, true, "exited with status 1"},
+    {"login_signaled",      7.0, -1.0, 10.0, 0, SIGKILL, false, false, true, -1,   12.0, true, "was signaled with 9"},
+    {"login_exit_0",        7.0, -1.0, 10.0, 0, 0,       false, false, true, 70.0, 75.0, true, "Timed out waiting for user session"},
+    {"login_exit_0_active", 7.0, 20.0, 10.0, 0, 0,       false, false, true, -1,   -1,   false, nullptr},
+    {"unit_failed",         7.0, -1.0, -1.0, 0, 0,       true,  false, true, -1,   10.0, true, "returned: failed"},
+    {"stuck",               7.0, -1.0, -1.0, 0, 0,       false, false, true, 70.0, 75.0, true, "Timed out waiting for user session"},
+    {"late_beyond_grace",   7.0, 80.0, -1.0, 0, 0,       false, false, true, 70.0, 75.0, true, "Timed out waiting for user session"},
+    {"early_exit_at_fork",  7.0, -1.0, 0.0,  1, 0,       false, false, true, -1,   5.0,  true, "exited with status 1"},
+    // A concurrent waitpid(-1) reaper steals the login child's status (ECHILD for the
+    // code under test). Fail-safe: losing the status must not mask anything — a unit that
+    // never activates still warns at grace exhaustion, and a unit that activates in the
+    // window still succeeds. (init.cpp runs its waitpid(-1) loops only in other processes;
+    // config.cpp itself has none — asserted below.)
+    {"reaper_race_never_active",  7.0, -1.0, 10.0, 1, 0,  false, true, true, 70.0, 75.0, true, "Timed out waiting for user session"},
+    {"reaper_race_active_13s",    7.0, 13.0, 10.0, 1, 0,  false, true, true, -1,   -1,   false, nullptr},
 };
 
 // ---------------- structural assertions on config.cpp ----------------
@@ -770,6 +788,13 @@ static void run_structural_tests(const std::string& path)
            "timeout combines BootInitTimeout + grace window");
     expect(str_contains(text.substr(0, begin), "#include <sys/wait.h>"),
            "<sys/wait.h> is included");
+
+    // config.cpp runs no process-wide reaper that could race CreateLoginSession for the
+    // login child's exit status (the multithreaded-waitpid(-1) concern). init.cpp's
+    // waitpid(-1) loops live in separate processes (session leader / relay / shutdown),
+    // never in the interop worker thread that calls this function.
+    expect(!str_contains(text, "waitpid(-1"),
+           "config.cpp contains no process-wide waitpid(-1) reaper");
 
     // Ordering inside the function: SIGCHLD restored to SIG_DFL before forkpty().
     size_t sigdfl = body.find("signal(SIGCHLD, SIG_DFL);");
