@@ -8471,10 +8471,63 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             auto detach = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(unmount); });
             const auto [out, err] = LxsstuLaunchWslAndCaptureOutput(exportCopy, -1);
             VERIFY_IS_TRUE(out.find(L"ERROR_SHARING_VIOLATION") != std::wstring::npos);
+            VERIFY_IS_TRUE(out.find(wsl::shared::Localization::MessageVhdInUse()) != std::wstring::npos);
             VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(unmount));
             detach.release();
             VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(exportCopy));
         }
+    }
+
+    WSL2_TEST_METHOD(ExportVhdWithPeerMount)
+    {
+        WslKeepAlive keepAlive;
+        GUID id;
+        THROW_IF_FAILED(CoCreateGuid(&id));
+        const auto name = L"export-" + wsl::shared::string::GuidToString<wchar_t>(id, wsl::shared::string::GuidToStringFlags::None);
+        const auto root = std::filesystem::temp_directory_path() / name;
+        const auto source = root / L"source";
+        const auto output = root / L"exported.vhdx";
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !std::filesystem::create_directory(root));
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+            std::filesystem::remove(output);
+            std::filesystem::remove(source);
+            std::filesystem::remove(root);
+        });
+
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"--import {} \"{}\" \"{}\" --version 2", name, source.wstring(), g_testDistroPath)));
+        auto unregister =
+            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"--unregister {}", name)); });
+
+        const auto [device, errors] = LxsstuLaunchWslAndCaptureOutput(std::format(
+            L"-d {0} -u root --exec sh -ec \"echo {0} >/export-proof; dev=$(findmnt -n -o SOURCE /); "
+            L"echo $dev; cat /sys/class/block/$(basename $dev)/diskseq\"",
+            name));
+        std::wsmatch match;
+        VERIFY_IS_TRUE(std::regex_match(device, match, std::wregex(L"/dev/(sd[a-z]+)\\n([0-9]+)\\n")));
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"--terminate {}", name)));
+
+        // Device names can be reused after termination.
+        const auto checkDisk = std::format(L"-u root --exec grep -Fxq {} /sys/class/block/{}/diskseq", match[2].str(), match[1].str());
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(checkDisk));
+        const auto path = L"/tmp/" + name;
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"-u root --exec mkdir {}", path)));
+        auto removeDir =
+            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"-u root --exec rmdir {}", path)); });
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"-u root --exec mount -t ext4 -o ro,noload /dev/{} {}", match[1].str(), path)));
+        const auto unmount = std::format(L"-u root --exec umount {}", path);
+        auto detach = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(unmount); });
+        const auto checkMarker = std::format(L"-u root --exec grep -Fxq {} {}/export-proof", name, path);
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(checkMarker));
+
+        const auto exportVhd = std::format(L"--export {} \"{}\" --format vhd", name, output.wstring());
+        const auto [out, err] = LxsstuLaunchWslAndCaptureOutput(exportVhd, -1);
+        VERIFY_IS_TRUE(out.find(L"ERROR_SHARING_VIOLATION") != std::wstring::npos);
+        VERIFY_IS_TRUE(out.find(wsl::shared::Localization::MessageVhdInUse()) != std::wstring::npos);
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(checkDisk));
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(checkMarker));
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(unmount));
+        detach.release();
+        VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(exportVhd));
     }
 
     WSL2_TEST_METHOD(ExportImportVhd)
