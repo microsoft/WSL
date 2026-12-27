@@ -12,12 +12,38 @@ on:
     paths:
       - 'src/linux/init/config.cpp'
       - 'test/linux/init/LoginSessionTests.cpp'
+      - 'test/linux/init/extract_production.py'
+      - '.github/workflows/login-session-tests.yml'
 
 permissions:
   contents: read
 
 jobs:
+  login-session-tests-pr:
+    # PR runs build the PR merge ref (the default checkout for pull_request events).
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR merge ref
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Build and run login-session regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 test/linux/init/extract_production.py \
+            src/linux/init/config.cpp \
+            test/linux/init/production_CreateLoginSession.inc
+          g++ -std=c++20 -O2 -Wall -Wextra \
+            test/linux/init/LoginSessionTests.cpp \
+            -o login_session_tests
+          ./login_session_tests src/linux/init/config.cpp
+
   login-session-tests:
+    # Manual runs build explicit branch refs only.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -40,6 +66,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 test/linux/init/extract_production.py \
+            src/linux/init/config.cpp \
+            test/linux/init/production_CreateLoginSession.inc
           g++ -std=c++20 -O2 -Wall -Wextra \
             test/linux/init/LoginSessionTests.cpp \
             -o login_session_tests

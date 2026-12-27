@@ -11,57 +11,70 @@ Abstract:
     Regression tests for the login-session timeout decision logic of
     CreateLoginSession() (src/linux/init/config.cpp).
 
-    The tests run the real decision logic (same body as config.cpp) against a
-    virtual-clock model of the measured cold-boot timelines, with forkpty()
-    modeled per POSIX: *amaster receives the pty master fd and the return value
-    is the child pid (fd != pid, so a waitpid() call that passes the fd instead
-    of the pid is observable). Two shapes are exercised:
+    The behavior cases compile the PRODUCTION CreateLoginSession() body: the
+    build extracts the definition text verbatim from src/linux/init/config.cpp
+    (test/linux/init/extract_production.py) into
+    production_CreateLoginSession.inc, which is #include'd below against
+    dependency shims (virtual clock, modeled forkpty, systemctl stub). A
+    change to the production decision logic is therefore compiled into this
+    test instead of being mirrored by hand.
 
-      - CreateLoginSession_Current: the current body (grace window + waitpid on
-        the forkpty child pid + SIGCHLD default disposition before forkpty).
-      - CreateLoginSession_Legacy: the original fixed-budget body, kept as the
-        behavioral baseline for the false-negative cases.
+    forkpty() is modeled per POSIX: *amaster receives the pty master fd and the
+    return value is the child pid (fd != pid, so a waitpid() call that passes
+    the fd instead of the pid is observable). The SIGCHLD auto-reap
+    disposition is modeled: a child that exits while SIGCHLD is SIG_IGN has
+    its status discarded (waitpid -> ECHILD), like the interop-server startup
+    disposition in config.cpp.
 
-    In addition, structural assertions are made against src/linux/init/config.cpp
-    itself so the fd/pid regression (waitpid on the pty master fd) and the
-    SIGCHLD-after-forkpty race cannot silently return:
+    Each case runs in a forked process so the function-local static
+    LoginSessions memoization map starts empty and cannot leak between cases.
 
-      - the grace constant and the combined deadline exist,
-      - waitpid() is called with LoginPid (the forkpty return value), never with
-        LoginLeader (the pty master fd),
-      - signal(SIGCHLD, SIG_DFL) precedes forkpty() inside CreateLoginSession.
+    Hand-written models are compiled alongside as controls: the legacy
+    fixed-budget baseline, and the two historical bug shapes (waitpid on the
+    pty master fd; SIG_DFL after forkpty), proving the harness detects them.
+
+    Structural assertions additionally parse src/linux/init/config.cpp (path
+    passed as argv[1]) so the fd/pid mix-up and the SIGCHLD ordering cannot
+    silently return.
 
     Build & run (Linux):
 
+        python3 test/linux/init/extract_production.py \
+            src/linux/init/config.cpp \
+            test/linux/init/production_CreateLoginSession.inc
         g++ -std=c++20 -O2 -Wall -Wextra \
             test/linux/init/LoginSessionTests.cpp -o login_session_tests
         ./login_session_tests src/linux/init/config.cpp
 
 --*/
 
+#include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
+#include <format>
 #include <functional>
 #include <map>
 #include <mutex>
+#include <stdexcept>
 #include <string>
-#include <vector>
-#include <format>
-#include <csignal>
+#include <string_view>
+#include <sys/types.h>
 #include <sys/wait.h>
-#include <fcntl.h>
+#include <time.h>
+#include <type_traits>
 #include <unistd.h>
+#include <vector>
 
 static double g_now_s = 0.0; // virtual seconds since boot
-
-#define LOG_INFO(...)    g_log.push_back(std::format("INFO  " __VA_ARGS__))
-#define LOG_WARNING(...) g_log.push_back(std::format("WARN  " __VA_ARGS__))
-#define LOG_ERROR(...)   g_log.push_back(std::format("ERROR " __VA_ARGS__))
-#define THROW_ERRNO(e)   throw std::runtime_error(std::format("errno {}", e))
-
 static std::vector<std::string> g_log;
+
+#define LOG_ERROR(...) g_log.push_back(std::format("ERROR " __VA_ARGS__))
+#define LOG_CAUGHT_EXCEPTION() g_log.push_back("ERROR caught exception")
+#define THROW_ERRNO(e) throw std::runtime_error(std::format("errno {}", (e)))
 
 namespace wil {
 struct scope_exit_t
@@ -105,6 +118,19 @@ T RetryWithTimeout(
 }
 } // namespace wsl::shared::retry
 
+namespace wsl::linux {
+struct CgroupNamespaceFd
+{
+    int get() const { return -1; }
+    explicit operator bool() const { return false; }
+};
+struct WslDistributionConfig
+{
+    int BootInitTimeout = 10 * 1000; // WslDistributionConfig.h:74 default
+    CgroupNamespaceFd CgroupNamespace;
+};
+} // namespace wsl::linux
+
 // ---------------- boot model ----------------
 struct BootModel
 {
@@ -114,19 +140,35 @@ struct BootModel
     int child_status = 0;         // exit code (if child_signal == 0)
     int child_signal = 0;         // !=0 => child is killed by this signal
     bool unit_failed = false;     // systemctl is-active returns "failed\n"
-    bool sigdfl_before_fork = false; // current shape: SIG_DFL set before forkpty
 };
 static BootModel g_model;
 static constexpr double ExecCost = 0.25;
 
+// SIGCHLD disposition as the interop-server startup leaves it (SIG_IGN). The modeled
+// signal() below updates this flag instead of touching the real disposition, so the
+// auto-reap behavior below is deterministic.
+static bool g_sigchld_ignored = true;
+
+static void (*HarnessSignal(int sig, void (*handler)(int)))(int)
+{
+    if (sig == SIGCHLD)
+    {
+        g_sigchld_ignored = (handler == SIG_IGN);
+    }
+    return handler;
+}
+#define signal HarnessSignal
+
 // child lifecycle via pipe: parent writes when virtual clock passes exit time; child exits.
-static int g_pipe_read = -1, g_pipe_write = -1;
+static int g_pipe_write = -1;
 static pid_t g_child_pid = 0;
 static int g_master_fd = -1; // models the pty master fd (intentionally != the child pid)
+static bool g_child_killed = false;
+static bool g_child_reaped = false;
 
 static void EnsureChild()
 {
-    if (g_child_pid)
+    if (g_child_pid > 0)
     {
         return;
     }
@@ -136,20 +178,19 @@ static void EnsureChild()
         perror("pipe");
         exit(1);
     }
-    g_pipe_read = fds[0];
-    g_pipe_write = fds[1];
     pid_t pid = fork();
     if (pid == 0)
     {
-        close(g_pipe_write);
+        close(fds[1]);
         char b = 0;
-        ssize_t r = read(g_pipe_read, &b, 1); // blocks until parent signals exit (or EOF on cleanup)
-        (void)r;
+        ssize_t r = read(fds[0], &b, 1); // blocks until parent signals exit (or EOF on cleanup)
         _exit(r == 1 ? static_cast<unsigned char>(b) : 0);
     }
+    close(fds[0]);
+    g_pipe_write = fds[1];
     g_child_pid = pid;
-    close(g_pipe_read);
-    g_pipe_read = -1;
+    g_child_killed = false;
+    g_child_reaped = false;
     if (g_master_fd < 0)
     {
         g_master_fd = open("/dev/null", O_RDONLY);
@@ -161,22 +202,64 @@ static void EnsureChild()
     }
 }
 
-// POSIX forkpty() semantics: parent receives the child pid as return value and the pty
-// master fd through *amaster. With the legacy shape (SIGCHLD ignored at fork time), a
-// child exiting before the parent sets SIG_DFL is auto-reaped -> waitpid() returns
-// -1/ECHILD; the current shape preserves the status until waitpid() collects it.
-static int HarnessForkpty(int* amaster, bool sigchld_ignored)
+// Wait deterministically until the real child is a zombie, WITHOUT consuming its exit
+// status: waitid(..., WNOWAIT) observes the state and a later waitpid() by the code under
+// test still collects the status.
+static void ObserveChildExit()
 {
-    EnsureChild();
-    if (sigchld_ignored && g_model.t_child_exit_s >= 0 && g_model.t_child_exit_s <= g_now_s)
+    siginfo_t Info;
+    for (int i = 0; i < 5000; ++i)
+    {
+        std::memset(&Info, 0, sizeof(Info));
+        if (waitid(P_PID, static_cast<id_t>(g_child_pid), &Info, WEXITED | WNOHANG | WNOWAIT) == 0 &&
+            Info.si_pid == g_child_pid)
+        {
+            return;
+        }
+        struct timespec ts{0, 1000 * 1000}; // 1 ms
+        nanosleep(&ts, nullptr);
+    }
+    fprintf(stderr, "harness: child %d did not terminate\n", static_cast<int>(g_child_pid));
+    exit(2);
+}
+
+static void SignalChildExit()
+{
+    if (g_child_killed || g_child_pid <= 0)
+    {
+        return;
+    }
+    g_child_killed = true;
+    if (g_model.child_signal != 0)
+    {
+        kill(g_child_pid, g_model.child_signal);
+    }
+    else if (g_pipe_write >= 0)
     {
         char b = static_cast<char>(g_model.child_status);
         [[maybe_unused]] auto n = write(g_pipe_write, &b, 1);
         close(g_pipe_write);
         g_pipe_write = -1;
-        usleep(2000);
+    }
+    ObserveChildExit();
+    if (g_sigchld_ignored)
+    {
+        // Auto-reap disposition: the kernel discards the exit status.
         int st = 0;
-        waitpid(g_child_pid, &st, 0); // SIG_IGN disposition reaps it automatically
+        waitpid(g_child_pid, &st, 0);
+        g_child_reaped = true;
+    }
+}
+
+// POSIX forkpty() semantics: parent receives the child pid as return value and the pty
+// master fd through *amaster. If the modeled exit time has already passed at fork time,
+// the child exits immediately (before returning from forkpty).
+static int forkpty(int* amaster, const char* /*name*/, const void* /*termp*/, const void* /*winp*/)
+{
+    EnsureChild();
+    if (g_model.t_child_exit_s >= 0 && g_model.t_child_exit_s <= g_now_s)
+    {
+        SignalChildExit();
     }
     *amaster = g_master_fd;
     return static_cast<int>(g_child_pid);
@@ -184,25 +267,39 @@ static int HarnessForkpty(int* amaster, bool sigchld_ignored)
 
 static void MaybeKillChild()
 {
-    if (g_model.t_child_exit_s < 0 || !g_child_pid || g_pipe_write < 0 || g_now_s < g_model.t_child_exit_s)
+    if (g_child_killed || g_child_pid <= 0 || g_model.t_child_exit_s < 0)
     {
         return;
     }
-    if (g_model.child_signal != 0)
+    if (g_now_s >= g_model.t_child_exit_s)
     {
-        kill(g_child_pid, g_model.child_signal);
+        SignalChildExit();
     }
-    else
-    {
-        char b = static_cast<char>(g_model.child_status);
-        [[maybe_unused]] auto n = write(g_pipe_write, &b, 1);
-    }
-    close(g_pipe_write);
-    g_pipe_write = -1;
-    usleep(2000); // let the real child wake/exit so waitpid(WNOHANG) sees a zombie
 }
 
-static int UtilExecCommandLine_stub(const char* cmd, std::string* output)
+static void CleanupChild()
+{
+    if (g_child_pid <= 0)
+    {
+        return;
+    }
+    if (g_pipe_write >= 0)
+    {
+        close(g_pipe_write);
+        g_pipe_write = -1;
+    }
+    if (!g_child_reaped)
+    {
+        int st = 0;
+        waitpid(g_child_pid, &st, 0);
+    }
+    g_child_pid = 0;
+    g_child_killed = false;
+    g_child_reaped = false;
+}
+
+// ---------------- injected dependencies of CreateLoginSession ----------------
+static int UtilExecCommandLine(const char* cmd, std::string* output, const std::vector<int>& /*expected*/, bool /*print*/)
 {
     g_now_s += ExecCost;
     MaybeKillChild();
@@ -225,69 +322,33 @@ static int UtilExecCommandLine_stub(const char* cmd, std::string* output)
     return 1;
 }
 
-// ---------------- the variants (bodies mirror config.cpp) ----------------
-static int BootInitTimeout = 10 * 1000; // WslDistributionConfig.h:74 default
-
-static std::map<unsigned, int> LoginSessions; // memoization map (reset per case)
-
-// Original fixed-budget shape (baseline).
-static bool CreateLoginSession_Legacy(unsigned Uid)
+#define CGROUP_MOUNTPOINT "/sys/fs/cgroup"
+#define WSL_USER_NON_SYSTEMD_CGROUP_DIR "/wsl-user"
+static int UtilMoveSelfToCgroup(const std::string&, const std::string&)
 {
-    static std::mutex LoginSessionsLock;
-    LoginSessionsLock.lock();
-    auto Unlock = wil::scope_exit([&]() { LoginSessionsLock.unlock(); });
-    if (LoginSessions.contains(Uid))
-    {
-        return true;
-    }
-
-    int LoginLeader;
-    const int Result = HarnessForkpty(&LoginLeader, false);
-    if (Result < 0)
-    {
-        LOG_ERROR("forkpty failed {}", errno);
-        return false;
-    }
-
-    LoginSessions.emplace(Uid, LoginLeader);
-
-    if (BootInitTimeout > 0)
-    {
-        auto cmd = std::format("systemctl is-active user@{}.service", Uid);
-        try
-        {
-            return wsl::shared::retry::RetryWithTimeout<bool>(
-                [&]() {
-                    std::string Output;
-                    auto exitCode = UtilExecCommandLine_stub(cmd.c_str(), &Output);
-                    if (exitCode == 0)
-                    {
-                        return true;
-                    }
-                    else if (Output == "failed\n")
-                    {
-                        LOG_ERROR("{} returned: {}", cmd, Output);
-                        return false;
-                    }
-                    THROW_ERRNO(EAGAIN);
-                },
-                std::chrono::milliseconds{250},
-                std::chrono::milliseconds{BootInitTimeout});
-        }
-        catch (...)
-        {
-            LOG_ERROR("Timed out waiting for user session for uid={}", Uid);
-            return false;
-        }
-    }
-    return true;
+    return 0;
+}
+static int UtilEnterCgroupNamespace(int, const std::string&)
+{
+    return 0;
 }
 
-// Current shape: mirrors config.cpp CreateLoginSession() - SIG_DFL before forkpty,
-// grace window, waitpid on the child pid, fail-fast on unit failure / login exit.
-static bool CreateLoginSession_Current(unsigned Uid)
+// The PRODUCTION implementation, extracted verbatim from src/linux/init/config.cpp by
+// test/linux/init/extract_production.py at build time.
+#include "production_CreateLoginSession.inc"
+
+static bool CreateLoginSession_Production(uid_t Uid)
+{
+    wsl::linux::WslDistributionConfig Config; // default BootInitTimeout, no cgroup namespace
+    return CreateLoginSession(Config, "user", Uid);
+}
+
+// ---------------- control models (hand-written, not production) ----------------
+// Original fixed-budget shape (baseline).
+static bool CreateLoginSession_Legacy(uid_t Uid)
 {
     static std::mutex LoginSessionsLock;
+    static std::map<uid_t, int> LoginSessions;
     LoginSessionsLock.lock();
     auto Unlock = wil::scope_exit([&]() { LoginSessionsLock.unlock(); });
     if (LoginSessions.contains(Uid))
@@ -295,35 +356,25 @@ static bool CreateLoginSession_Current(unsigned Uid)
         return true;
     }
 
-    signal(SIGCHLD, SIG_DFL);
-    auto restoreDisposition = wil::scope_exit([]() { signal(SIGCHLD, SIG_IGN); });
-
     int LoginLeader;
-    const int Result = HarnessForkpty(&LoginLeader, false);
+    const int Result = forkpty(&LoginLeader, nullptr, nullptr, nullptr);
     if (Result < 0)
     {
         LOG_ERROR("forkpty failed {}", errno);
         return false;
     }
-    else if (Result == 0)
-    {
-        Unlock.reset();
-        _exit(execl("/bin/login", "/bin/login", "-f", "user", nullptr));
-    }
 
     LoginSessions.emplace(Uid, LoginLeader);
-    const pid_t LoginPid = Result;
 
-    if (BootInitTimeout > 0)
+    if (wsl::linux::WslDistributionConfig{}.BootInitTimeout > 0)
     {
         auto cmd = std::format("systemctl is-active user@{}.service", Uid);
-        constexpr std::chrono::milliseconds LoginSessionGraceTimeout{60 * 1000};
         try
         {
             return wsl::shared::retry::RetryWithTimeout<bool>(
                 [&]() {
                     std::string Output;
-                    auto exitCode = UtilExecCommandLine_stub(cmd.c_str(), &Output);
+                    auto exitCode = UtilExecCommandLine(cmd.c_str(), &Output, {0}, false);
                     if (exitCode == 0)
                     {
                         return true;
@@ -333,23 +384,10 @@ static bool CreateLoginSession_Current(unsigned Uid)
                         LOG_ERROR("{} returned: {}", cmd, Output);
                         return false;
                     }
-                    int Status = 0;
-                    if (waitpid(LoginPid, &Status, WNOHANG) == LoginPid)
-                    {
-                        if ((WIFEXITED(Status) && WEXITSTATUS(Status) != 0) || WIFSIGNALED(Status))
-                        {
-                            LOG_ERROR(
-                                "login for uid={} {}",
-                                Uid,
-                                WIFSIGNALED(Status) ? std::format("was signaled with {}", WTERMSIG(Status))
-                                                    : std::format("exited with status {}", WEXITSTATUS(Status)));
-                            return false;
-                        }
-                    }
                     THROW_ERRNO(EAGAIN);
                 },
                 std::chrono::milliseconds{250},
-                std::chrono::milliseconds{BootInitTimeout + LoginSessionGraceTimeout.count()});
+                std::chrono::milliseconds{wsl::linux::WslDistributionConfig{}.BootInitTimeout});
         }
         catch (...)
         {
@@ -363,9 +401,10 @@ static bool CreateLoginSession_Current(unsigned Uid)
 // Historical bug shape #1: waitpid() called with the pty master fd (LoginLeader)
 // instead of the child pid -> ECHILD -> fail-fast dead. Kept so the harness proves
 // it detects that regression.
-static bool CreateLoginSession_WaitpidOnFd(unsigned Uid)
+static bool CreateLoginSession_WaitpidOnFd(uid_t Uid)
 {
     static std::mutex LoginSessionsLock;
+    static std::map<uid_t, int> LoginSessions;
     LoginSessionsLock.lock();
     auto Unlock = wil::scope_exit([&]() { LoginSessionsLock.unlock(); });
     if (LoginSessions.contains(Uid))
@@ -377,21 +416,16 @@ static bool CreateLoginSession_WaitpidOnFd(unsigned Uid)
     auto restoreDisposition = wil::scope_exit([]() { signal(SIGCHLD, SIG_IGN); });
 
     int LoginLeader;
-    const int Result = HarnessForkpty(&LoginLeader, false);
+    const int Result = forkpty(&LoginLeader, nullptr, nullptr, nullptr);
     if (Result < 0)
     {
         LOG_ERROR("forkpty failed {}", errno);
         return false;
     }
-    else if (Result == 0)
-    {
-        Unlock.reset();
-        _exit(execl("/bin/login", "/bin/login", "-f", "user", nullptr));
-    }
 
     LoginSessions.emplace(Uid, LoginLeader);
 
-    if (BootInitTimeout > 0)
+    if (wsl::linux::WslDistributionConfig{}.BootInitTimeout > 0)
     {
         auto cmd = std::format("systemctl is-active user@{}.service", Uid);
         constexpr std::chrono::milliseconds LoginSessionGraceTimeout{60 * 1000};
@@ -400,7 +434,7 @@ static bool CreateLoginSession_WaitpidOnFd(unsigned Uid)
             return wsl::shared::retry::RetryWithTimeout<bool>(
                 [&]() {
                     std::string Output;
-                    auto exitCode = UtilExecCommandLine_stub(cmd.c_str(), &Output);
+                    auto exitCode = UtilExecCommandLine(cmd.c_str(), &Output, {0}, false);
                     if (exitCode == 0)
                     {
                         return true;
@@ -421,7 +455,7 @@ static bool CreateLoginSession_WaitpidOnFd(unsigned Uid)
                     THROW_ERRNO(EAGAIN);
                 },
                 std::chrono::milliseconds{250},
-                std::chrono::milliseconds{BootInitTimeout + LoginSessionGraceTimeout.count()});
+                std::chrono::milliseconds{wsl::linux::WslDistributionConfig{}.BootInitTimeout + LoginSessionGraceTimeout.count()});
         }
         catch (...)
         {
@@ -434,9 +468,10 @@ static bool CreateLoginSession_WaitpidOnFd(unsigned Uid)
 
 // Historical bug shape #2: SIG_DFL after forkpty (child can be auto-reaped before the
 // parent preserves its status).
-static bool CreateLoginSession_SigDflAfterFork(unsigned Uid)
+static bool CreateLoginSession_SigDflAfterFork(uid_t Uid)
 {
     static std::mutex LoginSessionsLock;
+    static std::map<uid_t, int> LoginSessions;
     LoginSessionsLock.lock();
     auto Unlock = wil::scope_exit([&]() { LoginSessionsLock.unlock(); });
     if (LoginSessions.contains(Uid))
@@ -445,16 +480,11 @@ static bool CreateLoginSession_SigDflAfterFork(unsigned Uid)
     }
 
     int LoginLeader;
-    const int Result = HarnessForkpty(&LoginLeader, true); // SIGCHLD still ignored at fork
+    const int Result = forkpty(&LoginLeader, nullptr, nullptr, nullptr); // SIGCHLD still ignored at fork
     if (Result < 0)
     {
         LOG_ERROR("forkpty failed {}", errno);
         return false;
-    }
-    else if (Result == 0)
-    {
-        Unlock.reset();
-        _exit(execl("/bin/login", "/bin/login", "-f", "user", nullptr));
     }
 
     LoginSessions.emplace(Uid, LoginLeader);
@@ -463,7 +493,7 @@ static bool CreateLoginSession_SigDflAfterFork(unsigned Uid)
     signal(SIGCHLD, SIG_DFL); // BUG: too late; an early exit was already auto-reaped
     auto restoreDisposition = wil::scope_exit([]() { signal(SIGCHLD, SIG_IGN); });
 
-    if (BootInitTimeout > 0)
+    if (wsl::linux::WslDistributionConfig{}.BootInitTimeout > 0)
     {
         auto cmd = std::format("systemctl is-active user@{}.service", Uid);
         constexpr std::chrono::milliseconds LoginSessionGraceTimeout{60 * 1000};
@@ -472,7 +502,7 @@ static bool CreateLoginSession_SigDflAfterFork(unsigned Uid)
             return wsl::shared::retry::RetryWithTimeout<bool>(
                 [&]() {
                     std::string Output;
-                    auto exitCode = UtilExecCommandLine_stub(cmd.c_str(), &Output);
+                    auto exitCode = UtilExecCommandLine(cmd.c_str(), &Output, {0}, false);
                     if (exitCode == 0)
                     {
                         return true;
@@ -494,7 +524,7 @@ static bool CreateLoginSession_SigDflAfterFork(unsigned Uid)
                     THROW_ERRNO(EAGAIN);
                 },
                 std::chrono::milliseconds{250},
-                std::chrono::milliseconds{BootInitTimeout + LoginSessionGraceTimeout.count()});
+                std::chrono::milliseconds{wsl::linux::WslDistributionConfig{}.BootInitTimeout + LoginSessionGraceTimeout.count()});
         }
         catch (...)
         {
@@ -505,7 +535,7 @@ static bool CreateLoginSession_SigDflAfterFork(unsigned Uid)
     return true;
 }
 
-// ---------------- decision-logic case driver ----------------
+// ---------------- case driver ----------------
 struct Case
 {
     const char* name;
@@ -516,36 +546,94 @@ struct Case
     int child_signal;
     bool unit_failed;
     bool expect_warn_legacy;
-    double expect_waited_current_max; // max seconds for the current shape (<0 => don't check)
+    double expect_waited_current_max; // max seconds for the production shape (<0 => don't check)
     bool expect_warn_current;
 };
 
+struct RunOutcome
+{
+    int ret; // 1 = CreateLoginSession returned true, 0 = false, -1 = harness failure
+    double waited;
+    char lastlog[200];
+};
+static_assert(std::is_trivially_copyable_v<RunOutcome>);
+
 static int g_fail = 0;
 
-static void run(Case c, bool (*fn)(unsigned), const char* label, bool expect_warn, double max_waited)
+// Run one case in a forked process: the production function's function-local static
+// LoginSessions memoization map starts empty in every case.
+static RunOutcome RunIsolated(const std::function<bool()>& fn)
 {
-    g_model = BootModel{c.req, c.act, c.child_exit, c.child_status, c.child_signal,
-                        c.unit_failed, true};
-    g_now_s = c.req;
-    g_log.clear();
-    LoginSessions.clear();
-    g_child_pid = 0;
-    g_pipe_read = g_pipe_write = -1;
-
-    bool ret = fn(1000);
-    double waited = g_now_s - c.req;
-    if (g_child_pid)
+    int fds[2];
+    if (pipe(fds) != 0)
     {
-        if (g_pipe_write >= 0)
-        {
-            close(g_pipe_write);
-        }
-        int st = 0;
-        waitpid(g_child_pid, &st, 0);
-        g_child_pid = 0;
+        perror("pipe");
+        exit(1);
     }
-    bool warned = !ret;
-    bool ok = (warned == expect_warn) && (max_waited < 0 || waited <= max_waited);
+    pid_t pid = fork();
+    if (pid == 0)
+    {
+        close(fds[0]);
+        g_now_s = g_model.t_request_s;
+        g_sigchld_ignored = true; // interop-server startup disposition (modeled)
+        g_child_pid = 0;
+        g_pipe_write = -1;
+        g_master_fd = -1;
+        g_child_killed = false;
+        g_child_reaped = false;
+        g_log.clear();
+
+        RunOutcome out{};
+        bool ret = fn();
+        out.ret = ret ? 1 : 0;
+        out.waited = g_now_s - g_model.t_request_s;
+        out.lastlog[0] = '\0';
+        if (!g_log.empty())
+        {
+            std::snprintf(out.lastlog, sizeof(out.lastlog), "%s", g_log.back().c_str());
+        }
+        CleanupChild();
+        [[maybe_unused]] auto n = write(fds[1], &out, sizeof(out));
+        close(fds[1]);
+        _exit(0);
+    }
+    close(fds[1]);
+    RunOutcome out{};
+    out.ret = -1;
+    out.waited = -1.0;
+    out.lastlog[0] = '\0';
+    char buf[sizeof(RunOutcome)];
+    size_t got = 0;
+    while (got < sizeof(buf))
+    {
+        ssize_t r = read(fds[0], buf + got, sizeof(buf) - got);
+        if (r <= 0)
+        {
+            break;
+        }
+        got += static_cast<size_t>(r);
+    }
+    close(fds[0]);
+    if (got == sizeof(buf))
+    {
+        std::memcpy(&out, buf, sizeof(out));
+    }
+    int st = 0;
+    waitpid(pid, &st, 0);
+    return out;
+}
+
+static void RunCase(
+    const Case& c,
+    const char* label,
+    const std::function<bool(uid_t)>& fn,
+    bool expect_warn,
+    double max_waited)
+{
+    g_model = BootModel{c.req, c.act, c.child_exit, c.child_status, c.child_signal, c.unit_failed};
+    RunOutcome out = RunIsolated([&]() { return fn(1000); });
+    bool warned = out.ret == 0;
+    bool ok = (out.ret >= 0) && (warned == expect_warn) && (max_waited < 0 || out.waited <= max_waited);
     if (!ok)
     {
         g_fail++;
@@ -553,12 +641,12 @@ static void run(Case c, bool (*fn)(unsigned), const char* label, bool expect_war
     printf("%-22s %-10s result=%-5s warn=%-3s waited=%5.1fs expect_warn=%-3s %s   %s\n",
            c.name,
            label,
-           ret ? "ok" : "FAIL",
+           out.ret == 1 ? "ok" : (out.ret == 0 ? "FAIL" : "HARNESS"),
            warned ? "Y" : "n",
-           waited,
+           out.waited,
            expect_warn ? "Y" : "n",
            ok ? "PASS" : "FAIL",
-           g_log.empty() ? "" : g_log.back().c_str());
+           out.lastlog);
 }
 
 // Measured anchors (seconds since boot) from 20-round cold-start trials; child stays
@@ -573,13 +661,14 @@ static Case g_bootCases[] = {
 };
 
 static Case g_edgeCases[] = {
-    {"login_exit_1",   7.0, -1.0, 10.0, 1, 0,          false, true, 12.0, true},
-    {"login_signaled", 7.0, -1.0, 10.0, 0, SIGKILL,    false, true, 12.0, true},
-    {"login_exit_0",   7.0, -1.0, 10.0, 0, 0,          false, true, 75.0, true},
-    {"login_exit_0_active", 7.0, 20.0, 10.0, 0, 0,     false, true, -1,   false},
-    {"unit_failed",    7.0, -1.0, -1.0, 0, 0,          true,  true, 10.0, true},
-    {"stuck",          7.0, -1.0, -1.0, 0, 0,          false, true, 75.0, true},
-    {"late_beyond_grace", 7.0, 80.0, -1.0, 0, 0,       false, true, 75.0, true},
+    {"login_exit_1",        7.0, -1.0, 10.0, 1, 0,       false, true, 12.0, true},
+    {"login_signaled",      7.0, -1.0, 10.0, 0, SIGKILL, false, true, 12.0, true},
+    {"login_exit_0",        7.0, -1.0, 10.0, 0, 0,       false, true, 75.0, true},
+    {"login_exit_0_active", 7.0, 20.0, 10.0, 0, 0,       false, true, -1,   false},
+    {"unit_failed",         7.0, -1.0, -1.0, 0, 0,       true,  true, 10.0, true},
+    {"stuck",               7.0, -1.0, -1.0, 0, 0,       false, true, 75.0, true},
+    {"late_beyond_grace",   7.0, 80.0, -1.0, 0, 0,       false, true, 75.0, true},
+    {"early_exit_at_fork",  7.0, -1.0, 0.0,  1, 0,       false, true, 5.0,  true},
 };
 
 // ---------------- structural assertions on config.cpp ----------------
@@ -685,95 +774,76 @@ int main(int argc, char** argv)
 {
     std::string configPath = argc > 1 ? argv[1] : "src/linux/init/config.cpp";
 
-    printf("== decision logic: CURRENT (grace + waitpid(LoginPid) + SIG_DFL before forkpty) ==\n");
+    std::function<bool(uid_t)> production = [](uid_t uid) { return CreateLoginSession_Production(uid); };
+    std::function<bool(uid_t)> legacy = [](uid_t uid) { return CreateLoginSession_Legacy(uid); };
+    std::function<bool(uid_t)> waitpidOnFd = [](uid_t uid) { return CreateLoginSession_WaitpidOnFd(uid); };
+    std::function<bool(uid_t)> sigdflAfterFork = [](uid_t uid) { return CreateLoginSession_SigDflAfterFork(uid); };
+
+    printf("== decision logic: PRODUCTION CreateLoginSession (compiled from config.cpp) ==\n");
     for (auto& c : g_bootCases)
     {
-        run(c, CreateLoginSession_Current, "current", c.expect_warn_current, c.expect_waited_current_max);
+        RunCase(c, "production", production, c.expect_warn_current, c.expect_waited_current_max);
     }
     for (auto& c : g_edgeCases)
     {
-        run(c, CreateLoginSession_Current, "current", c.expect_warn_current, c.expect_waited_current_max);
+        RunCase(c, "production", production, c.expect_warn_current, c.expect_waited_current_max);
     }
 
-    printf("\n== decision logic: LEGACY baseline (fixed BootInitTimeout) ==\n");
+    printf("\n== memoization: second call for the same uid returns immediately ==\n");
+    {
+        g_model = BootModel{6.41, 6.50, -1, 0, 0, false};
+        RunOutcome out = RunIsolated([]() {
+            wsl::linux::WslDistributionConfig Config;
+            bool first = CreateLoginSession(Config, "user", 1000);
+            double afterFirst = g_now_s;
+            bool second = CreateLoginSession(Config, "user", 1000);
+            double afterSecond = g_now_s;
+            return first && second && afterSecond == afterFirst;
+        });
+        bool ok = out.ret == 1 && out.waited <= 1.0;
+        if (!ok)
+        {
+            g_fail++;
+        }
+        printf("%-22s %-10s result=%-5s waited=%5.1fs (expect ok, <=1s) %s\n",
+               "memoized_second_call",
+               "production",
+               out.ret == 1 ? "ok" : "FAIL",
+               out.waited,
+               ok ? "PASS" : "FAIL");
+    }
+
+    printf("\n== decision logic: LEGACY baseline model (fixed BootInitTimeout) ==\n");
     for (auto& c : g_bootCases)
     {
-        run(c, CreateLoginSession_Legacy, "legacy", c.expect_warn_legacy, -1);
+        RunCase(c, "legacy", legacy, c.expect_warn_legacy, -1);
     }
 
     printf("\n== regression locks: historical bug shapes must stay detectable ==\n");
     {
         // waitpid(fd) shape: login_exit_1 must NOT fail fast (status never collected) -> ~70s.
-        Case c = {"bug_waitpid_on_fd", 7.0, -1.0, 10.0, 1, 0, false, true, -1, true};
-        g_model = BootModel{c.req, c.act, c.child_exit, c.child_status, c.child_signal, c.unit_failed, false};
-        g_now_s = c.req;
-        g_log.clear();
-        LoginSessions.clear();
-        g_child_pid = 0;
-        bool ret = CreateLoginSession_WaitpidOnFd(1000);
-        double waited = g_now_s - c.req;
-        if (g_child_pid)
+        g_model = BootModel{7.0, -1.0, 10.0, 1, 0, false};
+        RunOutcome out = RunIsolated([&]() { return waitpidOnFd(1000); });
+        bool ok = out.ret == 0 && out.waited > 65.0;
+        if (!ok)
         {
-            if (g_pipe_write >= 0)
-            {
-                close(g_pipe_write);
-            }
-            waitpid(g_child_pid, nullptr, 0);
-            g_child_pid = 0;
+            g_fail++;
         }
-        bool ok = !ret && waited > 65.0; // fail-fast dead: reported only at the timeout
-        if (!ok) g_fail++;
-        printf("%-22s %-10s waited=%5.1fs (expect >65s = fail-fast dead) %s\n",
-               c.name, "bugshape", waited, ok ? "PASS" : "FAIL");
+        printf("%-26s %-10s waited=%5.1fs (expect >65s = fail-fast dead) %s\n",
+               "bug_waitpid_on_fd", "bugshape", out.waited, ok ? "PASS" : "FAIL");
     }
     {
         // SIG_DFL-after-forkpty shape: child exits before SIG_DFL -> status auto-reaped
         // (waitpid -1/ECHILD) -> no fail-fast, full timeout.
-        Case c = {"bug_sigdfl_after_fork", 7.0, -1.0, 0.0, 1, 0, false, true, -1, true};
-        g_model = BootModel{c.req, c.act, c.child_exit, c.child_status, c.child_signal, c.unit_failed, false};
-        g_now_s = c.req;
-        g_log.clear();
-        LoginSessions.clear();
-        g_child_pid = 0;
-        bool ret = CreateLoginSession_SigDflAfterFork(1000);
-        double waited = g_now_s - c.req;
-        if (g_child_pid)
+        g_model = BootModel{7.0, -1.0, 0.0, 1, 0, false};
+        RunOutcome out = RunIsolated([&]() { return sigdflAfterFork(1000); });
+        bool ok = out.ret == 0 && out.waited > 65.0;
+        if (!ok)
         {
-            if (g_pipe_write >= 0)
-            {
-                close(g_pipe_write);
-            }
-            waitpid(g_child_pid, nullptr, 0);
-            g_child_pid = 0;
+            g_fail++;
         }
-        bool ok = !ret && waited > 65.0;
-        if (!ok) g_fail++;
-        printf("%-22s %-10s waited=%5.1fs (expect >65s = fail-fast dead) %s\n",
-               c.name, "bugshape", waited, ok ? "PASS" : "FAIL");
-    }
-    // current shape on the same input must fail fast (< 5s).
-    {
-        Case c = {"bug_sigdfl_after_fork", 7.0, -1.0, 0.0, 1, 0, false, true, -1, true};
-        g_model = BootModel{c.req, c.act, c.child_exit, c.child_status, c.child_signal, c.unit_failed, true};
-        g_now_s = c.req;
-        g_log.clear();
-        LoginSessions.clear();
-        g_child_pid = 0;
-        bool ret = CreateLoginSession_Current(1000);
-        double waited = g_now_s - c.req;
-        if (g_child_pid)
-        {
-            if (g_pipe_write >= 0)
-            {
-                close(g_pipe_write);
-            }
-            waitpid(g_child_pid, nullptr, 0);
-            g_child_pid = 0;
-        }
-        bool ok = !ret && waited < 5.0;
-        if (!ok) g_fail++;
-        printf("%-22s %-10s waited=%5.1fs (expect <5s = fail-fast live) %s\n",
-               c.name, "current", waited, ok ? "PASS" : "FAIL");
+        printf("%-26s %-10s waited=%5.1fs (expect >65s = fail-fast dead) %s\n",
+               "bug_sigdfl_after_fork", "bugshape", out.waited, ok ? "PASS" : "FAIL");
     }
 
     printf("\n== structural assertions on %s ==\n", configPath.c_str());
