@@ -1,0 +1,46 @@
+name: login-session-tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      branches:
+        description: 'Comma-separated branches to test'
+        required: false
+        default: 'fix/login-session-timeout-false-negative'
+  pull_request:
+    branches: [master]
+    paths:
+      - 'src/linux/init/config.cpp'
+      - 'test/linux/init/LoginSessionTests.cpp'
+
+permissions:
+  contents: read
+
+jobs:
+  login-session-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant:
+          - name: master-fix
+            ref: fix/login-session-timeout-false-negative
+          - name: v3.0.5-fix
+            ref: fix-3.0.5/login-session-timeout
+          - name: v3.1.0-fix
+            ref: fix-3.1.0/login-session-timeout
+    steps:
+      - name: Checkout ${{ matrix.variant.name }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.variant.ref }}
+          fetch-depth: 1
+
+      - name: Build and run login-session regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          g++ -std=c++20 -O2 -Wall -Wextra \
+            test/linux/init/LoginSessionTests.cpp \
+            -o login_session_tests
+          ./login_session_tests src/linux/init/config.cpp
