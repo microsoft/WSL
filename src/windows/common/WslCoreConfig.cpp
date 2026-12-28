@@ -13,6 +13,7 @@ Abstract:
 --*/
 
 #include "precomp.h"
+#include <algorithm>
 #include "WslCoreConfig.h"
 #include "helpers.hpp"
 #include "hcs.hpp"
@@ -96,6 +97,7 @@ void wsl::core::Config::ParseConfigFile(_In_opt_ LPCWSTR ConfigFilePath, _In_opt
     ConfigKeyPresence macAddressPresent{};
     bool enableFirewall = true;
     std::wstring userKernelModules;
+    int cpuThresholdPerMille = MemoryReclaimCpuThresholdPerMille;
 
     std::vector<ConfigKey> keys{
         ConfigKey(ConfigSetting::Kernel, KernelPath),
@@ -148,6 +150,7 @@ void wsl::core::Config::ParseConfigFile(_In_opt_ LPCWSTR ConfigFilePath, _In_opt
 
         // Experimental features.
         ConfigKey(ConfigSetting::Experimental::AutoMemoryReclaim, wsl::core::MemoryReclaimModes, MemoryReclaim),
+        ConfigKey(ConfigSetting::Experimental::AutoMemoryReclaimCpuThreshold, cpuThresholdPerMille),
         ConfigKey(ConfigSetting::Experimental::MemoryPageSize, wsl::core::MemoryPageSizes, MemoryPageSize, &MemoryPageSizePresence),
         ConfigKey(ConfigSetting::Experimental::SparseVhd, EnableSparseVhd),
         ConfigKey(ConfigSetting::Experimental::BestEffortDnsParsing, BestEffortDnsParsing),
@@ -239,6 +242,8 @@ void wsl::core::Config::ParseConfigFile(_In_opt_ LPCWSTR ConfigFilePath, _In_opt
     }
 
     KernelModulesList = wsl::shared::string::Join(kernelModules, L',');
+
+    MemoryReclaimCpuThresholdPerMille = static_cast<uint16_t>(std::clamp(cpuThresholdPerMille, 0, 1000));
 }
 
 void wsl::core::Config::SaveNetworkingSettings(_In_opt_ HANDLE UserToken) const

@@ -3357,7 +3357,10 @@ try
         {
             try
             {
-                StartWorkerProcess("MemoryReclaim", [mode = EarlyConfig->MemoryReclaimMode]() { RunMemoryReduction(mode); });
+                StartWorkerProcess(
+                    "MemoryReclaim", [mode = EarlyConfig->MemoryReclaimMode, threshold = EarlyConfig->MemoryReclaimCpuThresholdPerMille]() {
+                        RunMemoryReduction(mode, threshold);
+                    });
             }
             CATCH_LOG()
         }
