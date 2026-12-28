@@ -6301,7 +6301,7 @@ VERSION_ID="Invalid|Format"
             ValidateDistributionStarts(distroName);
         }
 
-        // Distribution with a preexisting hide profile.
+        // Distribution with matching and unrelated terminal profile updates.
         {
             constexpr auto distroName = L"custom-terminal-profile-hide";
             constexpr auto tarName = L"custom-terminal-profile-hide.tar";
@@ -6314,11 +6314,14 @@ VERSION_ID="Invalid|Format"
             auto profileGuid = wsl::shared::string::GuidToString<wchar_t>(
                 CreateV5Uuid(GeneratedProfilesTerminalNamespace, std::as_bytes(std::span{std::wstring_view{distroName}})));
 
-            auto content = std::format(
-                LR"({{"profiles": [{{ "updates": "{}", "hidden": true, "custom": true}}, {{"name": "my-profile"}}]}})", profileGuid);
+            nlohmann::json templateJson;
+            templateJson["profiles"] = {
+                {{"updates", wsl::shared::string::WideToMultiByte(profileGuid)}, {"hidden", false}, {"tabTitle", "ignored"}},
+                {{"updates", "{11111111-1111-1111-1111-111111111111}"}, {"hidden", true}},
+                {{"colorScheme", "Campbell"}}};
 
             DistroFileChange profileTemplate(L"/terminal.json", false);
-            profileTemplate.SetContent(content.c_str());
+            profileTemplate.SetContent(wsl::shared::string::MultiByteToWide(templateJson.dump()).c_str());
 
             CreateTarFromManifest(L"[windowsterminal]\nprofileTemplate = /terminal.json", tarName);
             InstallFromTar(tarName, std::format(L"--name {}", distroName).c_str());
@@ -6328,11 +6331,11 @@ VERSION_ID="Invalid|Format"
             auto distroKey = OpenDistributionKey(distroName);
             VERIFY_IS_TRUE(!!distroKey);
 
-            // Validate that the default terminal profile is still generated.
-            auto basePath = wsl::windows::common::registry::ReadString(distroKey.get(), nullptr, L"BasePath", L"");
             auto [json, profile_path] = ValidateDistributionTerminalProfile(distroName, true);
-            VERIFY_ARE_EQUAL(json["profiles"][0]["custom"].get<bool>(), true);
-            VERIFY_ARE_EQUAL(json["profiles"].size(), 2);
+            const auto& profiles = json.at("profiles");
+            VERIFY_ARE_EQUAL(2u, profiles.size());
+            VERIFY_ARE_EQUAL(2u, profiles.at(0).size());
+            VERIFY_ARE_EQUAL(std::string{"Campbell"}, profiles.at(1).at("colorScheme").get<std::string>());
 
             VERIFY_IS_TRUE(std::filesystem::exists(profile_path));
 
