@@ -4544,6 +4544,22 @@ EOF
         }
 
         {
+            HostFileChange configFile(apiWslConfigFilePath, "[experimental]\n");
+            const wsl::core::Config defaults(apiWslConfigFilePath);
+            VERIFY_ARE_EQUAL(uint16_t{5}, defaults.MemoryReclaimCpuThresholdPerMille);
+
+            constexpr std::pair<int, uint16_t> thresholds[] = {{-1, 0}, {50, 50}, {1000, 1000}, {0, 0}, {1001, 1000}};
+            for (auto [value, expected] : thresholds)
+            {
+                ConfigKey key("experimental.autoMemoryReclaimCpuThreshold", value);
+                VERIFY_ARE_EQUAL(ERROR_SUCCESS, wsl::core::Config::WriteConfigFile(apiWslConfigFilePath, key));
+
+                const wsl::core::Config reloaded(apiWslConfigFilePath);
+                VERIFY_ARE_EQUAL(expected, reloaded.MemoryReclaimCpuThresholdPerMille);
+            }
+        }
+
+        {
             std::wstring customWslConfigContentOut{
                 LR"(
 [wsl2] # trailing section comment
