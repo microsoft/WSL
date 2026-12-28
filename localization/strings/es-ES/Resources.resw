@@ -387,20 +387,20 @@ Ejemplo: wslpath 'c:\\users'</value>
 
 Uso:
     /l, /list [Option]
-        Lista las distribuciones registradas.
-        /all - Opcionalmente, lista todas las distribuciones, incluidas las distribuciones que
+        Enumera las distribuciones registradas.
+        /all - Opcionalmente, enumera todas las distribuciones, incluidas las distribuciones que
                se están instalando o desinstalando actualmente.
 
-        /running - Lista solo las distribuciones que se están ejecutando actualmente.
+        /running - Enumera solo las distribuciones que se están ejecutando actualmente.
 
     /s, /setdefault &lt;DistributionName&gt;
         Establece la distribución como predeterminada.
 
     /t, /terminate &lt;DistributionName&gt;
-        Finaliza la distribución.
+        Detiene la distribución.
 
     /u, /unregister &lt;DistributionName&gt;
-        Anula el registro de la distribución y elimina el sistema de archivos raíz.</value>
+        Quita el registro de la distribución y elimina permanentemente todos sus archivos.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
@@ -433,7 +433,7 @@ Opciones:
         Ejecuta la distribución especificada.
 
     --distribution-id &lt;DistroGuid&gt;
-        Ejecuta el id. de la distribución especificada.
+        Ejecuta la distribución con el Id. especificado.
 
     --user, -u &lt;UserName&gt;
         Ejecuta como el usuario especificado.
@@ -450,8 +450,8 @@ Argumentos para administrar el Subsistema de Windows para Linux:
         Abre un shell de depuración WSL2 con fines de diagnóstico.
 
     --install [Distro] [Options...]
-        Instala una distribución de Subsistema de Windows para Linux.
-        Para obtener una lista de distribuciones válidas, use 'wsl.exe --list --online'.
+        Instala una distribución del Subsistema de Windows para Linux.
+        Para obtener una lista de distribuciones válidas, usa 'wsl.exe --list --online'.
 
         Opciones:
             --enable-wsl1
@@ -479,7 +479,7 @@ Argumentos para administrar el Subsistema de Windows para Linux:
                 No inicia la distribución después de la instalación.
 
             --version &lt;Version&gt;
-                Especificar la versión que se va a usar para la nueva distribución.
+                Especifica la versión que se va a usar para la nueva distribución.
 
             --vhd-size &lt;MemoryString&gt;
                 Especifica el tamaño del disco para almacenar la distribución.
@@ -507,14 +507,14 @@ Argumentos para administrar el Subsistema de Windows para Linux:
                 Compactar el archivo VHDX de una distribución de WSL 2.
 
     --mount &lt;Disk&gt;
-        Conectar y montar un disco físico o virtual en todas las distribuciones de WSL 2.
+        Conecta y monta un disco físico o virtual en todas las distribuciones de WSL 2.
 
         Opciones:
             --vhd
                 Especifica que &lt;Disk&gt; hace referencia a un disco duro virtual.
 
             --bare
-                Conectar el disco a WSL2, pero no montarlo.
+                Conecta el disco a WSL2, pero no lo monta.
 
             --name &lt;Name&gt;
                 Monta el disco con un nombre personalizado para el punto de montaje.
@@ -540,17 +540,17 @@ Argumentos para administrar el Subsistema de Windows para Linux:
                 Finaliza la máquina virtual WSL 2 incluso si hay una operación en curso. Puede provocar la pérdida de datos.
 
     --status
-        Mostrar el estado del Subsistema de Windows para Linux.
+        Muestra el estado del Subsistema de Windows para Linux.
 
     --unmount [Disk]
         Desmonta y desasocia un disco de todas las distribuciones de WSL2.
-        Desmontar y desasociar todos los discos si se llama sin argumento.
+        Desmonta y desasocia todos los discos si se llama sin argumento.
 
     --uninstall
-        Desinstala el paquete de Subsistema de Windows para Linux de este equipo.
+        Desinstala el paquete del Subsistema de Windows para Linux de este equipo.
 
     --update
-        Actualiza el paquete de Subsistema de Windows para Linux.
+        Actualiza el paquete del Subsistema de Windows para Linux.
 
         Opciones:
             --pre-release
@@ -559,11 +559,11 @@ Argumentos para administrar el Subsistema de Windows para Linux:
     --version, -v
         Muestra información de la versión.
 
-Argumentos para administrar distribuciones en Subsistema de Windows para Linux:
+Argumentos para administrar distribuciones en el Subsistema de Windows para Linux:
 
     --export &lt;Distro&gt; &lt;FileName&gt; [Options]
         Exporta la distribución a un archivo tar.
-        El nombre de archivo puede ser: para stdout.
+        El nombre de archivo puede ser - para stdout.
 
         Opciones:
             --format &lt;Format&gt;
@@ -571,7 +571,7 @@ Argumentos para administrar distribuciones en Subsistema de Windows para Linux:
 
     --import &lt;Distro&gt; &lt;InstallLocation&gt; &lt;FileName&gt; [Options]
         Importa el archivo tar especificado como una nueva distribución.
-        El nombre de archivo puede ser para stdin.
+        El nombre de archivo puede ser - para stdin.
 
         Opciones:
             --version &lt;Version&gt;
@@ -609,13 +609,13 @@ Argumentos para administrar distribuciones en Subsistema de Windows para Linux:
         Establece la distribución como predeterminada.
 
     --set-version &lt;Distro&gt; &lt;Version&gt;
-        Cambiar la versión de la distribución especificada.
+        Cambia la versión de la distribución especificada.
 
     --terminate, -t &lt;Distro&gt;
-        Finalizar la distribución especificada.
+        Detiene la distribución especificada.
 
     --unregister &lt;Distro&gt;
-        Anula el registro de la distribución y elimina el sistema de archivos raíz.</value>
+        Quita el registro de la distribución y elimina permanentemente todos sus archivos.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell
