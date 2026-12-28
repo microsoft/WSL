@@ -414,18 +414,28 @@ int ImportDistribution(_In_ std::wstring_view commandLine)
 
 int ImportDistributionInplace(_In_ std::wstring_view commandLine)
 {
-    // Parse the command line.
-    int argc = 0;
-    const wil::unique_hlocal_ptr<LPWSTR[]> argv{CommandLineToArgvW(std::wstring(commandLine).c_str(), &argc)};
-    THROW_LAST_ERROR_IF(!argv);
+    ArgumentParser parser(std::wstring{commandLine}, WSL_BINARY_NAME);
+    LPCWSTR name{};
+    std::filesystem::path vhdPath;
+    std::optional<std::wstring> fsType;
+    std::optional<std::wstring> fsMountOptions;
 
-    THROW_HR_IF(WSL_E_INVALID_USAGE, argc != 2);
+    parser.AddPositionalArgument(name, 0);
+    parser.AddPositionalArgument(vhdPath, 1);
+    parser.AddArgument(fsType, WSL_IMPORT_INPLACE_ARG_FS_TYPE);
+    parser.AddArgument(fsMountOptions, WSL_IMPORT_INPLACE_ARG_FS_MOUNT_OPTIONS);
+    parser.Parse();
 
-    const auto name(argv[0]);
-    const auto filePath = wsl::windows::common::filesystem::GetFullPath(argv[1]);
+    THROW_HR_IF(WSL_E_INVALID_USAGE, name == nullptr || vhdPath.empty());
+
+    const auto filePath = wsl::windows::common::filesystem::GetFullPath(vhdPath.c_str());
 
     wsl::windows::common::SvcComm service;
-    service.ImportDistributionInplace(name, filePath.c_str());
+    service.ImportDistributionInplace(
+        name,
+        filePath.c_str(),
+        fsType.has_value() ? fsType->c_str() : nullptr,
+        fsMountOptions.has_value() ? fsMountOptions->c_str() : nullptr);
     wsl::windows::common::wslutil::PrintSystemError(ERROR_SUCCESS);
     return 0;
 }
@@ -1694,7 +1704,6 @@ int WslMain(_In_ std::wstring_view commandLine)
         }
         else if (argument == WSL_IMPORT_INPLACE_ARG)
         {
-            commandLine = wsl::windows::common::helpers::ConsumeArgument(commandLine, argument);
             return ImportDistributionInplace(commandLine);
         }
         else if ((argument == WSL_LIST_ARG) || (argument == WSL_LIST_ARG_LONG))

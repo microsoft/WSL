@@ -350,6 +350,8 @@ interface ILxssUserSession : IUnknown
     HRESULT ImportDistributionInplace(
         [in] LPCWSTR DistributionName,
         [in] LPCWSTR VhdPath,
+        [in, unique] LPCWSTR FsType,
+        [in, unique] LPCWSTR FsMountOptions,
         [in, out] LXSS_ERROR_INFO* Error,
         [out, retval] GUID* pDistroGuid);
 

@@ -302,7 +302,12 @@ try
 CATCH_RETURN()
 
 HRESULT STDMETHODCALLTYPE LxssUserSession::ImportDistributionInplace(
-    _In_ LPCWSTR DistributionName, _In_ LPCWSTR VhdPath, _Out_ LXSS_ERROR_INFO* Error, _Out_ GUID* pDistroGuid)
+    _In_ LPCWSTR DistributionName,
+    _In_ LPCWSTR VhdPath,
+    _In_opt_ LPCWSTR FsType,
+    _In_opt_ LPCWSTR FsMountOptions,
+    _Out_ LXSS_ERROR_INFO* Error,
+    _Out_ GUID* pDistroGuid)
 try
 {
     ServiceExecutionContext context(Error);
@@ -310,7 +315,7 @@ try
     const auto session = m_session.lock();
     RETURN_HR_IF(RPC_E_DISCONNECTED, !session);
 
-    return session->ImportDistributionInplace(DistributionName, VhdPath, pDistroGuid);
+    return session->ImportDistributionInplace(DistributionName, VhdPath, FsType, FsMountOptions, pDistroGuid);
 }
 CATCH_RETURN()
 
@@ -1384,11 +1389,17 @@ PSID LxssUserSessionImpl::GetUserSid()
 }
 
 HRESULT
-LxssUserSessionImpl::ImportDistributionInplace(_In_ LPCWSTR DistributionName, _In_ LPCWSTR VhdPath, _Out_ GUID* pDistroGuid)
+LxssUserSessionImpl::ImportDistributionInplace(
+    _In_ LPCWSTR DistributionName,
+    _In_ LPCWSTR VhdPath,
+    _In_opt_ LPCWSTR FsType,
+    _In_opt_ LPCWSTR FsMountOptions,
+    _Out_ GUID* pDistroGuid)
 {
     ExecutionContext context(Context::RegisterDistro);
 
     s_ValidateDistroName(DistributionName);
+    RETURN_HR_IF(E_INVALIDARG, FsType && wcscmp(FsType, L"ext4") && wcscmp(FsType, L"xfs") && wcscmp(FsType, L"btrfs"));
 
     // Return an error if the path is not absolute or does not have a valid VHD file extension.
     const std::filesystem::path path{VhdPath};
@@ -1415,8 +1426,8 @@ LxssUserSessionImpl::ImportDistributionInplace(_In_ LPCWSTR DistributionName, _I
         LX_UID_ROOT,
         nullptr,
         path.filename().c_str(),
-        nullptr,
-        nullptr,
+        FsType,
+        FsMountOptions,
         false);
 
     auto configuration = s_GetDistributionConfiguration(registration);

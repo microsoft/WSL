@@ -35,6 +35,8 @@ Abstract:
 #define WSL_IMPORT_ARG_VERSION L"--version"
 #define WSL_IMPORT_ARG_VHD L"--vhd"
 #define WSL_IMPORT_INPLACE_ARG L"--import-in-place"
+#define WSL_IMPORT_INPLACE_ARG_FS_MOUNT_OPTIONS L"--fs-mount-options"
+#define WSL_IMPORT_INPLACE_ARG_FS_TYPE L"--fs-type"
 #define WSL_INSTALL_ARG L"--install"
 #define WSL_INSTALL_ARG_DIST_OPTION L'd'
 #define WSL_INSTALL_ARG_DIST_OPTION_LONG L"--distribution"

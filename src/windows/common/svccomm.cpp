@@ -547,12 +547,13 @@ GUID wsl::windows::common::SvcComm::GetDistributionId(_In_ LPCWSTR Name, _In_ UL
     return DistroId;
 }
 
-GUID wsl::windows::common::SvcComm::ImportDistributionInplace(_In_ LPCWSTR Name, _In_ LPCWSTR VhdPath) const
+GUID wsl::windows::common::SvcComm::ImportDistributionInplace(
+    _In_ LPCWSTR Name, _In_ LPCWSTR VhdPath, _In_opt_ LPCWSTR FsType, _In_opt_ LPCWSTR FsMountOptions) const
 {
     ClientExecutionContext context;
 
     GUID DistroGuid;
-    THROW_IF_FAILED(m_userSession->ImportDistributionInplace(Name, VhdPath, context.OutError(), &DistroGuid));
+    THROW_IF_FAILED(m_userSession->ImportDistributionInplace(Name, VhdPath, FsType, FsMountOptions, context.OutError(), &DistroGuid));
 
     return DistroGuid;
 }

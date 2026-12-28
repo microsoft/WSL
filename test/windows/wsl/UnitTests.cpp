@@ -1553,6 +1553,52 @@ class UnitTests
         }
     }
 
+    WSL2_TEST_METHOD(ImportDistroInplaceWithFsType)
+    {
+        auto testInplace = [](LPCWSTR fsType, LPCWSTR mountOptions, const std::vector<std::wstring>& expectedOptions) {
+            GUID id{};
+            THROW_IF_FAILED(CoCreateGuid(&id));
+            const auto exportDir =
+                std::filesystem::temp_directory_path() /
+                (L"rootfs-inplace-" + wsl::shared::string::GuidToString<wchar_t>(id, wsl::shared::string::GuidToStringFlags::None));
+            THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), !std::filesystem::create_directory(exportDir));
+            const auto vhdPath = exportDir / L"distro.vhdx";
+            auto cleanupDir = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(exportDir); });
+
+            const auto importArgs = mountOptions
+                ? std::format(L"--fs-type {} --fs-mount-options {}", fsType, mountOptions)
+                : std::format(L"--fs-type {}", fsType);
+            WithRootDistro(importArgs.c_str(), [&](const auto& sourceName) {
+                WslShutdown();
+                VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"--export {} \"{}\" --format vhd", sourceName, vhdPath.wstring())));
+            });
+
+            const auto inplaceName = L"rootfs-inplace-distro-" +
+                                     wsl::shared::string::GuidToString<wchar_t>(id, wsl::shared::string::GuidToStringFlags::None);
+            auto cleanupDistro = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+                if (const auto distroId = GetDistributionId(inplaceName.c_str()); distroId.has_value())
+                {
+                    wsl::windows::common::SvcComm service;
+                    service.UnregisterDistribution(&distroId.value());
+                }
+            });
+
+            // Reject unsupported filesystem types before registering the distribution.
+            LxsstuLaunchWslAndCaptureOutput(
+                std::format(L"--import-in-place {} \"{}\" --fs-type invalid", inplaceName, vhdPath.wstring()), -1);
+            VERIFY_IS_FALSE(GetDistributionId(inplaceName.c_str()).has_value());
+
+            const auto [out, err] = LxsstuLaunchWslAndCaptureOutput(
+                std::format(L"--import-in-place {} \"{}\" {}", inplaceName, vhdPath.wstring(), importArgs));
+            VERIFY_ARE_EQUAL(L"The operation completed successfully. \r\n", out);
+            VerifyRootMount(inplaceName, fsType, expectedOptions);
+        };
+
+        testInplace(L"ext4", L"discard,data=writeback", {L"data=writeback"});
+        testInplace(L"btrfs", L"compress=zstd,subvol=@,ssd", {L"compress=zstd", L"subvol=/@", L"ssd"});
+        testInplace(L"xfs", nullptr, {});
+    }
+
     WSL2_TEST_METHOD(ImportDistroWithFsMountOptions)
     {
         WithRootDistro(L"--fs-mount-options discard,data=writeback", [](const auto& name) {
@@ -2304,9 +2350,16 @@ Arguments for managing distributions in Windows Subsystem for Linux:
             --fs-mount-options <Options>
                 Specify additional mount options for the filesystem.
 
-    --import-in-place <Distro> <FileName>
+    --import-in-place <Distro> <FileName> [Options]
         Imports the specified VHD file as a new distribution.
-        This virtual hard disk must be formatted with the ext4 filesystem type.
+
+        Options:
+            --fs-type <FsType>
+                Specify the filesystem type to use for the distribution root.
+                Defaults to ext4.
+
+            --fs-mount-options <Options>
+                Specify additional mount options for the filesystem.
 
     --list, -l [Options]
         Lists distributions.
