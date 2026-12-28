@@ -2561,9 +2561,11 @@ try
         {
             continue;
         }
-        else if (wsl::shared::string::StartsWith(std::string_view{MountEntry.MountPoint}, VIRTIOFS_MOUNT_DIR))
+        else if (
+            wsl::shared::string::StartsWith(std::string_view{MountEntry.MountPoint}, VIRTIOFS_MOUNT_DIR) ||
+            QueryVirtiofsMountSource(MountEntry.Source, MountEntry.Root).empty())
         {
-            // Hidden aggregate mounts are inherited by the new namespace and must not be replaced by a child bind mount.
+            // Inherit hidden aggregate mounts and non-DrvFs shares, including WSLg shared memory.
             continue;
         }
 

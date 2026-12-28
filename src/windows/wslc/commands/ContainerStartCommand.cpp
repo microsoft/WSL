@@ -27,7 +27,7 @@ namespace wsl::windows::wslc {
 std::vector<Argument> ContainerStartCommand::GetArguments() const
 {
     return {
-        Argument::Create(ArgType::ContainerId, {.Required = true}),
+        Argument::Create(ArgType::ContainerId, {.Required = true, .Limit = Limit::Unlimited}),
         Argument::Create(ArgType::Attach),
         Argument::Create(ArgType::Interactive), // NYI
     };
@@ -43,8 +43,17 @@ std::wstring ContainerStartCommand::LongDescription() const
     return Localization::WSLCCLI_ContainerStartLongDesc();
 }
 
+void ContainerStartCommand::ValidateArgumentsInternal(ArgMap& execArgs) const
+{
+    if (execArgs.GetValue<ArgType::Attach>() && execArgs.Count(ArgType::ContainerId) > 1)
+    {
+        throw ArgumentException(
+            Localization::WSLCCLI_ContainerStartAttachMultipleError(), GetArgumentsForHelp({ArgType::Attach, ArgType::ContainerId}));
+    }
+}
+
 void ContainerStartCommand::ExecuteInternal(CLIExecutionContext& context) const
 {
-    context << ResolveSession << StartContainer;
+    context << ResolveSession << StartContainers;
 }
 } // namespace wsl::windows::wslc

@@ -18,6 +18,7 @@ Abstract:
 #include "WslCoreFilesystem.h"
 #include "LxssIpTables.h"
 #include "LxssUserSessionFactory.h"
+#include "ServiceBusyToken.h"
 #include "WSLCSessionManagerFactory.h"
 #include <ctime>
 
@@ -177,6 +178,9 @@ try
 
     wsl::windows::common::security::ApplyProcessMitigationPolicies();
 
+    // Set up tracking of busy status before COM activation can create any workloads.
+    wsl::windows::service::ServiceBusyToken::Initialize();
+
     // Initialize Winsock.
     WSADATA Data;
     THROW_IF_WIN32_ERROR(WSAStartup(MAKEWORD(2, 2), &Data));
@@ -262,6 +266,10 @@ void WslService::ServiceStopped()
     // There is a potential deadlock if CoUninitialize() is called before the LanguageChangeNotifyThread
     // isn't done initializing. Clearing the COM objects before calling CoUninitialize() works around the issue.
     winrt::clear_factory_cache();
+
+#ifndef WSL_OFFICIAL_BUILD
+    wsl::windows::service::ServiceBusyToken::SignalOnExitForTest();
+#endif
 
     // Tear down telemetry.
     WslTraceLoggingUninitialize();

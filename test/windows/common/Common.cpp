@@ -16,12 +16,14 @@ Abstract:
 
 #include "precomp.h"
 #include "Common.h"
+#include "InstallGuard.h"
 #include "LxssDynamicFunction.h"
 #include "WslCoreNetworkEndpointSettings.h"
 #include <tlhelp32.h>
 #include <werapi.h>
 #include <Dbghelp.h>
 #include <winsafer.h>
+#include <winhttp.h>
 
 using namespace WEX::Logging;
 using namespace WEX::Common;
@@ -678,12 +680,9 @@ void CaptureLiveDump()
     LogInfo("Dump size: %llu", std::filesystem::file_size(targetFile));
 
     // Try to compress the dump.
-    std::wstring command = L"Powershell.exe -NoProfile -ExecutionPolicy Bypass -Command \"Compress-Archive -Force -Path '" +
-                           targetFile + L"' -DestinationPath '" + targetFile + L".zip'\"";
+    std::wstring command = std::format(L"tar.exe -czf \"{}.tar.gz\" -C \"{}\\.\" livedump.dmp", targetFile, g_dumpFolder);
     if (LxsstuRunCommand(command.data()) != 0)
     {
-        // Note: powershell will fail to create the .zip if the dump is bigger than 2GB with:
-        // Exception calling "Write" with "3" argument(s): "Stream was too long."
         LogError("Failed to compress live dump");
     }
     else
@@ -1518,6 +1517,7 @@ std::wstring LxssGenerateTestConfig(TestConfigDefaults Default)
     };
 
     std::wstring newConfig =
+        L"[general]\ninstanceIdleTimeout=" + std::to_wstring(Default.instanceIdleTimeout.value_or(2 * 60 * 1000)) + L"\n" +
         L"[wsl2]\n"
         L"crashDumpFolder=" +
         EscapePath(Default.CrashDumpFolder.value_or(g_dumpFolder + L"\\linux-crashes")) + L"\nmaxCrashDumpCount=" +
@@ -2412,6 +2412,36 @@ Return Value:
     VERIFY_IS_TRUE(SetStdHandle(STD_ERROR_HANDLE, handles.second));
 }
 
+bool TryLoadWinhttpProxyMethods() noexcept
+{
+    constexpr auto winhttpModuleName = L"Winhttp.dll";
+    const wil::shared_hmodule winhttpModule{LoadLibraryEx(winhttpModuleName, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)};
+    if (!winhttpModule)
+    {
+        return false;
+    }
+
+    try
+    {
+        // attempt to find the functions for the Winhttp proxy APIs.
+        static LxssDynamicFunction<decltype(WinHttpRegisterProxyChangeNotification)> WinHttpRegisterProxyChangeNotification{
+            winhttpModule, "WinHttpRegisterProxyChangeNotification"};
+        static LxssDynamicFunction<decltype(WinHttpUnregisterProxyChangeNotification)> WinHttpUnregisterProxyChangeNotification{
+            winhttpModule, "WinHttpUnregisterProxyChangeNotification"};
+        static LxssDynamicFunction<decltype(WinHttpGetProxySettingsEx)> WinHttpGetProxySettingsEx{
+            winhttpModule, "WinHttpGetProxySettingsEx"};
+        static LxssDynamicFunction<decltype(WinHttpGetProxySettingsResultEx)> WinHttpGetProxySettingsResultEx{
+            winhttpModule, "WinHttpGetProxySettingsResultEx"};
+        static LxssDynamicFunction<decltype(WinHttpFreeProxySettingsEx)> WinHttpFreeProxySettingsEx{
+            winhttpModule, "WinHttpFreeProxySettingsEx"};
+    }
+    catch (...)
+    {
+        return false;
+    }
+    return true;
+}
+
 bool TryLoadDnsResolverMethods() noexcept
 {
     constexpr auto c_dnsModuleName = L"dnsapi.dll";
@@ -2502,6 +2532,21 @@ wil::unique_hkey OpenDistributionKey(LPCWSTR Name)
 bool WslShutdown()
 {
     return VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(WSL_SHUTDOWN_ARG));
+}
+
+void VerifyServiceBecomesIdle()
+{
+    VERIFY_NO_THROW([]() {
+        wil::unique_event event;
+        event.open(wsl::windows::common::install::c_serviceBusyEventName, SYNCHRONIZE | READ_CONTROL);
+        THROW_HR_IF(E_ACCESSDENIED, !wsl::windows::common::install::IsServiceBusyEventTrusted(event.get()));
+
+        wsl::shared::retry::RetryWithTimeout<void>(
+            [&]() { THROW_HR_IF(E_PENDING, event.wait(0)); },
+            std::chrono::milliseconds(100),
+            std::chrono::minutes(2),
+            []() { return wil::ResultFromCaughtException() == E_PENDING; });
+    }());
 }
 
 void TerminateDistribution(LPCWSTR DistributionName)
@@ -2629,6 +2674,37 @@ void ScopedEnvVariable::Clear()
     VERIFY_IS_TRUE(SetEnvironmentVariableW(m_name.c_str(), nullptr));
 }
 
+ScopedWindowsProxySettings::ScopedWindowsProxySettings()
+{
+    INTERNET_PER_CONN_OPTIONW options[]{
+        {INTERNET_PER_CONN_FLAGS_UI}, {INTERNET_PER_CONN_PROXY_SERVER}, {INTERNET_PER_CONN_PROXY_BYPASS}, {INTERNET_PER_CONN_AUTOCONFIG_URL}};
+
+    INTERNET_PER_CONN_OPTION_LISTW list{sizeof(list), nullptr, ARRAYSIZE(options), 0, options};
+    DWORD size = sizeof(list);
+
+    THROW_IF_WIN32_BOOL_FALSE(InternetQueryOptionW(nullptr, INTERNET_OPTION_PER_CONNECTION_OPTION, &list, &size));
+
+    m_flags = options[0].Value.dwValue;
+    m_proxy.reset(options[1].Value.pszValue);
+    m_bypasses.reset(options[2].Value.pszValue);
+    m_autoconfigUrl.reset(options[3].Value.pszValue);
+}
+
+ScopedWindowsProxySettings::~ScopedWindowsProxySettings()
+{
+    INTERNET_PER_CONN_OPTIONW options[]{
+        {INTERNET_PER_CONN_FLAGS, {.dwValue = m_flags}},
+        {INTERNET_PER_CONN_PROXY_SERVER, {.pszValue = static_cast<PWSTR>(m_proxy.get())}},
+        {INTERNET_PER_CONN_PROXY_BYPASS, {.pszValue = static_cast<PWSTR>(m_bypasses.get())}},
+        {INTERNET_PER_CONN_AUTOCONFIG_URL, {.pszValue = static_cast<PWSTR>(m_autoconfigUrl.get())}}};
+
+    INTERNET_PER_CONN_OPTION_LISTW list{sizeof(list), nullptr, ARRAYSIZE(options), 0, options};
+
+    LOG_IF_WIN32_BOOL_FALSE(InternetSetOptionW(nullptr, INTERNET_OPTION_PER_CONNECTION_OPTION, &list, sizeof(list)));
+    LOG_IF_WIN32_BOOL_FALSE(InternetSetOptionW(nullptr, INTERNET_OPTION_SETTINGS_CHANGED, nullptr, 0));
+    LOG_IF_WIN32_BOOL_FALSE(InternetSetOptionW(nullptr, INTERNET_OPTION_REFRESH, nullptr, 0));
+}
+
 UniqueWebServer::UniqueWebServer(LPCWSTR Endpoint, LPCWSTR Content, UINT StatusCode)
 {
     auto cmd = std::format(
@@ -2637,6 +2713,7 @@ $ErrorActionPreference = 'Stop'
 $server = New-Object System.Net.HttpListener
 $server.Prefixes.Add('{}')
 $server.Start()
+[Console]::WriteLine('HTTP Server ready')
 while ($true)
 {{
     $context = $server.GetContext()
@@ -2649,7 +2726,7 @@ while ($true)
         StatusCode,
         Content);
 
-    m_process = LxsstuStartProcess(cmd.data());
+    StartAndWaitForReady(cmd.data());
 }
 
 UniqueWebServer::UniqueWebServer(LPCWSTR Endpoint, const std::filesystem::path& File)
@@ -2660,10 +2737,10 @@ $ErrorActionPreference = 'Stop'
 $server = New-Object System.Net.HttpListener
 $server.Prefixes.Add('{}')
 $server.Start()
+[Console]::WriteLine('HTTP Server ready')
 while ($true)
 {{
     $context = $server.GetContext()
-    $context.Response.StatusCode
     $content = [System.IO.File]::ReadAllBytes('{}')
     $context.Response.ContentLength64 = $content.length
     $context.Response.ContentType = 'application/octet-stream'
@@ -2673,7 +2750,7 @@ while ($true)
         Endpoint,
         File.wstring());
 
-    m_process = LxsstuStartProcess(cmd.data());
+    StartAndWaitForReady(cmd.data());
 }
 
 UniqueWebServer::~UniqueWebServer()
@@ -2682,6 +2759,19 @@ UniqueWebServer::~UniqueWebServer()
     {
         LogError("TerminateProcess failed, %lu", GetLastError());
     }
+}
+
+void UniqueWebServer::StartAndWaitForReady(LPWSTR commandLine)
+{
+    auto [stdoutRead, stdoutWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+    THROW_IF_WIN32_BOOL_FALSE(SetHandleInformation(stdoutWrite.get(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT));
+    m_process = LxsstuStartProcess(commandLine, nullptr, stdoutWrite.get());
+    auto stopOnFailure = wil::scope_exit([this] { LOG_IF_WIN32_BOOL_FALSE(TerminateProcess(m_process.get(), 0)); });
+    stdoutWrite.reset();
+
+    PartialHandleRead output{stdoutRead.get()};
+    output.Expect("HTTP Server ready\r\n");
+    stopOnFailure.release();
 }
 
 DistroFileChange::DistroFileChange(LPCWSTR Path, bool exists, LPCWSTR DistributionName) :
@@ -3024,6 +3114,15 @@ void WaitForOutput(wsl::windows::common::io::HandleWrapper handle, std::string_v
     io.Run(timeout);
 }
 
+std::filesystem::path GetInstalledWslToolsPath()
+{
+    using namespace wsl::windows::common::wslutil;
+
+    const auto installPath = GetMsiPackagePath();
+    THROW_HR_IF_MSG(HRESULT_FROM_WIN32(ERROR_NOT_FOUND), !installPath, "WSL MSI package is not installed");
+    return std::filesystem::path{installPath.value()} / LXSS_TOOLS_DIRECTORY;
+}
+
 std::filesystem::path GetTestImagePath(std::string_view imageName)
 {
     std::filesystem::path result = std::filesystem::path{g_testDataPath};
@@ -3226,7 +3325,7 @@ std::wstring FormatErrorMessage(std::wstring_view message, std::wstring_view err
     return std::format(
         L"{}\r\nError code: {}\r\n"
         L"If this error was unexpected, please consider searching for existing issues or filing a new issue at "
-        L"https://github.com/microsoft/WSL/issues.\r\n",
+        L"https://github.com/microsoft/WSL/issues\r\n",
         message,
         errorCode);
 }

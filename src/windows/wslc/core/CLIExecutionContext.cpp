@@ -40,11 +40,6 @@ void CLIExecutionContext::ReportError(HRESULT result)
     Terminal.Error(L"{}\n", Localization::MessageErrorCode(message, wslutil::ErrorCodeToString(result)));
 }
 
-void CLIExecutionContext::ClearError()
-{
-    m_error.reset();
-}
-
 bool CLIExecutionContext::CollectUserWarning(const std::wstring& warning)
 {
     // The message already carries the "wsl: " prefix and trailing newline, so it is written verbatim.

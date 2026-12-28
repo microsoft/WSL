@@ -15,6 +15,7 @@ Abstract:
 #include "precomp.h"
 #include "WslCoreConfig.h"
 #include "helpers.hpp"
+#include "hcs.hpp"
 #include "Localization.h"
 #include "WslCoreFirewallSupport.h"
 #include "WslCoreNetworkingSupport.h"
@@ -22,11 +23,38 @@ Abstract:
 constexpr auto c_natGatewayAddress = L"NatGatewayIpAddress";
 constexpr auto c_natNetwork = L"NatNetwork";
 constexpr auto c_natIpAddress = L"NatIpAddress";
+constexpr auto c_natNetworkOwnerId = L"NatNetworkOwnerId";
+
+static std::wstring GetNatNetworkSettingsSubKey(const std::wstring& userSid)
+{
+    THROW_HR_IF(E_INVALIDARG, userSid.empty());
+    return std::format(L"{}\\{}", wsl::core::networking::c_natNetworkSettingsKey, userSid);
+}
+
+static GUID ReadSavedNatNetworkOwner(HKEY key)
+{
+    const auto savedOwner = wsl::windows::common::registry::ReadOptionalString(key, nullptr, c_natNetworkOwnerId);
+    if (!savedOwner)
+    {
+        return GUID_NULL;
+    }
+
+    try
+    {
+        THROW_HR_IF(E_INVALIDARG, savedOwner->empty());
+        GUID id{};
+        THROW_IF_FAILED(IIDFromString(savedOwner->c_str(), &id));
+        return id;
+    }
+    CATCH_LOG()
+
+    return GUID_NULL;
+}
 
 wsl::core::Config::Config(_In_opt_ LPCWSTR Path, _In_opt_ HANDLE UserToken)
 {
     ParseConfigFile(Path, UserToken);
-    Initialize(UserToken);
+    Initialize();
 }
 
 void wsl::core::Config::ParseConfigFile(_In_opt_ LPCWSTR ConfigFilePath, _In_opt_ HANDLE UserToken)
@@ -120,6 +148,7 @@ void wsl::core::Config::ParseConfigFile(_In_opt_ LPCWSTR ConfigFilePath, _In_opt
 
         // Experimental features.
         ConfigKey(ConfigSetting::Experimental::AutoMemoryReclaim, wsl::core::MemoryReclaimModes, MemoryReclaim),
+        ConfigKey(ConfigSetting::Experimental::MemoryPageSize, wsl::core::MemoryPageSizes, MemoryPageSize, &MemoryPageSizePresence),
         ConfigKey(ConfigSetting::Experimental::SparseVhd, EnableSparseVhd),
         ConfigKey(ConfigSetting::Experimental::BestEffortDnsParsing, BestEffortDnsParsing),
         ConfigKey(ConfigSetting::Experimental::DnsTunnelingIpAddress, std::move(parseDnsTunnelingIp)),
@@ -215,14 +244,21 @@ void wsl::core::Config::ParseConfigFile(_In_opt_ LPCWSTR ConfigFilePath, _In_opt
 void wsl::core::Config::SaveNetworkingSettings(_In_opt_ HANDLE UserToken) const
 try
 {
-    if (NetworkingMode != NetworkingMode::Nat)
+    if (NetworkingMode != NetworkingMode::Nat || UserToken == nullptr || NatNetworkUserSid.empty() || NatNetwork.empty())
     {
         return;
     }
 
-    const auto machineKey = wsl::windows::common::registry::OpenLxssMachineKey(KEY_SET_VALUE);
-    wsl::windows::common::registry::WriteString(machineKey.get(), nullptr, c_natGatewayAddress, NatGateway.c_str());
-    wsl::windows::common::registry::WriteString(machineKey.get(), nullptr, c_natNetwork, NatNetwork.c_str());
+    const auto machineKey = wsl::windows::common::registry::OpenLxssMachineKey(KEY_READ | KEY_WRITE);
+    const auto settingsKey = wsl::windows::common::registry::CreateKey(
+        machineKey.get(), GetNatNetworkSettingsSubKey(NatNetworkUserSid).c_str(), KEY_READ | KEY_WRITE);
+    const auto result = RegDeleteValueW(settingsKey.get(), c_natNetworkOwnerId);
+    THROW_IF_WIN32_ERROR(result == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : result);
+
+    wsl::windows::common::registry::WriteString(settingsKey.get(), nullptr, c_natNetwork, NatNetwork.c_str());
+    wsl::windows::common::registry::WriteString(settingsKey.get(), nullptr, c_natGatewayAddress, NatGateway.c_str());
+    const auto ownerString = wsl::shared::string::GuidToString<wchar_t>(NatNetworkId);
+    wsl::windows::common::registry::WriteString(settingsKey.get(), nullptr, c_natNetworkOwnerId, ownerString.c_str());
 
     auto runAsUser = wil::impersonate_token(UserToken);
     const auto userKey = wsl::windows::common::registry::OpenLxssUserKey();
@@ -290,7 +326,7 @@ unsigned long wsl::core::Config::WriteConfigFile(_In_ LPCWSTR ConfigFilePath, _I
         _setting = _value; \
     }
 
-void wsl::core::Config::Initialize(_In_opt_ HANDLE UserToken)
+void wsl::core::Config::Initialize()
 {
     // Determine the maximum number of processors that can be added to the VM.
     // If the user did not supply a processor count, use the maximum.
@@ -391,7 +427,7 @@ void wsl::core::Config::Initialize(_In_opt_ HANDLE UserToken)
         NetworkingMode = defaultNetworkingMode;
     }
 
-    // Mirrored mode has Hyper-V Firewall always on - we ignore the local setting regardless in this case.
+    // Enforce firewall requirements for the effective networking mode after applying policy.
     if (NetworkingMode == wsl::core::NetworkingMode::Mirrored)
     {
         FirewallConfig.Enable();
@@ -457,6 +493,17 @@ void wsl::core::Config::Initialize(_In_opt_ HANDLE UserToken)
         EnableVirtio9p = false;
     }
 
+    // Small backing pages are only used on builds with the fix for the VID deadlock on partition teardown.
+    if (MemoryPageSize == MemoryPageSize::Small && !wsl::windows::common::hcs::IsSmallPageMemorySupported())
+    {
+        if (MemoryPageSizePresence == ConfigKeyPresence::Present)
+        {
+            EMIT_USER_WARNING(wsl::shared::Localization::MessageMemoryPageSizeSmallNotSupported());
+        }
+
+        MemoryPageSize = MemoryPageSize::Medium;
+    }
+
     // Compute a default swiotlb config only when a virtio device that requires bounce buffers is present.
     // N.B. Must run after policy overrides so networking/fs modes reflect final values.
     if (SwiotlbSizeBytes == 0 && (EnableVirtioFs || EnableVirtio9p || (NetworkingMode == NetworkingMode::Consomme)))
@@ -483,23 +530,85 @@ void wsl::core::Config::Initialize(_In_opt_ HANDLE UserToken)
         VALIDATE_CONFIG_OPTION((NetworkingMode != NetworkingMode::Mirrored), IgnoredPorts, std::set<uint16_t>{});
         VALIDATE_CONFIG_OPTION((NetworkingMode != NetworkingMode::Mirrored), EnableHostAddressLoopback, false);
     }
+}
 
-    // Load NAT configuration from the registry.
-    // N.B. This must be done after all networking mode adjustments (e.g. Consomme -> NAT fallback).
-    if (NetworkingMode == wsl::core::NetworkingMode::Nat)
+void wsl::core::Config::ClearNatAddressSettings() noexcept
+{
+    NatNetwork.clear();
+    NatGateway.clear();
+    NatIpAddress.clear();
+}
+
+void wsl::core::Config::LoadSavedNatSettings(_In_ HANDLE UserToken, bool loadSavedNatIpAddress, bool useDefaultNetworkId)
+{
+    ClearNatAddressSettings();
+
+    try
     {
-        try
+        const auto machineKey = wsl::windows::common::registry::OpenLxssMachineKey(KEY_READ);
+        auto [settingsKey, openResult] = wsl::windows::common::registry::OpenKeyNoThrow(
+            machineKey.get(), GetNatNetworkSettingsSubKey(NatNetworkUserSid).c_str(), KEY_QUERY_VALUE);
+        const bool missingSavedSettings =
+            openResult == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || openResult == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+        const bool loadDefaultNatSettings = missingSavedSettings && useDefaultNetworkId;
+        std::optional<std::wstring> savedGateway;
+        std::optional<std::wstring> savedNetwork;
+        if (loadDefaultNatSettings)
         {
-            const auto machineKey = wsl::windows::common::registry::OpenLxssMachineKey();
-            NatGateway = wsl::windows::common::registry::ReadString(machineKey.get(), nullptr, c_natGatewayAddress, L"");
-            NatNetwork = wsl::windows::common::registry::ReadString(machineKey.get(), nullptr, c_natNetwork, L"");
-
-            auto runAsUser = wil::impersonate_token(UserToken);
-            const auto userKey = wsl::windows::common::registry::OpenLxssUserKey();
-            NatIpAddress = wsl::windows::common::registry::ReadString(userKey.get(), nullptr, c_natIpAddress, L"");
+            // Stock WSL stores the NAT range and gateway directly under the LXSS machine key.
+            savedGateway = wsl::windows::common::registry::ReadOptionalString(machineKey.get(), nullptr, c_natGatewayAddress);
+            savedNetwork = wsl::windows::common::registry::ReadOptionalString(machineKey.get(), nullptr, c_natNetwork);
         }
-        CATCH_LOG()
+        else if (!missingSavedSettings)
+        {
+            THROW_IF_FAILED(openResult);
+            const auto savedNetworkId = ReadSavedNatNetworkOwner(settingsKey.get());
+            if (IsEqualGUID(savedNetworkId, NatNetworkId))
+            {
+                savedGateway = wsl::windows::common::registry::ReadOptionalString(settingsKey.get(), nullptr, c_natGatewayAddress);
+                savedNetwork = wsl::windows::common::registry::ReadOptionalString(settingsKey.get(), nullptr, c_natNetwork);
+            }
+            else
+            {
+                WSL_LOG(
+                    "SavedNatAddressSettingsDiscardedForNetworkIdMismatch",
+                    TraceLoggingGuid(savedNetworkId, "savedNetworkId"),
+                    TraceLoggingGuid(NatNetworkId, "selectedNetworkId"));
+            }
+        }
+
+        const bool validSavedConfiguration = wsl::core::networking::ValidateIpv4NatConfiguration(savedNetwork, savedGateway);
+        if (validSavedConfiguration)
+        {
+            NatGateway = *savedGateway;
+            NatNetwork = *savedNetwork;
+        }
+        else if (savedNetwork || savedGateway)
+        {
+            EMIT_USER_WARNING(
+                wsl::shared::Localization::MessageInvalidSavedNatSettings(savedNetwork.value_or(L""), savedGateway.value_or(L"")));
+        }
+
+        if (loadSavedNatIpAddress && validSavedConfiguration)
+        {
+            std::wstring savedIpAddress;
+            {
+                auto runAsUser = wil::impersonate_token(UserToken);
+                const auto userKey = wsl::windows::common::registry::OpenLxssUserKey();
+                savedIpAddress = wsl::windows::common::registry::ReadString(userKey.get(), nullptr, c_natIpAddress, L"");
+            }
+
+            if (!savedIpAddress.empty() && !wsl::core::networking::ValidateIpv4NatIpAddress(NatNetwork, NatGateway, savedIpAddress))
+            {
+                EMIT_USER_WARNING(wsl::shared::Localization::MessageInvalidSavedNatIpAddress(savedIpAddress, NatNetwork));
+            }
+            else
+            {
+                NatIpAddress = std::move(savedIpAddress);
+            }
+        }
     }
+    CATCH_LOG()
 }
 
 void wsl::core::FirewallConfiguration::Enable() noexcept

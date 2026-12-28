@@ -214,6 +214,11 @@ private:
 std::wstring StripTrailingSeparators(const std::filesystem::path& Path);
 
 /// <summary>
+/// Runs the System32 tar.exe with Arguments and the given standard handles, and returns its exit code.
+/// </summary>
+DWORD RunTar(std::wstring_view Arguments, HANDLE Stdin, HANDLE Stdout);
+
+/// <summary>
 /// Extracts the tar stream written by WriteArchive into Destination through a staging directory. A set
 /// RebaseName renames a single archive root, or gathers several roots under a directory of that name; an
 /// empty name merges entries under their own names. Entries under an archive symlink are rejected, and

@@ -144,8 +144,8 @@
     <value>Podsystem Windows dla systemu Linux umożliwia deweloperom uruchamianie środowiska GNU/Linux — a w tym większości narzędzi wiersza polecenia, narzędzi i aplikacji — bezpośrednio w systemie Windows, bez modyfikacji, bez obciążenia tradycyjnej maszyny wirtualnej lub konfiguracji uruchomienia jednego z kilku systemów operacyjnych.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Nie można odłączyć dysku: {}. Aby uzyskać więcej szczegółów, uruchom polecenie "dmesg" wewnątrz podsystemu WSL2.
-Aby wymusić zatrzymanie i odłączenie dysku w podsystemie WSL2, uruchom polecenie "wsl.exe {}".</value>
+    <value>Nie można odłączyć dysku: błąd systemu Linux {}. Aby uzyskać więcej informacji, uruchom polecenie "dmesg" w podsystemie WSL2.
+Aby wymusić zatrzymanie i odłączenie dysku przez podsystem WSL2, uruchom polecenie "wsl.exe {}".</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,7 +171,7 @@ Aby odinstalować i odłączyć dysk, uruchom polecenie „wsl.exe {} {}”.</va
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Dysk został dołączony, ale nie można go zainstalować: {}.
+    <value>Dysk został podłączony, ale nie udało się go zamontować: błąd systemu Linux {}.
 Aby uzyskać więcej szczegółów, uruchom polecenie „dmesg” w podsystemie WSL2.
 Aby odłączyć dysk, uruchom polecenie „wsl.exe {} {}”.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
@@ -710,6 +710,12 @@ Argumenty:
   <data name="MessageCheckingForUpdates" xml:space="preserve">
     <value>Sprawdzanie dostępności aktualizacji.</value>
   </data>
+  <data name="MessageGitHubRateLimited" xml:space="preserve">
+    <value>Osiągnięto limit szybkości interfejsu API usługi GitHub. Spróbuj ponownie później.</value>
+  </data>
+  <data name="MessageGitHubRateLimitedFallback" xml:space="preserve">
+    <value>Osiągnięto limit szybkości interfejsu API usługi GitHub. Sprawdzanie aktualizacji za pomocą usługi Windows Update.</value>
+  </data>
   <data name="MessageDistroOnlyAvailableFromStore" xml:space="preserve">
     <value>Ta dystrybucja jest dostępna tylko w sklepie Microsoft Store.</value>
   </data>
@@ -907,6 +913,14 @@ Więcej informacji na temat Admin Protection można znaleźć na stronie https:/
     <value>Nie można utworzyć sieci wirtualnej z zakresem adresów: „{}”. Utworzono nową sieć z zakresem: „{}”, {}</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>Zapisane ustawienia sieci NAT WSL (zakres: '{}', brama: '{}') są nieprawidłowe. WSL spróbuje wybrać nowy zakres sieci.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Zapisany adres IP NAT WSL '{}' jest nieprawidłowy dla zapisanego zakresu sieci '{}'. WSL spróbuje przypisać nowy adres.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">
     <value>Sieć NAT podsystemu WSL ({}) koliduje z domyślną siecią platformy Docker</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -958,7 +972,7 @@ Powrót do sieci NAT.</value>
     <comment>"proxy" refers to a network proxy server. Use the standard networking term in your locale.</comment>
   </data>
   <data name="MessageProxyLocalhostSettingsDropped" xml:space="preserve">
-    <value>Wykryto konfigurację serwera proxy hosta lokalnego, ale nie została ona zdublowana w podsystemie WSL. Podsystem WSL w trybie NAT nie obsługuje serwerów proxy hosta lokalnego.</value>
+    <value>Wykryto konfigurację serwera proxy hosta lokalnego, ale nie została ona zdublowana w podsystemie WSL. Ten adres serwera proxy nie jest obsługiwany przez bieżącą konfigurację sieci.</value>
     <comment>"proxy" refers to a network proxy server. Use the standard networking term in your locale.</comment>
   </data>
   <data name="MessageProxyV6SettingsDropped" xml:space="preserve">
@@ -1173,6 +1187,10 @@ Próba pobrania z sieci Web...</value>
   <data name="MessageConfigVirtio9pDisabled" xml:space="preserve">
     <value>wsl2.virtio9p jest wyłączony, przełączenie na 9p z transportem vsock.</value>
   </data>
+  <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
+    <value>experimental.memoryPageSize=small nie jest obsługiwany w tej wersji systemu Windows. powrót do medium.</value>
+    <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
+  </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
     <value>Sieć Consomme nie jest obsługiwana, gdy wsl2.virtio jest wyłączony; powrót do trybu networkingMode {}.</value>
     <comment>{Locked="wsl2.virtio"}{Locked="Consomme"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1198,7 +1216,7 @@ Ten monit przekroczy limit czasu w ciągu 60 sekund.</value>
   <data name="MessageErrorCode" xml:space="preserve">
     <value>{}
 Kod błędu: {}
-Jeśli ten błąd był nieoczekiwany, rozważ wyszukanie istniejących problemów lub zgłoszenie nowego problemu w https://github.com/microsoft/WSL/issues.</value>
+Jeśli ten błąd był nieoczekiwany, rozważ wyszukanie istniejących problemów lub zgłoszenie nowego problemu w https://github.com/microsoft/WSL/issues</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated{Locked="https://github.com/microsoft/WSL/issues"}</comment>
   </data>
   <data name="MessageInvalidJson" xml:space="preserve">
@@ -1269,6 +1287,10 @@ Zobacz instrukcje odzyskiwania: https://aka.ms/wsldiskmountrecovery</value>
   </data>
   <data name="Settings_AutoMemoryReclaim.Header" xml:space="preserve">
     <value>Automatyczne odzyskiwanie pamięci</value>
+  </data>
+  <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
+    <value>Wybierz rozmiar strony zapasowej hosta maszyny wirtualnej. Domyślna wartość small zachowuje istniejące zachowanie pamięci. Ustawienie experimental.memoryPageSize na wartość medium używa 2 MiB stron zapasowych i może zwiększyć wydajność kosztem zwiększonego użycia pamięci hosta i opóźnienia alokacji. Wartość large jest zarezerwowana dla przyszłej pomocy technicznej i nie jest obecnie akceptowana.</value>
+    <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
     <value>Automatycznie zwalnia pamięć buforowaną po wykryciu bezczynnego użycia procesora. Ustaw od stopniowego do wolnego zwalniania i dropcache na potrzeby natychmiastowego zwolnienia pamięci podręcznej.</value>
@@ -2074,23 +2096,23 @@ Możesz również uzyskać dostęp do większej liczby opcji zdalnych programu V
     <value>Zapobiegaj automatycznemu wyłączaniu uruchomionych dystrybucji oraz maszyny wirtualnej WSL, na której są one uruchomione, po okresie bezczynności.</value>
   </data>
   <data name="Settings_KeepWslVmAlwaysOn.Header" xml:space="preserve">
-    <value>Keep WSL distro VM always on</value>
+    <value>Utrzymuj maszynę wirtualną dystrybucji WSL zawsze włączoną</value>
   </data>
   <data name="Settings_KeepWslVmAlwaysOn.Description" xml:space="preserve">
-    <value>Your WSL distro VM won't shut down when idle, so new shells start instantly. Uses more memory while WSL is running. This will take effect in your next WSL session.</value>
+    <value>Maszyna wirtualna dystrybucji WSL nie zostanie zamknięte w stanie bezczynnym, więc nowe powłoki uruchamiają się natychmiast. Zużywa więcej pamięci podczas działania WSL. Zacznie to obowiązywać podczas następnej sesji WSL.</value>
   </data>
   <data name="Settings_KeepWslVmAlwaysOnToggleSwitch.AutomationProperties.Name" xml:space="preserve">
-    <value>Keep WSL distro VM always on</value>
+    <value>Utrzymuj maszynę wirtualną dystrybucji WSL zawsze włączoną</value>
   </data>
   <data name="Settings_KeepWslVmAlwaysOnError.Title" xml:space="preserve">
-    <value>Couldn't change the keep-running setting</value>
+    <value>Nie można zmienić ustawienia ciągłego działania</value>
   </data>
   <data name="Settings_KeepWslVmAlwaysOnError.Message" xml:space="preserve">
     <value>Upewnij się, że .wslconfig nie jest tylko do odczytu, a następnie spróbuj ponownie.</value>
     <comment>{Locked=".wslconfig"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="Settings_KeepWslVmAlwaysOnOOBEFooter.Text" xml:space="preserve">
-    <value>You can change this anytime in WSL Settings under Optional Features.</value>
+    <value>Możesz to zmienić w dowolnym momencie w ustawieniach WSL w sekcji Funkcje opcjonalne.</value>
   </data>
   <data name="Settings_VMIdleTimeoutResetButton.Content" xml:space="preserve">
     <value>Limit czasu resetowania</value>
@@ -2266,6 +2288,9 @@ Użycie:
   </data>
   <data name="MessageWslcContainerModeNoPorts" xml:space="preserve">
     <value>Mapowania portów nie są obsługiwane w trybie sieci kontenerów; porty są własnością kontenera docelowego.</value>
+  </data>
+  <data name="MessageWslcNetworkingDisabledNoPorts" xml:space="preserve">
+    <value>Mapowania portów nie są obsługiwane, gdy sieć kontenerów jest wyłączona. Włącz sieć lub usuń mapowania portów.</value>
   </data>
   <data name="MessageWslcContainerModeRequiresTarget" xml:space="preserve">
     <value>Nazwa kontenera docelowego jest wymagana dla trybu sieci kontenerów.</value>
@@ -2450,10 +2475,6 @@ Użycie:
   </data>
   <data name="WSLCCLI_CommandHasNoForwardArgumentsError" xml:space="preserve">
      <value>Napotkano nieprawidłowy dodatkowy argument: „{}”</value>
-     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_ValueMustBeLastInAliasChainError" xml:space="preserve">
-     <value>Aliasy opcji z wartością muszą znajdować się na końcu łańcucha aliasów: „{}”</value>
      <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_CopyrightHeader" xml:space="preserve">
@@ -2851,10 +2872,13 @@ Przykład: tar -cf - files | wslc container cp - CONTAINER:/path</value>
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>Uruchom kontener.</value>
+    <value>Uruchom co najmniej jeden zatrzymany kontener.</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>Uruchamia kontener.</value>
+    <value>Uruchom co najmniej jeden zatrzymany kontener.</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>Nie można dołączyć wielu kontenerów jednocześnie.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>Wyświetl statystyki użycia zasobów kontenera.</value>
@@ -3427,6 +3451,9 @@ Przy pierwszym uruchomieniu tworzy plik ze wszystkimi ustawieniami ujętymi w ko
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Plik lub - aby czytać ze standardowego wejścia (stdin)</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Uruchom proces init wewnątrz kontenera, który przekazuje sygnały i czyści procesy potomne</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Udostępnia ścieżkę do pliku archiwum tar zawierającego obraz</value>
   </data>
@@ -3716,10 +3743,6 @@ Przy pierwszym uruchomieniu tworzy plik ze wszystkimi ustawieniami ujętymi w ko
   <data name="WSLCCLI_InvalidRestartPolicyError" xml:space="preserve">
     <value>Nieprawidłowa wartość {} „{}”. Oczekiwano no, always, on-failure[:max-retries] lub unless-stopped.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_UnsupportedRestartPolicyError" xml:space="preserve">
-    <value>Zasady ponownego uruchamiania „{}” nie są obsługiwane. Obsługiwane wartości to: no i always.</value>
-    <comment>{Locked="no"}{Locked="always"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_InvalidProgressTypeError" xml:space="preserve">
     <value>Nieprawidłowa wartość {}: {} nie jest rozpoznawanym typem postępu. Obsługiwane typy postępu to: {}.</value>
@@ -4178,6 +4201,14 @@ Przy pierwszym uruchomieniu tworzy plik ze wszystkimi ustawieniami ujętymi w ko
     <value>Nie można przywrócić sygnatury czasowej dla kontenera „{}”</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="MessageWslcContainerStateLoadFailed" xml:space="preserve">
+    <value>Nie można załadować utrwalonego stanu kontenera "{}". Zmiany jego stanu nie zostaną zapisane.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageWslcContainerStateSaveFailed" xml:space="preserve">
+    <value>Nie można zapisać utrwalonego stanu kontenera '{}'</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageWslcImportProgressParseFailed" xml:space="preserve">
     <value>Nie można przeanalizować postępu importu obrazu</value>
     <comment>"Image" means a container image, as in Docker, not a picture or photo.</comment>
@@ -4213,16 +4244,16 @@ Przy pierwszym uruchomieniu tworzy plik ze wszystkimi ustawieniami ujętymi w ko
     <value>Nie można zainstalować zaufanych certyfikatów głównych hosta na maszynie wirtualnej: {}</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
-  <data name="MessageWslcLocalhostWriteFailed" xml:space="preserve">
-    <value>WSLC could not write '{}' to initialize local hostname resolution (guest error {}).</value>
+  <data name="MessageWslcGuestFileWriteFailed" xml:space="preserve">
+    <value>Składnik WSLC nie mógł zapisać elementu „{}” w systemie gościa (błąd systemu gościa: {}).</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslcDockerStartupTimedOut" xml:space="preserve">
-    <value>WSLC started the guest VM, but Docker Engine did not become ready within {} milliseconds. Collect WSL diagnostic logs to investigate the startup failure.</value>
+    <value>WSLC uruchomił gościnną maszynę wirtualną, ale aparat platformy Docker nie uzyskał gotowości w ciągu {} ms. Zbierz dzienniki diagnostyczne WSL, aby zbadać błąd uruchamiania.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslcDockerExitedBeforeReady" xml:space="preserve">
-    <value>Docker Engine exited with code {} before becoming ready in the WSLC guest VM. Collect WSL diagnostic logs to investigate the startup failure.</value>
+    <value>Aparat platformy Docker zakończył działanie z kodem {}, zanim uzyskał gotowość w gościnnej maszynie wirtualnej WSLC. Zbierz dzienniki diagnostyczne WSL, aby zbadać błąd uruchamiania.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
 </root>

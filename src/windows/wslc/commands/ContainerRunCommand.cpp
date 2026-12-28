@@ -52,6 +52,7 @@ std::vector<Argument> ContainerRunCommand::GetArguments() const
         Argument::Create(ArgType::HealthStartPeriod),
         Argument::Create(ArgType::HealthTimeout),
         Argument::Create(ArgType::Hostname),
+        Argument::Create(ArgType::Init),
         Argument::Create(ArgType::Interactive),
         Argument::Create(ArgType::IpAddress),
         Argument::Create(ArgType::Label, {.Limit = Limit::Unlimited}),
@@ -95,7 +96,8 @@ std::wstring ContainerRunCommand::LongDescription() const
 
 void ContainerRunCommand::ValidateArgumentsInternal(ArgMap& execArgs) const
 {
-    if (execArgs.GetValue<ArgType::Remove>() && execArgs.Contains(ArgType::Restart) && execArgs.GetValue<ArgType::Restart>() != WSLCContainerRestartPolicyNo)
+    if (execArgs.GetValue<ArgType::Remove>() && execArgs.Contains(ArgType::Restart) &&
+        execArgs.GetValue<ArgType::Restart>().Policy != WSLCContainerRestartPolicyNo)
     {
         throw ArgumentException(
             Localization::WSLCCLI_ConflictingOptionsError(L"--restart", L"--rm"), GetArgumentsForHelp({ArgType::Restart, ArgType::Remove}));

@@ -1,6 +1,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <net/if.h>
 #include <vector>
@@ -52,6 +53,8 @@ public:
     void SetDown();
 
     int Index() const;
+
+    std::optional<uint32_t> GetMaxMtu() const;
 
     void SetMtu(int mtu);
 

@@ -1170,6 +1170,16 @@ std::wstring wsl::windows::common::filesystem::StripTrailingSeparators(const std
     return text;
 }
 
+DWORD wsl::windows::common::filesystem::RunTar(std::wstring_view Arguments, HANDLE Stdin, HANDLE Stdout)
+{
+    const auto tarPath = std::filesystem::path{wil::GetSystemDirectoryW().get()} / L"tar.exe";
+    auto commandLine = std::format(L"\"{}\" {}", tarPath.native(), Arguments);
+
+    wsl::windows::common::SubProcess process(tarPath.c_str(), commandLine.c_str());
+    process.SetStdHandles(Stdin, Stdout, nullptr);
+    return process.Run();
+}
+
 namespace {
 
 // ustar entries are a 512 byte header followed by content padded to the block size.
@@ -1517,10 +1527,7 @@ ArchiveEntries ExtractTarStream(const std::filesystem::path& Root, const std::fu
     auto entries = ValidateArchiveEntries(archive.Handle.get());
     rewind();
 
-    auto tarCmd = std::format(L"tar.exe -xf - -C \"{}\"", targetDir);
-    wsl::windows::common::SubProcess process(nullptr, tarCmd.c_str());
-    process.SetStdHandles(archive.Handle.get(), nullptr, nullptr);
-    const auto exitCode = process.Run();
+    const auto exitCode = wsl::windows::common::filesystem::RunTar(std::format(L"-xf - -C \"{}\"", targetDir), archive.Handle.get(), nullptr);
     THROW_HR_IF_MSG(E_FAIL, exitCode != 0, "tar.exe exited with code %u", exitCode);
     return entries;
 }

@@ -79,6 +79,7 @@ static wsl::windows::common::RunningWSLCContainer CreateInternal(Terminal& termi
     auto containerFlags = WSLCContainerFlagsNone;
     WI_SetFlagIf(containerFlags, WSLCContainerFlagsRm, options.Remove);
     WI_SetFlagIf(containerFlags, WSLCContainerFlagsPublishAll, options.PublishAll);
+    WI_SetFlagIf(containerFlags, WSLCContainerFlagsInit, options.Init);
     WI_SetFlagIf(containerFlags, WSLCContainerFlagsGpu, options.Gpu);
 
     std::string networkMode = options.Networks.empty() ? std::string("bridge") : options.Networks.front().Name;
@@ -186,7 +187,7 @@ static wsl::windows::common::RunningWSLCContainer CreateInternal(Terminal& termi
         containerLauncher.SetStopTimeout(options.StopTimeout.value());
     }
 
-    containerLauncher.SetRestartPolicy(options.Restart);
+    containerLauncher.SetRestartPolicy(options.Restart.Policy, options.Restart.MaximumRetryCount);
 
     if (options.ShmSize.has_value())
     {
@@ -786,10 +787,11 @@ int ContainerService::Exec(Terminal& terminal, Session& session, const std::stri
     THROW_IF_FAILED(session.Get()->OpenContainer(id.c_str(), &container));
 
     auto execFlags = WSLCProcessFlagsNone;
-    WI_SetFlagIf(execFlags, WSLCProcessFlagsStdin, options.Interactive);
+    WI_SetFlagIf(execFlags, WSLCProcessFlagsStdin, options.Interactive && !options.Detach);
     WI_SetFlagIf(execFlags, WSLCProcessFlagsTty, options.TTY);
 
     auto processLauncher = wsl::windows::common::WSLCProcessLauncher({}, options.Arguments, options.EnvironmentVariables, execFlags);
+    processLauncher.SetDetach(options.Detach);
 
     wsl::windows::common::ConsoleState console;
     if (options.TTY)
@@ -808,7 +810,13 @@ int ContainerService::Exec(Terminal& terminal, Session& session, const std::stri
         processLauncher.SetWorkingDirectory(std::move(options.WorkingDirectory));
     }
 
-    return ConsoleService::AttachToCurrentConsole(terminal, console, processLauncher.Launch(*container));
+    auto process = processLauncher.Launch(*container);
+    if (options.Detach)
+    {
+        return 0;
+    }
+
+    return ConsoleService::AttachToCurrentConsole(terminal, console, std::move(process));
 }
 
 InspectContainer ContainerService::Inspect(Session& session, const std::string& id, bool size)
@@ -963,10 +971,8 @@ void ContainerService::CopyLocalPathToContainer(
     TempFile tarFile(GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS, TempFileFlags::DeleteOnClose | TempFileFlags::InheritHandle);
 
     // Run tar.exe writing to stdout, redirected to our temp file handle.
-    auto tarCmd = std::format(L"tar.exe -c{}f - -C \"{}\" \"{}\"", dereference ? L"h" : L"", parentDir, fileName);
-    SubProcess process(nullptr, tarCmd.c_str());
-    process.SetStdHandles(nullptr, tarFile.Handle.get(), nullptr);
-    auto exitCode = process.Run();
+    auto exitCode = wsl::windows::common::filesystem::RunTar(
+        std::format(L"-c{}f - -C \"{}\" \"{}\"", dereference ? L"h" : L"", parentDir, fileName), nullptr, tarFile.Handle.get());
     THROW_HR_IF_MSG(E_FAIL, exitCode != 0, "tar.exe exited with code %u", exitCode);
 
     // Rewind and get size for upload

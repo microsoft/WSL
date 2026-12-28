@@ -418,37 +418,6 @@ int ImportDistributionInplace(_In_ std::wstring_view commandLine)
     return 0;
 }
 
-int LaunchElevated(_In_ LPCWSTR commandLine)
-{
-    wsl::windows::common::wslutil::PrintMessage(
-        wsl::windows::common::wslutil::GetSystemErrorString(HRESULT_FROM_WIN32(ERROR_ELEVATION_REQUIRED)));
-
-    // Add the attach parent process argument to the command line and shell execute an elevated version of wsl.exe.
-    std::wstring arguments;
-    arguments += WSL_PARENT_CONSOLE_ARG L" ";
-    arguments += std::to_wstring(GetCurrentProcessId());
-    arguments += L" ";
-    arguments += commandLine;
-
-    const auto path = wil::GetModuleFileNameW<std::wstring>(wil::GetModuleInstanceHandle());
-    SHELLEXECUTEINFOW execInfo{};
-    execInfo.cbSize = sizeof(execInfo);
-    execInfo.fMask = (SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NO_CONSOLE | SEE_MASK_FLAG_NO_UI);
-    execInfo.lpFile = path.c_str();
-    execInfo.lpVerb = L"runas";
-    execInfo.nShow = SW_HIDE;
-    execInfo.lpParameters = arguments.c_str();
-    THROW_IF_WIN32_BOOL_FALSE(ShellExecuteExW(&execInfo));
-    const wil::unique_handle process{execInfo.hProcess};
-
-    // Get the process exit code.
-    WI_VERIFY(WaitForSingleObject(process.get(), INFINITE) == WAIT_OBJECT_0);
-
-    DWORD exitCode;
-    THROW_IF_WIN32_BOOL_FALSE(GetExitCodeProcess(process.get(), &exitCode));
-    return static_cast<int>(exitCode);
-}
-
 int Install(_In_ std::wstring_view commandLine)
 {
 
@@ -644,7 +613,7 @@ bool InstallPrerequisites(_In_ bool installWslOptionalComponent)
         const auto elevatedCommand = std::format(
             L"{} {} {}", WSL_INSTALL_ARG, WSL_INSTALL_ARG_NO_DISTRIBUTION_OPTION, installWslOptionalComponent ? WSL_INSTALL_ARG_ENABLE_WSL1_LONG : L"");
 
-        const auto exitCode = LaunchElevated(elevatedCommand.c_str());
+        const auto exitCode = wsl::windows::common::wslutil::LaunchElevated(elevatedCommand.c_str());
         if (exitCode != 0)
         {
             THROW_HR_WITH_USER_ERROR(
@@ -721,8 +690,7 @@ int ListDistributionsHelper(_In_ ListOptions options)
 {
     // Handle invalid options.
     THROW_HR_IF(
-        WSL_E_INVALID_USAGE,
-        ((options.quiet && options.verbose) || (options.all && options.running)) || ((options.verbose || options.all) && options.online));
+        WSL_E_INVALID_USAGE, (options.quiet && options.verbose) || (options.all && options.running) || (options.verbose && options.online));
 
     // Query all registered distributions and sort the list so the default
     // (if present) is first.
@@ -859,7 +827,7 @@ int ListDistributionsHelper(_In_ ListOptions options)
                     {
                         if (!options.all && i > 3)
                         {
-                            break; // Only show 3 entries per distro unless --all is passed.
+                            break; // Only show 4 entries per distro unless --all is passed.
                         }
 
                         appendIfNotPresent(versions[i].Name, versions[i].FriendlyName);
@@ -1039,8 +1007,7 @@ int Mount(_In_ std::wstring_view commandLine)
 
         if (mountResult.Result != 0)
         {
-            wsl::windows::common::wslutil::PrintMessage(
-                Localization::MessageDiskMountFailed(strerror(-mountResult.Result), WSL_UNMOUNT_ARG, disk), stdout);
+            wsl::windows::common::wslutil::PrintMessage(Localization::MessageDiskMountFailed(-mountResult.Result, WSL_UNMOUNT_ARG, disk), stdout);
             return 1;
         }
         else
@@ -1255,7 +1222,7 @@ int Unmount(_In_ const std::wstring& arg)
 
     if (value.first != 0)
     {
-        wsl::windows::common::wslutil::PrintMessage(Localization::MessageDetachFailed(strerror(-value.first), WSL_SHUTDOWN_ARG), stdout);
+        wsl::windows::common::wslutil::PrintMessage(Localization::MessageDetachFailed(-value.first, WSL_SHUTDOWN_ARG), stdout);
         return -1;
     }
 
@@ -1279,8 +1246,12 @@ int UpdatePackage(std::wstring_view commandLine)
     ExecutionContext context(wsl::windows::common::UpdatePackage);
 
     bool preRelease{};
+    bool windowsUpdate{};
     ArgumentParser parser(std::wstring{commandLine}, WSL_BINARY_NAME);
     parser.AddArgument(preRelease, WSL_UPDATE_ARG_PRE_RELEASE_OPTION_LONG);
+
+    // Hidden option used by the elevated Windows Update fallback.
+    parser.AddArgument(windowsUpdate, WSL_UPDATE_ARG_WINDOWS_UPDATE_OPTION_LONG);
 
     // Options kept for compatibility with inbox WSL.
     parser.AddArgument(NoOp(), WSL_UPDATE_ARG_WEB_DOWNLOAD_OPTION_LONG);
@@ -1288,7 +1259,16 @@ int UpdatePackage(std::wstring_view commandLine)
     parser.AddArgument(NoOp(), WSL_UPDATE_ARG_PROMPT_OPTION_LONG);
     parser.Parse();
 
-    return wsl::windows::common::install::UpdatePackage(preRelease, false);
+    if (!windowsUpdate)
+    {
+        return wsl::windows::common::install::UpdatePackage(preRelease, false);
+    }
+
+    THROW_HR_IF(
+        HRESULT_FROM_WIN32(ERROR_ELEVATION_REQUIRED),
+        !wsl::windows::common::security::IsTokenElevated(wil::open_current_access_token().get()));
+
+    return wsl::windows::common::install::UpdateViaWindowsUpdate();
 }
 
 int Uninstall()
@@ -1497,20 +1477,27 @@ int RunDebugShell()
     ExecutionContext context(Context::DebugShell);
 
     auto token = wil::open_current_access_token();
-    auto tokenInfo = wil::get_token_information<TOKEN_USER>(token.get());
-    auto pipePath = wsl::windows::common::wslutil::GetDebugShellPipeName(tokenInfo->User.Sid);
-    wil::unique_hfile pipe{CreateFileW(pipePath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr)};
-
-    if (!pipe)
+    wil::unique_hfile pipe;
+    try
     {
-        auto error = GetLastError();
-        if (error == ERROR_ACCESS_DENIED && !wsl::windows::common::security::IsTokenElevated(token.get()))
+        auto tokenInfo = wil::get_token_information<TOKEN_USER>(token.get());
+        auto pipePath = wsl::windows::common::wslutil::GetDebugShellPipeName(tokenInfo->User.Sid);
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), pipePath.empty());
+
+        pipe.reset(CreateFileW(
+            pipePath.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr));
+        THROW_LAST_ERROR_IF(!pipe);
+    }
+    catch (...)
+    {
+        const auto hr = wil::ResultFromCaughtException();
+        if (hr == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED) && !wsl::windows::common::security::IsTokenElevated(token.get()))
         {
             wsl::windows::common::wslutil::PrintMessage(wsl::shared::Localization::MessageAdministratorAccessRequiredForDebugShell());
             return 1;
         }
         else if (
-            error == ERROR_FILE_NOT_FOUND &&
+            hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) &&
             !wsl::windows::policies::IsFeatureAllowed(wsl::windows::policies::OpenPoliciesKey().get(), wsl::windows::policies::c_allowDebugShellUserSetting))
         {
             wsl::windows::common::wslutil::PrintMessage(wsl::shared::Localization::MessageDebugShellDisabled());
@@ -1518,7 +1505,7 @@ int RunDebugShell()
         }
         else
         {
-            THROW_WIN32(error);
+            throw;
         }
     }
 

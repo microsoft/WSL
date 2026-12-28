@@ -25,6 +25,8 @@ Abstract:
 #include "WSLCVolumes.h"
 #include "APICompat.h"
 #include "MountSpecParsing.h"
+#include "wslc/WSLCProxy.h"
+#include "lxinitshared.h"
 #include <unordered_set>
 
 namespace apicompat = wsl::windows::common::apicompat;
@@ -54,6 +56,8 @@ using wsl::windows::service::wslc::WSLCContainerImpl;
 using wsl::windows::service::wslc::WSLCContainerMetadata;
 using wsl::windows::service::wslc::WSLCContainerMetadataLabel;
 using wsl::windows::service::wslc::WSLCContainerMetadataV1;
+using wsl::windows::service::wslc::WSLCContainerStateStorage;
+using wsl::windows::service::wslc::WSLCContainerStateStore;
 using wsl::windows::service::wslc::WSLCExecutionContext;
 using wsl::windows::service::wslc::WSLCSession;
 using wsl::windows::service::wslc::WSLCVirtualMachine;
@@ -251,7 +255,7 @@ std::string ResolveNetworkMode(LPCSTR networkMode, bool hasRequestedPorts, WSLCS
 
     // Canonicalize names, IDs, and ID prefixes to the network name so built-in networks get their mode-specific handling.
     auto name = ResolveContainerNetwork(std::string{mode}, session);
-    THROW_HR_IF_MSG(E_INVALIDARG, name == "none" && hasRequestedPorts, "Port mappings are not supported without networking");
+    THROW_HR_WITH_USER_ERROR_IF(E_INVALIDARG, Localization::MessageWslcNetworkingDisabledNoPorts(), name == "none" && hasRequestedPorts);
 
     return name;
 }
@@ -571,10 +575,26 @@ std::map<std::string, std::string> StripInternalLabels(std::optional<std::map<st
     return StripInternalLabels(std::move(labels).value_or(std::map<std::string, std::string>{}));
 }
 
+// Returns whether the policy restarts the container under any circumstances.
+bool PolicyCanRestart(WSLCContainerRestartPolicy Policy)
+{
+    switch (Policy)
+    {
+    case WSLCContainerRestartPolicyNo:
+        return false;
+
+    case WSLCContainerRestartPolicyAlways:
+    case WSLCContainerRestartPolicyOnFailure:
+    case WSLCContainerRestartPolicyUnlessStopped:
+        return true;
+    }
+
+    THROW_HR_MSG(E_INVALIDARG, "Invalid restart policy: %i", static_cast<int>(Policy));
+}
+
 // Single decision point for restart policies: returns whether the policy restarts the container when a run ends
-// without a user stop, and when its session starts. Throws ERROR_NOT_SUPPORTED for policies that require
-// persisted lifecycle state.
-bool PolicyRestartsContainer(WSLCContainerRestartPolicy Policy)
+// without a pending user stop, and when its session starts.
+bool PolicyRestartsContainer(WSLCContainerRestartPolicy Policy, ULONG MaximumRetryCount, int ExitCode, bool ManuallyStopped, std::uint32_t RestartCount)
 {
     switch (Policy)
     {
@@ -584,9 +604,12 @@ bool PolicyRestartsContainer(WSLCContainerRestartPolicy Policy)
     case WSLCContainerRestartPolicyAlways:
         return true;
 
-    case WSLCContainerRestartPolicyOnFailure:
     case WSLCContainerRestartPolicyUnlessStopped:
-        THROW_HR_MSG(HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), "Unsupported restart policy: %i", static_cast<int>(Policy));
+        return !ManuallyStopped;
+
+    case WSLCContainerRestartPolicyOnFailure:
+        // A maximum retry count of 0 means the number of restarts is unlimited.
+        return ExitCode != 0 && (MaximumRetryCount == 0 || RestartCount < MaximumRetryCount);
     }
 
     THROW_HR_MSG(E_INVALIDARG, "Invalid restart policy: %i", static_cast<int>(Policy));
@@ -594,16 +617,23 @@ bool PolicyRestartsContainer(WSLCContainerRestartPolicy Policy)
 
 void ValidateRestartPolicy(const WSLCContainerOptions& containerOptions)
 {
+    THROW_HR_IF_MSG(
+        E_INVALIDARG,
+        containerOptions.RestartPolicyMaximumRetryCount != 0 && containerOptions.RestartPolicy != WSLCContainerRestartPolicyOnFailure,
+        "A maximum retry count is only valid with the on-failure restart policy (policy: %i, count: %lu)",
+        static_cast<int>(containerOptions.RestartPolicy),
+        containerOptions.RestartPolicyMaximumRetryCount);
+
     THROW_HR_WITH_USER_ERROR_IF(
         E_INVALIDARG,
         Localization::MessageWslcRestartPolicyConflictsWithRm(),
-        PolicyRestartsContainer(containerOptions.RestartPolicy) && WI_IsFlagSet(containerOptions.Flags, WSLCContainerFlagsRm));
+        PolicyCanRestart(containerOptions.RestartPolicy) && WI_IsFlagSet(containerOptions.Flags, WSLCContainerFlagsRm));
 }
 
 WSLCContainerRestartPolicy RestartPolicyFromMetadata(WSLCContainerRestartPolicy Policy, const std::string& Id) noexcept
 try
 {
-    PolicyRestartsContainer(Policy);
+    PolicyCanRestart(Policy);
     return Policy;
 }
 catch (...)
@@ -941,7 +971,10 @@ WSLCContainerImpl::WSLCContainerImpl(
     std::int64_t CreatedAt,
     WSLCProcessFlags InitProcessFlags,
     WSLCContainerFlags ContainerFlags,
-    WSLCContainerRestartPolicy RestartPolicy) :
+    WSLCContainerRestartPolicy RestartPolicy,
+    ULONG RestartMaximumRetryCount,
+    const WSLCPersistedContainerState& PersistentState,
+    HRESULT PersistentStateLoadError) :
     m_wslcSession(wslcSession),
     m_pluginNotifier(pluginNotifier),
     m_runtime(runtime),
@@ -959,7 +992,9 @@ WSLCContainerImpl::WSLCContainerImpl(
     m_createdAt(CreatedAt),
     m_initProcessFlags(InitProcessFlags),
     m_containerFlags(ContainerFlags),
-    m_restartPolicy(RestartPolicy)
+    m_restartPolicy(RestartPolicy),
+    m_restartMaximumRetryCount(RestartMaximumRetryCount),
+    m_persistentState(runtime, m_id, PersistentState, PersistentStateLoadError)
 {
     // Acquire the activity hold up front for a container recovered in the running state, so it keeps
     // the VM alive even before any client opens its wrapper. A merely-created (never-started)
@@ -1237,14 +1272,25 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
     }
 
     // Acceptance transfers lifecycle authority after argument validation and attachment preparation.
+    HRESULT persistResult{};
     if (PolicyRestartToken.has_value())
     {
         m_policyRestartPending = false;
+        persistResult = m_persistentState.Update([](auto& state) { state.RestartCount++; });
     }
     else
     {
         CancelPolicyRestartLockHeld();
         m_restartBackoff.Reset();
+        persistResult = m_persistentState.Update([](auto& state) {
+            state.RestartCount = 0;
+            state.ManuallyStopped = false;
+        });
+    }
+
+    if (FAILED(persistResult))
+    {
+        ReportStateSaveFailure(persistResult);
     }
 
     // Acceptance invalidates predecessor responses even if resource preparation fails.
@@ -1266,7 +1312,13 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
     auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [this]() mutable {
         std::lock_guard processesLock{m_processesLock};
         m_initProcess.Reset();
-        m_initProcessControl = nullptr;
+
+        // Release the control so any caller holding the init process observes an exit instead of waiting forever.
+        if (auto* initProcessControl = std::exchange(m_initProcessControl, nullptr))
+        {
+            initProcessControl->OnContainerReleased();
+        }
+
         m_comWrapper->CacheState(m_state, m_initProcess);
     });
 
@@ -1331,13 +1383,29 @@ wil::com_ptr<IWSLCProcess> WSLCContainerImpl::StartPhase(
         // The rejected run must not be brought back by the restart policy.
         m_exitRequests.RequestExit();
 
+        // The configured stop signal and timeout might never end the container, and the locks are held here.
+        bool killed = false;
         try
         {
-            m_runtime.Docker().StopContainer(m_id.c_str(), {}, {});
+            m_runtime.Docker().SignalContainer(m_id, WSLCSignalSIGKILL);
+            killed = true;
+        }
+        catch (const DockerHTTPException& e)
+        {
+            // The container may have already exited (409) or been removed externally (404).
+            killed = e.StatusCode() == 404 || e.StatusCode() == 409;
+            if (!killed)
+            {
+                LOG_CAUGHT_EXCEPTION();
+            }
         }
         catch (...)
         {
             LOG_CAUGHT_EXCEPTION();
+        }
+
+        if (!killed)
+        {
             EMIT_USER_WARNING(wsl::shared::Localization::MessageWslcContainerStopAfterPluginRejectionFailed(
                 wsl::shared::string::MultiByteToWide(m_id)));
         }
@@ -1628,6 +1696,11 @@ void WSLCContainerImpl::StopPhase(WSLCSignal Signal, LONG TimeoutSeconds, bool K
         if (m_policyRestartPending)
         {
             CancelPolicyRestartLockHeld();
+            if (!m_wslcSession.IsTerminating())
+            {
+                PersistManuallyStoppedLockHeld();
+            }
+
             return;
         }
 
@@ -1675,6 +1748,10 @@ void WSLCContainerImpl::StopPhase(WSLCSignal Signal, LONG TimeoutSeconds, bool K
             // In-flight requests suppress an exit before Docker responds. Only successful requests retain that intent.
             const auto runIteration = m_exitRequests.BeginRequest();
             bool requestSucceeded = false;
+
+            // Decided when the request is issued, so a session termination that begins while it is in flight
+            // does not discard the manual stop.
+            const bool manualStop = !m_wslcSession.IsTerminating();
             auto requestCleanup = wil::scope_exit([&]() {
                 if (!lock)
                 {
@@ -1683,9 +1760,14 @@ void WSLCContainerImpl::StopPhase(WSLCSignal Signal, LONG TimeoutSeconds, bool K
 
                 if (m_exitRequests.CompleteRequest(runIteration, requestSucceeded))
                 {
+                    if (requestSucceeded && manualStop)
+                    {
+                        PersistManuallyStoppedLockHeld();
+                    }
+
                     // An exit observed during the request waits for its outcome before applying the policy.
                     if (m_state == WslcContainerStateExited && !m_exitRequests.SuppressesRestart() &&
-                        PolicyRestartsContainer(m_restartPolicy) && !m_restart && !m_transition && !m_wslcSession.IsTerminating())
+                        PolicyRestartsContainerLockHeld(m_lastExitCode) && !m_restart && !m_transition && !m_wslcSession.IsTerminating())
                     {
                         SchedulePolicyRestartLockHeld(m_restartBackoff.NextDelay());
                     }
@@ -1872,6 +1954,7 @@ __requires_exclusive_lock_held(m_lock) void WSLCContainerImpl::OnStopped(int exi
     }
 
     SetExitCode(exitCode);
+    m_lastExitCode = exitCode;
 
     // Notify plugin manager that the container is stopping. Errors are ignored.
     if (m_state == WslcContainerStateRunning)
@@ -1893,7 +1976,7 @@ __requires_exclusive_lock_held(m_lock) void WSLCContainerImpl::OnStopped(int exi
 
     // Only the end of a run applies the restart policy, never a duplicate or late exit event.
     const bool policyRestart =
-        PolicyRestartsContainer(m_restartPolicy) && m_state == WslcContainerStateRunning && !m_exitRequests.SuppressesRestart() &&
+        PolicyRestartsContainerLockHeld(exitCode) && m_state == WslcContainerStateRunning && !m_exitRequests.SuppressesRestart() &&
         !m_restart && !(transition && transition->ExpectedEvent == ContainerEvent::Destroy) && !m_wslcSession.IsTerminating();
 
     if (policyRestart)
@@ -1954,7 +2037,7 @@ void WSLCContainerImpl::OnSessionStart()
     auto lock = m_lock.lock_exclusive();
 
     // A container that never started is not subject to its restart policy.
-    if (!PolicyRestartsContainer(m_restartPolicy) || m_state != WslcContainerStateExited || m_policyRestartPending)
+    if (!PolicyRestartsContainerLockHeld(m_lastExitCode) || m_state != WslcContainerStateExited || m_policyRestartPending)
     {
         return;
     }
@@ -2110,7 +2193,7 @@ bool WSLCContainerImpl::TryPrune()
     auto lock = m_lock.lock_exclusive();
 
     if ((m_state != WslcContainerStateCreated && m_state != WslcContainerStateExited) || m_transition || m_restart ||
-        m_policyRestartPending || (PolicyRestartsContainer(m_restartPolicy) && m_exitRequests.HasPendingRequests()))
+        m_policyRestartPending || (PolicyCanRestart(m_restartPolicy) && m_exitRequests.HasPendingRequests()))
     {
         return false;
     }
@@ -2140,7 +2223,7 @@ __requires_exclusive_lock_held(m_lock) bool WSLCContainerImpl::RequestDeleteExcl
     THROW_HR_WITH_USER_ERROR_IF(
         WSLC_E_CONTAINER_IS_RUNNING,
         Localization::MessageWslcCannotRemoveRestartingContainer(m_id),
-        (m_policyRestartPending || (PolicyRestartsContainer(m_restartPolicy) && m_exitRequests.HasPendingRequests())) &&
+        (m_policyRestartPending || (PolicyCanRestart(m_restartPolicy) && m_exitRequests.HasPendingRequests())) &&
             WI_IsFlagClear(Flags, WSLCDeleteFlagsForce));
 
     THROW_HR_IF_MSG(
@@ -2410,6 +2493,12 @@ void WSLCContainerImpl::Exec(const WSLCProcessOptions* Options, const WSLCProces
 
     THROW_HR_WITH_USER_ERROR_IF(WSLC_E_CONTAINER_NOT_RUNNING, Localization::MessageWslcContainerNotRunning(m_id), m_state != WslcContainerStateRunning);
 
+    const bool detach = StartOptions != nullptr && StartOptions->Detach;
+    THROW_HR_IF_MSG(
+        E_INVALIDARG,
+        detach && WI_IsFlagSet(Options->Flags, WSLCProcessFlagsStdin),
+        "Stdin can't be attached to a detached process");
+
     if (StartOptions != nullptr)
     {
         THROW_HR_IF_MSG(
@@ -2421,8 +2510,8 @@ void WSLCContainerImpl::Exec(const WSLCProcessOptions* Options, const WSLCProces
     }
 
     common::docker_schema::CreateExec request{};
-    request.AttachStdout = true;
-    request.AttachStderr = true;
+    request.AttachStdout = !detach;
+    request.AttachStderr = !detach;
 
     request.Cmd = StringArrayToVector(Options->CommandLine);
     request.Env = StringArrayToVector(Options->Environment);
@@ -2464,14 +2553,15 @@ void WSLCContainerImpl::Exec(const WSLCProcessOptions* Options, const WSLCProces
         // N.B. There's no way to delete a created exec instance, it is removed when the container is deleted.
 
         auto stream = m_runtime.Docker().StartExec(
-            result.Id, common::docker_schema::StartExec{.Tty = request.Tty, .ConsoleSize = request.ConsoleSize});
+            result.Id, common::docker_schema::StartExec{.Tty = request.Tty, .Detach = detach, .ConsoleSize = request.ConsoleSize});
 
+        // A detached process has no IO, so GetStdHandle() fails with ERROR_NOT_SUPPORTED.
         std::unique_ptr<WSLCProcessIO> io;
-        if (request.Tty)
+        if (!detach && request.Tty)
         {
             io = std::make_unique<TTYProcessIO>(TypedHandle{std::move(stream), WSLCHandleTypeSocket});
         }
-        else
+        else if (!detach)
         {
             io = CreateRelayedProcessIO(wil::shared_socket{std::move(stream)}, Options->Flags);
         }
@@ -2543,6 +2633,7 @@ WslcInspectContainer WSLCContainerImpl::BuildInspectContainer(const DockerInspec
     wslcInspect.Image = dockerInspect.Image;
     wslcInspect.SizeRw = dockerInspect.SizeRw;
     wslcInspect.SizeRootFs = dockerInspect.SizeRootFs;
+    wslcInspect.RestartCount = m_persistentState.Get().RestartCount;
 
     // Map container state.
     wslcInspect.State.Status = dockerInspect.State.Status;
@@ -2572,6 +2663,7 @@ WslcInspectContainer WSLCContainerImpl::BuildInspectContainer(const DockerInspec
     wslcInspect.HostConfig.Memory = dockerInspect.HostConfig.Memory;
     wslcInspect.HostConfig.NanoCpus = dockerInspect.HostConfig.NanoCpus;
     wslcInspect.HostConfig.RestartPolicy.Name = RestartPolicyName(m_restartPolicy);
+    wslcInspect.HostConfig.RestartPolicy.MaximumRetryCount = m_restartMaximumRetryCount;
 
     if (dockerInspect.HostConfig.Ulimits.has_value())
     {
@@ -2637,7 +2729,7 @@ WslcInspectContainer WSLCContainerImpl::BuildInspectContainer(const DockerInspec
         {
             std::filesystem::path fullPath(volume.HostPath);
             fullPath /= volume.SourceFilename;
-            mountInfo.Source = fullPath.string();
+            mountInfo.Source = wsl::shared::string::WideToMultiByte(fullPath.native());
         }
 
         mountInfo.Destination = volume.ContainerPath;
@@ -2770,6 +2862,7 @@ std::shared_ptr<WSLCContainerImpl> WSLCContainerImpl::Create(
     }
 
     request.Env = StringArrayToVector(containerOptions.InitProcessOptions.Environment);
+    wsl::windows::wslc::AddProxyEnvironmentDefaults(request.Env, wslcSession.GetProxyEnvironment());
 
     if (containerOptions.StopSignal != WSLCSignalNone)
     {
@@ -3132,6 +3225,9 @@ std::shared_ptr<WSLCContainerImpl> WSLCContainerImpl::Create(
     metadata.Image = containerOptions.Image;
     metadata.Volumes = volumes;
     metadata.RestartPolicy = containerOptions.RestartPolicy;
+    metadata.RestartPolicyMaximumRetryCount = containerOptions.RestartPolicyMaximumRetryCount;
+
+    metadata.StateStorage = WSLCContainerStateStorage::GuestFileV1;
 
     for (const auto& e : mappedPorts)
     {
@@ -3211,6 +3307,7 @@ std::shared_ptr<WSLCContainerImpl> WSLCContainerImpl::Create(
 
     auto mergedLabels = StripInternalLabels(std::move(inspectData.Config.Labels));
     const auto createdAt = wsl::windows::common::timestamp::Rfc3339ToEpoch(inspectData.Created);
+    auto persistentState = WSLCContainerStateStore::ForNewContainer(runtime, result.Id);
 
     auto container = std::make_shared<WSLCContainerImpl>(
         wslcSession,
@@ -3230,7 +3327,10 @@ std::shared_ptr<WSLCContainerImpl> WSLCContainerImpl::Create(
         createdAt,
         containerOptions.InitProcessOptions.Flags,
         containerOptions.Flags,
-        containerOptions.RestartPolicy);
+        containerOptions.RestartPolicy,
+        containerOptions.RestartPolicyMaximumRetryCount,
+        persistentState,
+        S_OK);
 
     container->Initialize();
 
@@ -3323,6 +3423,21 @@ std::shared_ptr<WSLCContainerImpl> WSLCContainerImpl::Open(
     // Containers created before the image was persisted fall back to what Docker reports.
     std::string image = metadata.Image.empty() ? dockerContainer.Image : std::move(metadata.Image);
 
+    // The persisted state is diagnostic, so failing to load it never blocks the container.
+    WSLCPersistedContainerState persistentState;
+    HRESULT persistentStateLoadError = S_OK;
+    try
+    {
+        persistentState = WSLCContainerStateStore::ForExistingContainer(runtime, dockerContainer.Id, metadata.StateStorage);
+    }
+    catch (...)
+    {
+        persistentStateLoadError = wil::ResultFromCaughtException();
+        LOG_HR_MSG(persistentStateLoadError, "Failed to load the persisted state of container '%hs'", dockerContainer.Id.c_str());
+        EMIT_USER_WARNING(
+            wsl::shared::Localization::MessageWslcContainerStateLoadFailed(wsl::shared::string::MultiByteToWide(dockerContainer.Id)));
+    }
+
     auto container = std::make_shared<WSLCContainerImpl>(
         wslcSession,
         runtime,
@@ -3341,15 +3456,23 @@ std::shared_ptr<WSLCContainerImpl> WSLCContainerImpl::Open(
         dockerContainer.Created,
         metadata.InitProcessFlags,
         metadata.Flags,
-        RestartPolicyFromMetadata(metadata.RestartPolicy, dockerContainer.Id));
+        RestartPolicyFromMetadata(metadata.RestartPolicy, dockerContainer.Id),
+        metadata.RestartPolicyMaximumRetryCount,
+        persistentState,
+        persistentStateLoadError);
 
     container->Initialize();
 
-    // Restore the state change timestamp from Docker inspect data.
+    // Restore the state change timestamp and the last exit code from Docker inspect data.
     try
     {
         auto inspectData = DockerClient.InspectContainer(dockerContainer.Id);
         auto state = DockerStateToWSLCState(dockerContainer.State);
+
+        {
+            auto lock = container->m_lock.lock_exclusive();
+            container->m_lastExitCode = inspectData.State.ExitCode;
+        }
 
         if (state == WslcContainerStateCreated)
         {
@@ -3380,6 +3503,36 @@ std::shared_ptr<WSLCContainerImpl> WSLCContainerImpl::Open(
 const std::string& WSLCContainerImpl::ID() const noexcept
 {
     return m_id;
+}
+
+void WSLCContainerImpl::ReportStateSaveFailure(HRESULT Result) noexcept
+try
+{
+    LOG_HR_MSG(Result, "Failed to save the persisted state of container '%hs'", m_id.c_str());
+    EMIT_USER_WARNING(wsl::shared::Localization::MessageWslcContainerStateSaveFailed(wsl::shared::string::MultiByteToWide(m_id)));
+}
+CATCH_LOG()
+
+void WSLCContainerImpl::PersistManuallyStoppedLockHeld() noexcept
+{
+    // Only the unless-stopped policy reads this state. Skipping the other policies also covers --rm containers,
+    // which may already be deleted by the time a stop request completes.
+    if (m_restartPolicy != WSLCContainerRestartPolicyUnlessStopped)
+    {
+        return;
+    }
+
+    const auto result = m_persistentState.Update([](auto& state) { state.ManuallyStopped = true; });
+    if (FAILED(result))
+    {
+        ReportStateSaveFailure(result);
+    }
+}
+
+bool WSLCContainerImpl::PolicyRestartsContainerLockHeld(int ExitCode) const
+{
+    const auto state = m_persistentState.Get();
+    return PolicyRestartsContainer(m_restartPolicy, m_restartMaximumRetryCount, ExitCode, state.ManuallyStopped, state.RestartCount);
 }
 
 void WSLCContainerImpl::Inspect(BOOL Size, LPSTR* Output) const
@@ -3704,7 +3857,7 @@ __requires_lock_held(m_lock) void WSLCContainerImpl::UpdateActivityHoldLockHeld(
     const bool active =
         m_state != WslcContainerStateDeleted &&
         ((m_state == WslcContainerStateRunning) || m_policyRestartPending ||
-         (m_state == WslcContainerStateExited && PolicyRestartsContainer(m_restartPolicy) && m_exitRequests.HasPendingRequests()));
+         (m_state == WslcContainerStateExited && PolicyCanRestart(m_restartPolicy) && m_exitRequests.HasPendingRequests()));
     if (active && !m_activityHold)
     {
         m_activityHold = ActivityRef(m_wslcSession.Runtime().IdleStateShared());
@@ -3874,6 +4027,7 @@ try
     *Process = nullptr;
 
     THROW_HR_IF_MSG(E_INVALIDARG, WI_IsAnyFlagSet(Flags, ~WSLCContainerStartFlagsValid), "Invalid flags: 0x%x", Flags);
+    THROW_HR_IF_MSG(E_INVALIDARG, StartOptions != nullptr && StartOptions->Detach, "Detach is only supported for exec");
 
     auto vmLease = m_session.Runtime().AcquireVmLease();
     auto [lock, impl] = LockImpl();

@@ -118,6 +118,9 @@
             <_WslcBuildSignature Include="NoCache=$(_WslcNoCache)" />
             <_WslcBuildSignature Include="BuildArg=%(_WslcBuildArgItems.Identity)" />
             <_WslcBuildSignature Include="Label=%(_WslcLabelItems.Identity)" />
+            <!-- Track source paths because timestamp checks miss deleted files and
+                 newly added files that were last modified before the tar was created. -->
+            <_WslcBuildSignature Include="@(_WslcSourceFiles->'Source=%(Identity)')" />
         </ItemGroup>
 
         <WriteLinesToFile File="$(_WslcBuildSignaturePath)"
@@ -192,7 +195,7 @@
                  Text="WSLC: Pruning dangling images..."
                  Condition="'$(WslcPruneAfterBuild)' == 'true'" />
 
-        <Exec Command="&quot;$(WslcCliPath)&quot; image prune"
+        <Exec Command="&quot;$(WslcCliPath)&quot; image prune --force"
               ConsoleToMSBuild="true"
               IgnoreExitCode="true"
               Condition="'$(WslcPruneAfterBuild)' == 'true'">

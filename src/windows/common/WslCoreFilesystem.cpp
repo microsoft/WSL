@@ -17,10 +17,42 @@ Abstract:
 #include "WslSecurity.h"
 #include "helpers.hpp"
 
+namespace {
+
+std::pair<SECURITY_DESCRIPTOR, wsl::windows::common::security::unique_acl> CreateVhdSecurityDescriptor(PSID userSid)
+{
+    auto sd = wsl::windows::common::security::CreateSecurityDescriptor(userSid);
+    auto [administratorsSid, administratorsSidBuffer] =
+        wsl::windows::common::security::CreateSid(SECURITY_NT_AUTHORITY, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS);
+
+    EXPLICIT_ACCESS access[2]{};
+    access[0].grfAccessMode = SET_ACCESS;
+    access[0].grfAccessPermissions = FILE_ALL_ACCESS;
+    access[0].grfInheritance = NO_INHERITANCE;
+    BuildTrusteeWithSid(&access[0].Trustee, userSid);
+
+    // Explicitly grant access to the user and BUILTIN\Administrators.
+    // Administrator access preserves compatibility with older WSL versions that open VHDs as SYSTEM,
+    // whose token includes the Administrators group.
+    access[1].grfAccessMode = SET_ACCESS;
+    access[1].grfAccessPermissions = FILE_ALL_ACCESS;
+    access[1].grfInheritance = NO_INHERITANCE;
+    BuildTrusteeWithSid(&access[1].Trustee, administratorsSid);
+
+    wsl::windows::common::security::unique_acl acl;
+    THROW_IF_WIN32_ERROR(SetEntriesInAcl(ARRAYSIZE(access), access, nullptr, &acl));
+    THROW_IF_WIN32_BOOL_FALSE(SetSecurityDescriptorDacl(&sd, true, acl.get(), false));
+    THROW_IF_WIN32_BOOL_FALSE(SetSecurityDescriptorControl(&sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED));
+
+    return {sd, std::move(acl)};
+}
+
+} // namespace
+
 wil::unique_hfile wsl::core::filesystem::CreateFile(
     _In_ LPCWSTR fileName, _In_ DWORD desiredAccess, _In_ DWORD shareMode, _In_ DWORD creationDisposition, _In_ DWORD flagsAndAttributes, _In_ PSID userSid)
 {
-    auto sd = windows::common::security::CreateSecurityDescriptor(userSid);
+    auto [sd, acl] = CreateVhdSecurityDescriptor(userSid);
     SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), &sd, false};
     wil::unique_hfile file{CreateFileW(fileName, desiredAccess, shareMode, &sa, creationDisposition, flagsAndAttributes, nullptr)};
     THROW_LAST_ERROR_IF(!file);
@@ -64,31 +96,7 @@ void wsl::core::filesystem::CreateVhd(_In_ LPCWSTR target, _In_ ULONGLONG maximu
     //
     // N.B. This ensures that HcsGrantVmAccess is able to add the required ACL
     //      to the VHD because the operation is done while impersonating the user.
-    auto sd = windows::common::security::CreateSecurityDescriptor(userSid);
-
-    // Explicitly grant access to the user and BUILTIN\Administrators.
-    // Administrator access preserves compatibility with older WSL versions that open VHDs as SYSTEM,
-    // whose token includes the Administrators group.
-    auto [administratorsSid, administratorsSidBuffer] =
-        windows::common::security::CreateSid(SECURITY_NT_AUTHORITY, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS);
-
-    EXPLICIT_ACCESS access[2]{};
-    access[0].grfAccessMode = SET_ACCESS;
-    access[0].grfAccessPermissions = FILE_ALL_ACCESS;
-    access[0].grfInheritance = NO_INHERITANCE;
-    BuildTrusteeWithSid(&access[0].Trustee, userSid);
-
-    access[1].grfAccessMode = SET_ACCESS;
-    access[1].grfAccessPermissions = FILE_ALL_ACCESS;
-    access[1].grfInheritance = NO_INHERITANCE;
-    BuildTrusteeWithSid(&access[1].Trustee, administratorsSid);
-
-    windows::common::security::unique_acl acl;
-    THROW_IF_WIN32_ERROR(SetEntriesInAcl(ARRAYSIZE(access), access, nullptr, &acl));
-    THROW_IF_WIN32_BOOL_FALSE(SetSecurityDescriptorDacl(&sd, true, acl.get(), false));
-
-    // Do not inherit permissions that could grant other users access to the VHD.
-    THROW_IF_WIN32_BOOL_FALSE(SetSecurityDescriptorControl(&sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED));
+    auto [sd, acl] = CreateVhdSecurityDescriptor(userSid);
 
     wil::unique_hfile vhd{};
     auto result = HRESULT_FROM_WIN32(
@@ -98,6 +106,55 @@ void wsl::core::filesystem::CreateVhd(_In_ LPCWSTR target, _In_ ULONGLONG maximu
         THROW_HR_WITH_USER_ERROR(
             result, shared::Localization::MessageFailedToCreateDisk(target, windows::common::wslutil::GetErrorString(result)));
     }
+}
+
+void wsl::core::filesystem::MoveVhd(_In_ LPCWSTR source, _In_ LPCWSTR target, _In_ PSID userSid, _In_ DWORD flags)
+{
+    WI_ASSERT(WI_IsFlagClear(flags, MOVEFILE_COPY_ALLOWED));
+    if (MoveFileExW(source, target, flags))
+    {
+        return;
+    }
+
+    const auto error = GetLastError();
+    THROW_WIN32_IF(error, error != ERROR_NOT_SAME_DEVICE);
+
+    auto [sd, acl] = CreateVhdSecurityDescriptor(userSid);
+
+    // The caller sets the token's default owner, including when rolling back a move.
+    THROW_IF_WIN32_BOOL_FALSE(SetSecurityDescriptorOwner(&sd, nullptr, false));
+    SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), &sd, false};
+
+    // Read the source file's attribute. This is required to correctly maintain the encryption state of the file.
+    const auto sourceAttributes = GetFileAttributesW(source);
+    THROW_LAST_ERROR_IF(sourceAttributes == INVALID_FILE_ATTRIBUTES);
+
+    const DWORD targetAttributes = WI_IsFlagSet(sourceAttributes, FILE_ATTRIBUTE_ENCRYPTED) ? FILE_ATTRIBUTE_ENCRYPTED : FILE_ATTRIBUTE_NORMAL;
+
+    wil::unique_hfile targetFile{
+        CreateFileW(target, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_NEW, targetAttributes, nullptr)};
+
+    THROW_LAST_ERROR_IF(!targetFile);
+
+    auto cleanup = wil::scope_exit([&]() {
+        // Reset the attributes in case the source file was read-only.
+        FILE_BASIC_INFO info{};
+        info.FileAttributes = FILE_ATTRIBUTE_NORMAL;
+        LOG_IF_WIN32_BOOL_FALSE(SetFileInformationByHandle(targetFile.get(), FileBasicInfo, &info, sizeof(info)));
+
+        targetFile.reset();
+        LOG_IF_WIN32_BOOL_FALSE(DeleteFileW(target));
+    });
+
+    // CopyFileEx preserves an existing destination's DACL and copies file attributes and alternate streams.
+    THROW_IF_WIN32_BOOL_FALSE(CopyFileExW(source, target, nullptr, nullptr, nullptr, 0));
+    if (WI_IsFlagSet(flags, MOVEFILE_WRITE_THROUGH))
+    {
+        THROW_IF_WIN32_BOOL_FALSE(FlushFileBuffers(targetFile.get()));
+    }
+
+    THROW_IF_WIN32_BOOL_FALSE(DeleteFileW(source));
+    cleanup.release();
 }
 
 wil::unique_handle wsl::core::filesystem::OpenVhd(_In_ LPCWSTR Path, _In_ VIRTUAL_DISK_ACCESS_MASK Mask)

@@ -20,7 +20,7 @@ When the WSL distribution is created, [wslservice.exe](wslservice.exe.md) uses t
 
 Later when the first command is created in the namespace that hasn't been mounted yet, (either elevated, or non-elevated), [wslservice.exe](wslservice.exe.md) sends a `LxInitMessageRemountDrvfs` to [init](init.md), which tells `init` to mount the other namespace. 
 
-See: `src/windows/service/exe/WslCoreInstance.cpp` and `src/linux/drvfs.cpp`. 
+See: `src/windows/service/exe/WslCoreInstance.cpp` and `src/linux/init/drvfs.cpp`.
 
 ## Mounting a drive from Linux 
 

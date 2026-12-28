@@ -8,34 +8,30 @@ endif()
 
 # Determine target architecture
 if(CMAKE_GENERATOR_PLATFORM)
-    string(TOLOWER "${CMAKE_GENERATOR_PLATFORM}" _wslcsdk_platform)
-    if(_wslcsdk_platform STREQUAL "x64")
-        set(_wslcsdk_arch "x64")
-    elseif(_wslcsdk_platform STREQUAL "arm64")
-        set(_wslcsdk_arch "arm64")
-    else()
-        message(FATAL_ERROR
-            "Microsoft.WSL.Containers: Unsupported platform '${CMAKE_GENERATOR_PLATFORM}'."
-            " Supported: x64, ARM64.")
-    endif()
-    unset(_wslcsdk_platform)
+    set(_wslcsdk_platform "${CMAKE_GENERATOR_PLATFORM}")
+elseif(CMAKE_CXX_COMPILER_ARCHITECTURE_ID)
+    set(_wslcsdk_platform "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+elseif(CMAKE_C_COMPILER_ARCHITECTURE_ID)
+    set(_wslcsdk_platform "${CMAKE_C_COMPILER_ARCHITECTURE_ID}")
 elseif(CMAKE_SYSTEM_PROCESSOR)
-    string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _wslcsdk_platform)
-    if(_wslcsdk_platform MATCHES "amd64|x86_64|x64")
-        set(_wslcsdk_arch "x64")
-    elseif(_wslcsdk_platform MATCHES "arm64|aarch64")
-        set(_wslcsdk_arch "arm64")
-    else()
-        message(FATAL_ERROR
-            "Microsoft.WSL.Containers: Unsupported architecture '${CMAKE_SYSTEM_PROCESSOR}'."
-            " Supported: x64, ARM64.")
-    endif()
-    unset(_wslcsdk_platform)
+    set(_wslcsdk_platform "${CMAKE_SYSTEM_PROCESSOR}")
 else()
     message(FATAL_ERROR
         "Microsoft.WSL.Containers: Could not determine target architecture."
         " Set CMAKE_GENERATOR_PLATFORM or CMAKE_SYSTEM_PROCESSOR.")
 endif()
+
+string(TOLOWER "${_wslcsdk_platform}" _wslcsdk_arch)
+if(_wslcsdk_arch MATCHES "^(amd64|x86_64|x64)$")
+    set(_wslcsdk_arch "x64")
+elseif(_wslcsdk_arch MATCHES "^(arm64|aarch64)$")
+    set(_wslcsdk_arch "arm64")
+else()
+    message(FATAL_ERROR
+        "Microsoft.WSL.Containers: Unsupported architecture '${_wslcsdk_platform}'."
+        " Supported: x64, ARM64.")
+endif()
+unset(_wslcsdk_platform)
 
 # Compute paths relative to package root (<root>/cmake/ -> <root>/)
 get_filename_component(_wslcsdk_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
@@ -201,24 +197,22 @@ function(wslc_add_image _target_name)
     endif()
     list(APPEND _build_options -f "${_dockerfile_path}")
 
-    # Track the effective build command as an input. file(GENERATE) preserves
-    # the timestamp when content is unchanged, so only option changes make the
-    # custom command out of date.
+    # Track source paths because timestamp checks miss deleted files and
+    # newly added files that were last modified before the tar was created.
+    # file(GENERATE) preserves the timestamp when the signature is unchanged.
     set(_build_signature_file "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${_target_name}-$<CONFIG>.wslc-options")
-    string(JOIN "\n" _build_signature ${_build_options} "${_context_path}")
+    string(JOIN "\n" _build_signature ${_build_options} "${_context_path}" ${_resolved_sources})
     file(GENERATE OUTPUT "${_build_signature_file}" CONTENT "${_build_signature}\n")
 
     set(_prune_command "")
     set(_prune_comment "")
     if(WSLC_PRUNE_AFTER_BUILD)
         if(WSLC_TREAT_PRUNE_FAILURE_AS_ERROR)
-            set(_prune_command COMMAND "${WSLC_CLI_PATH}" image prune)
+            set(_prune_command COMMAND "${WSLC_CLI_PATH}" image prune --force)
         else()
             set(_prune_wrapper "${CMAKE_CURRENT_BINARY_DIR}/wslc_prune_ignore_failure.cmake")
-            if(NOT EXISTS "${_prune_wrapper}")
-                file(WRITE "${_prune_wrapper}"
-                    "execute_process(COMMAND \"\${WSLC}\" image prune)\n")
-            endif()
+            file(WRITE "${_prune_wrapper}"
+                "execute_process(COMMAND \"\${WSLC}\" image prune --force)\n")
             set(_prune_command COMMAND "${CMAKE_COMMAND}" "-DWSLC=${WSLC_CLI_PATH}" -P "${_prune_wrapper}")
         endif()
         set(_prune_comment ", and pruning dangling images")

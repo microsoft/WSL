@@ -14,13 +14,14 @@ Abstract:
 
 #pragma once
 
+#include <vector>
 #include <boost/asio.hpp>
 #include <boost/asio/generic/stream_protocol.hpp>
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
 #include "relay.hpp"
 #include "docker_schema.h"
-#include "HttpHeaderEndDetector.h"
+#include "HttpResponseHeaderParser.h"
 
 #define THROW_DOCKER_USER_ERROR_MSG(_Ex, _Msg, ...) \
     if ((_Ex).HasErrorMessage()) \
@@ -126,7 +127,7 @@ public:
 
     using HTTPResponse = boost::beast::http::message<false, boost::beast::http::buffer_body>;
 
-    DockerHTTPClient(wsl::shared::SocketChannel&& Channel, HANDLE ExitingEvent, GUID VmId, ULONG ConnectTimeoutMs);
+    DockerHTTPClient(wsl::shared::SocketChannel&& Channel, std::vector<HANDLE>&& CancelEvents, GUID VmId, ULONG ConnectTimeoutMs);
 
     // Container management.
     std::vector<common::docker_schema::ContainerInfo> ListContainers(
@@ -208,8 +209,7 @@ public:
         std::function<void(const boost::beast::http::message<false, boost::beast::http::buffer_body>&)> OnResponseHeader;
         std::function<void(const gsl::span<char>&)> OnResponse;
         std::function<void()> OnCompleted;
-        boost::beast::http::response_parser<boost::beast::http::buffer_body> Parser;
-        common::HttpHeaderEndDetector HeaderEnd;
+        common::HttpResponseHeaderParser Parser;
         std::optional<size_t> RemainingContentLength;
         std::optional<common::io::HTTPChunkBasedReadHandle> ResponseParser;
     };
@@ -282,7 +282,7 @@ private:
     ULONG m_connectTimeoutMs{};
     GUID m_vmId;
     shared::SocketChannel m_channel;
-    HANDLE m_exitingEvent;
+    std::vector<HANDLE> m_cancelEvents;
     wil::srwlock m_lock;
 };
 } // namespace wsl::windows::service::wslc

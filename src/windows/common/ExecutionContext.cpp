@@ -209,6 +209,11 @@ const std::optional<wsl::windows::common::Error>& ExecutionContext::ReportedErro
     return m_error;
 }
 
+void ExecutionContext::ClearError() noexcept
+{
+    RootContext().m_error.reset();
+}
+
 bool ExecutionContext::ShouldCollectErrorMessage()
 {
     return g_currentContext != nullptr && g_currentContext->CanCollectUserErrorMessage();
@@ -417,7 +422,7 @@ try
         }
     }
 }
-CATCH_LOG(); // Catch to avoid throwing from a destructor
+CATCH_LOG_RETURN(); // Catch to avoid throwing from a destructor
 
 bool COMServiceExecutionContext::CanCollectUserErrorMessage()
 {

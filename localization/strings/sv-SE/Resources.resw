@@ -144,7 +144,7 @@
     <value>Windows-undersystem för Linux gör att utvecklare kan köra en GNU/Linux-miljö, inklusive de flesta kommandoradsverktyg, verktyg och program, direkt i Windows, oförändrade, utan att behöva använda en traditionell virtuell dator eller installation med dubbel start.</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>Det gick inte att koppla från disken: {}. Mer information finns i 'dmesg' i WSL2.
+    <value>Det gick inte att koppla från disken: Linux-fel {}. Mer information finns i 'dmesg' i WSL2.
 Om du vill tvinga WSL2 att stoppa och koppla från disken kör du 'wsl.exe {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
@@ -171,9 +171,9 @@ Om du vill demontera och koppla från disken kör du 'wsl.exe {} {}'.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>Disken anslöts men kunde inte monteras: {}.
-Kör dmesg i WSL2 om du vill ha mer information.
-Om du vill koppla från disken kör du wsl.exe {} {}.</value>
+    <value>Disken anslöts men kunde inte monteras: Linux-fel {}.
+Mer information finns i ''dmesg'', som du kör i WSL2.
+Om du vill koppla från disken kör du ''wsl.exe {} {}''.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -710,6 +710,12 @@ Argument:
   <data name="MessageCheckingForUpdates" xml:space="preserve">
     <value>Letar efter uppdateringar.</value>
   </data>
+  <data name="MessageGitHubRateLimited" xml:space="preserve">
+    <value>Hastighetsgränsen för GitHub API har nåtts. Försök igen senare.</value>
+  </data>
+  <data name="MessageGitHubRateLimitedFallback" xml:space="preserve">
+    <value>Hastighetsgränsen för GitHub API har nåtts. Söker efter uppdateringar med Windows Update.</value>
+  </data>
   <data name="MessageDistroOnlyAvailableFromStore" xml:space="preserve">
     <value>Den här distributionen är endast tillgänglig från Microsoft Store.</value>
   </data>
@@ -907,6 +913,14 @@ Mer information om Admin Protection finns på https://aka.ms/apdevguide</value>
     <value>Det gick inte att skapa ett virtuellt nätverk med adressintervallet '{}', ett nytt nätverk med intervallet '{}', {} skapades</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>De sparade WSL NAT-nätverksinställningarna (intervall: '{}', gateway: '{}') är ogiltiga. WSL försöker välja ett nytt nätverksintervall.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>Den sparade WSL NAT IP-adressen '{}' är ogiltig för det sparade nätverksintervallet '{}'. WSL försöker tilldela en ny adress.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">
     <value>WSL:s NAT-nätverk ({}) står i konflikt med Dockers standardnätverk</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -958,7 +972,7 @@ Mer information om Admin Protection finns på https://aka.ms/apdevguide</value>
     <comment>"proxy" refers to a network proxy server. Use the standard networking term in your locale.</comment>
   </data>
   <data name="MessageProxyLocalhostSettingsDropped" xml:space="preserve">
-    <value>En konfiguration för localhost-proxy upptäcktes men speglades inte i WSL. WSL i NAT-läge stöder inte localhost-proxys.</value>
+    <value>En konfiguration för localhost-proxy upptäcktes men speglades inte i WSL. Den här proxyadressen stöds inte av den aktuella nätverkskonfigurationen.</value>
     <comment>"proxy" refers to a network proxy server. Use the standard networking term in your locale.</comment>
   </data>
   <data name="MessageProxyV6SettingsDropped" xml:space="preserve">
@@ -1173,6 +1187,10 @@ Försöker ladda ned...</value>
   <data name="MessageConfigVirtio9pDisabled" xml:space="preserve">
     <value>wsl2.virtio9p är inaktiverat och återgår till 9p med vsock-transport.</value>
   </data>
+  <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
+    <value>experimental.memoryPageSize=small stöds inte i den här versionen av Windows; återgår till medium.</value>
+    <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
+  </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
     <value>Consomme-nätverk stöds inte när wsl2.virtio är inaktiverat. Återgår till networkingMode {}.</value>
     <comment>{Locked="wsl2.virtio"}{Locked="Consomme"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1198,7 +1216,7 @@ Tidsgränsen för den här frågan går ut om 60 sekunder.</value>
   <data name="MessageErrorCode" xml:space="preserve">
     <value>{}
 Felkod: {}
-Om det här felet var oväntat kan du söka efter befintliga problem eller skapa ett nytt problem på https://github.com/microsoft/WSL/issues.</value>
+Om det här felet var oväntat kan du söka efter befintliga problem eller skapa ett nytt problem på https://github.com/microsoft/WSL/issues</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated{Locked="https://github.com/microsoft/WSL/issues"}</comment>
   </data>
   <data name="MessageInvalidJson" xml:space="preserve">
@@ -1269,6 +1287,10 @@ Se återställningsinstruktioner på: https://aka.ms/wsldiskmountrecovery</value
   </data>
   <data name="Settings_AutoMemoryReclaim.Header" xml:space="preserve">
     <value>Frigör automatiskt minne</value>
+  </data>
+  <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
+    <value>Välj storleken på de minnessidor som används av värden för den virtuella datorn. Standardvärdet small bevarar det befintliga minnesbeteendet. Om du ställer in experimental.memoryPageSize på medium används 2 MiB-minnessidor, vilket kan förbättra prestandan men ökar värdens minnesanvändning och allokeringsfördröjning. Värdet large är reserverat för framtida stöd och accepteras inte för närvarande.</value>
+    <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
     <value>Frigör automatiskt cachelagrat minne efter identifiering av inaktiv CPU-användning. Ställ in på gradvis för långsam frisläppning och dropcache för omedelbar frisläppning av cachelagrat minne.</value>
@@ -2074,23 +2096,23 @@ Du kan också komma åt fler VS Code-fjärralternativ via kommandopaletten inom 
     <value>Fortsätt att köra distributioner och den virtuella WSL-dator som är värd för dem från att stängas av automatiskt när de har varit inaktiva.</value>
   </data>
   <data name="Settings_KeepWslVmAlwaysOn.Header" xml:space="preserve">
-    <value>Keep WSL distro VM always on</value>
+    <value>Håll WSL-distro-VM alltid på</value>
   </data>
   <data name="Settings_KeepWslVmAlwaysOn.Description" xml:space="preserve">
-    <value>Your WSL distro VM won't shut down when idle, so new shells start instantly. Uses more memory while WSL is running. This will take effect in your next WSL session.</value>
+    <value>Din WSL-distro-VM stängs inte av vid inaktivitet, så nya skal startar direkt. Använder mer minne medan WSL körs. Detta börjar gälla i nästa WSL-session.</value>
   </data>
   <data name="Settings_KeepWslVmAlwaysOnToggleSwitch.AutomationProperties.Name" xml:space="preserve">
-    <value>Keep WSL distro VM always on</value>
+    <value>Håll WSL-distro-VM alltid på</value>
   </data>
   <data name="Settings_KeepWslVmAlwaysOnError.Title" xml:space="preserve">
-    <value>Couldn't change the keep-running setting</value>
+    <value>Det gick inte att ändra inställningen för att hålla igång</value>
   </data>
   <data name="Settings_KeepWslVmAlwaysOnError.Message" xml:space="preserve">
     <value>Kontrollera att .wslconfig inte är skrivskyddad och försök sedan igen.</value>
     <comment>{Locked=".wslconfig"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="Settings_KeepWslVmAlwaysOnOOBEFooter.Text" xml:space="preserve">
-    <value>You can change this anytime in WSL Settings under Optional Features.</value>
+    <value>Du kan ändra detta när som helst i WSL-inställningarna under Valfria funktioner.</value>
   </data>
   <data name="Settings_VMIdleTimeoutResetButton.Content" xml:space="preserve">
     <value>Återställ tidsgräns</value>
@@ -2266,6 +2288,9 @@ Användning:
   </data>
   <data name="MessageWslcContainerModeNoPorts" xml:space="preserve">
     <value>Portmappningar stöds inte med containernätverksläge. portar ägs av målcontainern.</value>
+  </data>
+  <data name="MessageWslcNetworkingDisabledNoPorts" xml:space="preserve">
+    <value>Portmappningar stöds inte när containernätverk är inaktiverat. Aktivera nätverk eller ta bort portmappningarna.</value>
   </data>
   <data name="MessageWslcContainerModeRequiresTarget" xml:space="preserve">
     <value>Målcontainernamn krävs för containernätverksläge.</value>
@@ -2450,10 +2475,6 @@ Användning:
   </data>
   <data name="WSLCCLI_CommandHasNoForwardArgumentsError" xml:space="preserve">
      <value>Ett ogiltigt extra argument påträffades: "{}"</value>
-     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_ValueMustBeLastInAliasChainError" xml:space="preserve">
-     <value>Aliasalternativ med ett värde måste vara sist i aliaskedjan: "{}"</value>
      <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_CopyrightHeader" xml:space="preserve">
@@ -2852,10 +2873,13 @@ Exempel: tar -cf - files | wslc container cp - CONTAINER:/path</value>
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>Starta en container.</value>
+    <value>Starta en eller flera stoppade containrar.</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>Startar en container.</value>
+    <value>Starta en eller flera stoppade containrar.</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>Det går inte att ansluta flera containrar samtidigt.</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>Visa användningsstatistik för containerresurser.</value>
@@ -3428,6 +3452,9 @@ Vid den första körningen skapas filen med alla inställningar kommenterade som
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>Fil eller – att läsa från stdin</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>Kör en init inuti behållaren som vidarebefordrar signaler och skördar processer</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>Anger sökväg till tar-arkivfilen som innehåller avbildningen</value>
   </data>
@@ -3717,10 +3744,6 @@ Vid den första körningen skapas filen med alla inställningar kommenterade som
   <data name="WSLCCLI_InvalidRestartPolicyError" xml:space="preserve">
     <value>Ogiltigt {} värde {}. Förväntade värden är no, always, on-failure[:max-retries] eller unless-stopped.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_UnsupportedRestartPolicyError" xml:space="preserve">
-    <value>Restart policy '{}' is not supported. Supported values are no and always.</value>
-    <comment>{Locked="no"}{Locked="always"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_InvalidProgressTypeError" xml:space="preserve">
     <value>Ogiltigt {}-värde: {} är inte en känd förloppstyp. Förloppstyper som stöds är: {}.</value>
@@ -4179,6 +4202,14 @@ Vid den första körningen skapas filen med alla inställningar kommenterade som
     <value>Det gick inte att återställa tidsstämpeln för containern {}</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="MessageWslcContainerStateLoadFailed" xml:space="preserve">
+    <value>Det gick inte att läsa in det beständiga tillståndet för containern {}. Ändringar i dess tillstånd sparas inte.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageWslcContainerStateSaveFailed" xml:space="preserve">
+    <value>Det gick inte att spara det beständiga tillståndet för containern {}</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageWslcImportProgressParseFailed" xml:space="preserve">
     <value>Det gick inte att parsa avbildningsimportförloppet</value>
     <comment>"Image" means a container image, as in Docker, not a picture or photo.</comment>
@@ -4214,8 +4245,8 @@ Vid den första körningen skapas filen med alla inställningar kommenterade som
     <value>Det gick inte att installera värdens betrodda rotcertifikat på den virtuella datorn: {}</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
-  <data name="MessageWslcLocalhostWriteFailed" xml:space="preserve">
-    <value>WSLC kunde inte skriva “{}” för att initiera lokal värdnamnsupplösning (gästfel {}).</value>
+  <data name="MessageWslcGuestFileWriteFailed" xml:space="preserve">
+    <value>WSLC kunde inte skriva “{}” i gästen (gästfel {}).</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslcDockerStartupTimedOut" xml:space="preserve">

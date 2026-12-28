@@ -26,6 +26,7 @@ Abstract:
 #include "wslc_schema.h"
 #include "WSLCCompat.h"
 #include "WSLCContainerMetadata.h"
+#include "WSLCContainerStateStore.h"
 #include "WSLCExitRequestState.h"
 #include "WSLCRestartBackoff.h"
 #include "WSLCRestartTransaction.h"
@@ -96,7 +97,10 @@ public:
         std::int64_t CreatedAt,
         WSLCProcessFlags InitProcessFlags,
         WSLCContainerFlags ContainerFlags,
-        WSLCContainerRestartPolicy RestartPolicy);
+        WSLCContainerRestartPolicy RestartPolicy,
+        ULONG RestartMaximumRetryCount,
+        const WSLCPersistedContainerState& PersistentState,
+        HRESULT PersistentStateLoadError);
 
     ~WSLCContainerImpl();
 
@@ -232,6 +236,15 @@ private:
     void RunPolicyRestart(std::uint64_t Token) noexcept;
     void OnPolicyRestartFailed(std::uint64_t Token) noexcept;
 
+    // Logs a failure to save the persisted state and warns the caller.
+    void ReportStateSaveFailure(HRESULT Result) noexcept;
+
+    // Records that a stop or kill request ended the container. Callers skip requests issued by session termination.
+    __requires_exclusive_lock_held(m_lock) void PersistManuallyStoppedLockHeld() noexcept;
+
+    // Evaluates the restart policy for a run that ended with ExitCode against the persisted lifecycle state.
+    __requires_lock_held(m_lock) bool PolicyRestartsContainerLockHeld(int ExitCode) const;
+
     // Undoes what the phases left half-done: releases the resources the stop phase held back and
     // requests the auto-delete OnStopped() deferred, returning that delete's transition.
     __requires_exclusive_lock_held(m_lock) std::shared_ptr<StateTransition> OnFailedRestartExclusiveLockHeld();
@@ -342,6 +355,12 @@ private:
     // Run duration is captured once at exit and reused for deferred policy decisions.
     const WSLCContainerRestartPolicy m_restartPolicy;
 
+    // Maximum number of policy restarts for the on-failure policy; 0 means unlimited.
+    const ULONG m_restartMaximumRetryCount;
+
+    // Exit code of the container's last run, used by the on-failure policy.
+    _Guarded_by_(m_lock) int m_lastExitCode = 0;
+
     // Successful stop or kill requests suppress restart for the run. In-flight requests defer the exit decision.
     _Guarded_by_(m_lock) WSLCExitRequestState m_exitRequests;
 
@@ -354,6 +373,9 @@ private:
 
     // Delay before the next policy restart; reset when a run lasts long enough or by an explicit start.
     _Guarded_by_(m_lock) WSLCRestartBackoff m_restartBackoff;
+
+    // State persisted across VM shutdown for the lifetime of the container. Internally synchronized.
+    WSLCContainerStateStore m_persistentState;
 };
 
 class DECLSPEC_UUID("B1F1C4E3-C225-4CAE-AD8A-34C004DE1AE4") WSLCContainer

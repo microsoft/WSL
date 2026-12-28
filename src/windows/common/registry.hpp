@@ -18,6 +18,10 @@ Abstract:
 
 namespace wsl::windows::common::registry {
 
+inline constexpr auto c_debugShellKey = L"DebugShell";
+
+wil::unique_hkey OpenOrCreateDebugShellKey();
+
 void ClearSubkeys(_In_ HKEY Key);
 
 wil::unique_hkey CreateKey(

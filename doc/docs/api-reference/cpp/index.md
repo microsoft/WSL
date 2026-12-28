@@ -10,6 +10,23 @@ This reference documents the **C++/WinRT projection** in `Microsoft::WSL::Contai
 
 The projection is layered as **Session → Container → Process**. Errors surface as `winrt::hresult_error`. Image and installation operations use `IAsyncActionWithProgress<T>`.
 
+## Shutdown and DLL lifetime
+
+For deterministic shutdown:
+
+1. Stop starting new SDK operations, and complete or cancel and await outstanding asynchronous operations.
+2. Call `Process::Close()` for processes created by `Container::CreateProcess()`, and `Container::Close()` for container-owned init-process callbacks. These calls wait for native callback rundown, so call them outside the corresponding IO callbacks and ensure the callbacks can return.
+3. Release all SDK objects, streams, event revokers, and activation factory references.
+4. If loading the SDK DLL explicitly, retain your loader reference while checking its [`DllCanUnloadNow`](https://learn.microsoft.com/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow) export. Wait for `S_OK` before calling `FreeLibrary()`.
+
+A `Process` returned by `Container::InitProcess()` shares container-owned IO callbacks. Closing that process handle does not guarantee callback rundown; call the owning `Container::Close()` before releasing init-process callback state.
+
+Calling `Close()` from the object's own IO callback fails and leaves the object open. Arrange for another thread to close it after the callback returns.
+
+Releasing the last object reference inside an IO callback defers cleanup until the callback can return. The SDK retains a temporary DLL loader reference while that cleanup runs. `DllCanUnloadNow` reports `S_FALSE` during deferred cleanup, including COM apartment teardown. Do not wait for unload readiness inside the callback that cleanup is waiting for.
+
+`FreeLibrary()` releases the caller's loader reference; it does not wait for SDK cleanup. The temporary SDK reference prevents premature unloading but does not replace the shutdown sequence above.
+
 ---
 
 ## In this reference

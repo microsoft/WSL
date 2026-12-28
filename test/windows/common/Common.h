@@ -81,6 +81,15 @@ using namespace std::chrono_literals;
         return; \
     }
 
+#define WINHTTP_PROXY_TEST_ONLY() \
+    { \
+        if (!TryLoadWinhttpProxyMethods()) \
+        { \
+            LogSkipped("Winhttp proxy APIs not present on this OS. Skipping test..."); \
+            return; \
+        } \
+    }
+
 #define SKIP_TEST_ARM64() \
     { \
         if constexpr (wsl::shared::Arm64) \
@@ -130,6 +139,12 @@ using namespace std::chrono_literals;
 #define WSL_TEST_CLASS(_name) \
     BEGIN_TEST_CLASS(_name) \
         WSL_TEST_CLASS_PROPERTIES \
+    END_TEST_CLASS()
+
+#define WSL_TEST_CLASS_WITH_PROPERTIES(_name, _properties) \
+    BEGIN_TEST_CLASS(_name) \
+        WSL_TEST_CLASS_PROPERTIES \
+        _properties \
     END_TEST_CLASS()
 
 #define WSLC_TEST_CLASS(_name) \
@@ -354,6 +369,22 @@ private:
     std::optional<std::wstring> m_originalValue;
 };
 
+class ScopedWindowsProxySettings
+{
+public:
+    ScopedWindowsProxySettings();
+    ~ScopedWindowsProxySettings();
+
+    NON_COPYABLE(ScopedWindowsProxySettings);
+    NON_MOVABLE(ScopedWindowsProxySettings);
+
+private:
+    DWORD m_flags{};
+    wil::unique_hglobal m_proxy;
+    wil::unique_hglobal m_bypasses;
+    wil::unique_hglobal m_autoconfigUrl;
+};
+
 class UniqueWebServer
 {
 public:
@@ -367,6 +398,8 @@ public:
     UniqueWebServer& operator=(UniqueWebServer&&) = delete;
 
 private:
+    void StartAndWaitForReady(LPWSTR commandLine);
+
     wil::unique_handle m_process;
 };
 
@@ -553,6 +586,7 @@ enum class DrvFsMode
 struct TestConfigDefaults
 {
     std::optional<size_t> vmIdleTimeout;
+    std::optional<int> instanceIdleTimeout;
     std::optional<bool> safeMode;
     std::optional<bool> guiApplications;
     std::optional<bool> earlyBootLogging;
@@ -606,6 +640,8 @@ void CreateUser(_In_ const std::wstring& Username, _Out_ PULONG Uid, _Out_ PULON
 
 bool TryLoadDnsResolverMethods() noexcept;
 
+bool TryLoadWinhttpProxyMethods() noexcept;
+
 bool AreExperimentalNetworkingFeaturesSupported();
 
 bool IsHyperVFirewallSupported() noexcept;
@@ -613,6 +649,8 @@ bool IsHyperVFirewallSupported() noexcept;
 bool IsMirroredNetworkingSupported();
 
 bool WslShutdown();
+
+void VerifyServiceBecomesIdle();
 
 void TerminateDistribution(LPCWSTR DistributionName = LXSS_DISTRO_NAME_TEST_L);
 
@@ -664,6 +702,8 @@ std::string EscapeString(const std::string& Input);
 void VerifyPatternMatch(const std::string& Content, const std::string& Pattern);
 
 std::filesystem::path GetTestImagePath(std::string_view imageName);
+
+std::filesystem::path GetInstalledWslToolsPath();
 
 void LoadTestImage(IWSLCSession& session, std::string_view imageName);
 

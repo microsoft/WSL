@@ -25,7 +25,7 @@ Abstract:
 namespace wsl::core::filesystem {
 
 /// <summary>
-/// Create a file owned by the specified user.
+/// Create a file owned by the specified user, with protected access for that user and BUILTIN\Administrators.
 /// </summary>
 wil::unique_hfile CreateFile(
     _In_ LPCWSTR fileName, _In_ DWORD desiredAccess, _In_ DWORD shareMode, _In_ DWORD creationDisposition, _In_ DWORD flagsAndAttributes, _In_ PSID userSid);
@@ -35,6 +35,12 @@ wil::unique_hfile CreateFile(
 /// Administrator access preserves compatibility with older WSL versions; inherited access is disabled.
 /// </summary>
 void CreateVhd(_In_ LPCWSTR target, _In_ ULONGLONG maximumSize, _In_ PSID userSid, _In_ BOOL sparse, _In_ BOOL fixed);
+
+/// <summary>
+/// Move a VHD, creating cross-volume copies with protected access for the user and BUILTIN\Administrators.
+/// The caller's token supplies the owner for a new file. Flags must not include MOVEFILE_COPY_ALLOWED.
+/// </summary>
+void MoveVhd(_In_ LPCWSTR source, _In_ LPCWSTR target, _In_ PSID userSid, _In_ DWORD flags);
 
 wil::unique_handle OpenVhd(_In_ LPCWSTR Path, _In_ VIRTUAL_DISK_ACCESS_MASK Mask);
 

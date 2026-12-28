@@ -3,6 +3,7 @@
 #pragma once
 
 #include <netlistmgr.h>
+#include <utility>
 
 #include "INetworkingEngine.h"
 #include "GnsChannel.h"
@@ -38,7 +39,7 @@ public:
     void FillInitialConfiguration(LX_MINI_INIT_NETWORKING_CONFIGURATION& message) override;
     void StartPortTracker(wil::unique_socket&& socket) override;
 
-    static wsl::windows::common::hcs::unique_hcn_network CreateNetwork(wsl::core::Config& config);
+    static wsl::windows::common::hcs::unique_hcn_network CreateNetwork(wsl::core::Config& config, _In_ HANDLE userToken, bool loadSavedNatIpAddress);
     static bool IsHyperVFirewallSupported(const wsl::core::Config& vmConfig) noexcept;
 
 private:
@@ -50,7 +51,7 @@ private:
     void RefreshGuestConnection(NL_NETWORK_CONNECTIVITY_HINT connectivityHint) noexcept;
     _Requires_lock_held_(m_lock)
     void UpdateDns(std::optional<PCWSTR> gatewayAddress = std::nullopt) noexcept;
-    void UpdateMtu();
+    void UpdateMtu() noexcept;
     void AttachEndpoint(networking::EphemeralHcnEndpoint&& endpoint, const wsl::shared::hns::HNSEndpoint& properties);
     void TelemetryConnectionCallback(NLM_CONNECTIVITY hostConnectivity, uint32_t telemetryCounter) noexcept;
 

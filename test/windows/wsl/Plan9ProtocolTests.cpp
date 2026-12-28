@@ -2,6 +2,7 @@
 
 #include "precomp.h"
 #include "Common.h"
+#include "hvsocket.hpp"
 #include "p9defs.h"
 
 namespace Plan9ProtocolTests {
@@ -61,13 +62,13 @@ namespace {
         buffer.insert(buffer.end(), value.begin(), value.end());
     }
 
-    std::vector<uint8_t> MakePlan9Message(Plan9MessageType type, std::vector<uint8_t> payload)
+    std::vector<uint8_t> MakePlan9Message(Plan9MessageType type, std::vector<uint8_t> payload, uint16_t tag = UINT16_MAX)
     {
         std::vector<uint8_t> message;
         message.reserve(sizeof(uint32_t) + sizeof(type) + sizeof(uint16_t) + payload.size());
         AppendU32(message, gsl::narrow<uint32_t>(sizeof(uint32_t) + sizeof(type) + sizeof(uint16_t) + payload.size()));
         AppendU8(message, static_cast<uint8_t>(type));
-        AppendU16(message, UINT16_MAX);
+        AppendU16(message, tag);
         message.insert(message.end(), payload.begin(), payload.end());
         return message;
     }
@@ -101,6 +102,14 @@ namespace {
             }
         }
     };
+
+    wil::unique_socket ConnectToDistroServer(ULONG port)
+    {
+        const auto [output, error] = LxsstuLaunchWslAndCaptureOutput(L"wslinfo --vm-id -n");
+        const auto vmId = wsl::shared::string::ToGuid(output);
+        VERIFY_IS_TRUE(vmId.has_value());
+        return wsl::windows::common::hvsocket::Connect(vmId.value(), port, nullptr, 5000);
+    }
 
     Plan9Server ConnectToServer()
     {
@@ -188,7 +197,7 @@ namespace {
         return response;
     }
 
-    Plan9Server ConnectToOpenedServer()
+    Plan9Server ConnectToAttachedServer()
     {
         auto server = ConnectToServer();
 
@@ -207,7 +216,14 @@ namespace {
         SendMessageAndExpectResponse(
             server.client.get(), MakePlan9Message(Plan9MessageType::Tattach, std::move(payload)), Plan9MessageType::Rattach);
 
-        payload.clear();
+        return server;
+    }
+
+    Plan9Server ConnectToOpenedServer()
+    {
+        auto server = ConnectToAttachedServer();
+
+        std::vector<uint8_t> payload;
         AppendU32(payload, 1);
         AppendU32(payload, 0);
         SendMessageAndExpectResponse(server.client.get(), MakePlan9Message(Plan9MessageType::Tlopen, std::move(payload)), Plan9MessageType::Rlopen);
@@ -254,6 +270,196 @@ class Plan9ProtocolTests
 
         const auto response = SendMessageAndExpectResponse(server.client.get(), c_versionRequest, Plan9MessageType::Rversion);
         VERIFY_IS_TRUE(std::ranges::equal(c_versionResponse, response));
+    }
+
+    WSL2_TEST_METHOD(VsockRejectsGuestConnections)
+    {
+        WslKeepAlive keepAlive;
+        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--system -u root --exec modprobe vsock_loopback"), 0u);
+
+        // Extract the hvsocket port used by the plan9 server.
+        auto [portOutput, warnings] = LxsstuLaunchWslAndCaptureOutput(
+            L"--exec sh -c \"pid=$(pgrep -f '^plan9 --control-socket ') && "
+            L"ss -H -l -n -p --vsock | awk -v owner=pid=$pid, 'index($0, owner) { split($5, address, /:/); print address[2] "
+            L"}'\"");
+
+        Trim(portOutput);
+        VERIFY_IS_FALSE(portOutput.empty());
+
+        size_t parsedLength{};
+        const auto port = std::stoul(portOutput, &parsedLength);
+        VERIFY_ARE_EQUAL(parsedLength, portOutput.size());
+
+        // Validate that connecting to the server from the host using that port works.
+        auto client = ConnectToDistroServer(port);
+        auto response = SendMessageAndExpectResponse(client.get(), c_versionRequest, Plan9MessageType::Rversion);
+        VERIFY_IS_TRUE(std::ranges::equal(c_versionResponse, response));
+
+        for (int attempt = 0; attempt < 2; ++attempt)
+        {
+            auto commandLine = LxssGenerateWslCommandLine(
+                std::format(L"-u root --exec timeout 10 socat -d -d -u VSOCK-CONNECT:1:{} STDOUT", port).c_str());
+
+            const auto [output, error, exitCode] = LxsstuLaunchCommandAndCaptureOutputWithResult(commandLine.data());
+            VERIFY_IS_TRUE(error.find(L"successfully connected") != std::wstring::npos);
+            VERIFY_IS_TRUE(exitCode == 0 || (exitCode == 1 && error.find(L"Connection reset by peer") != std::wstring::npos));
+            VERIFY_IS_TRUE(output.empty());
+        }
+
+        // Validate that the server still accepts clients after a rejected connection.
+        client.reset();
+        client = ConnectToDistroServer(port);
+        response = SendMessageAndExpectResponse(client.get(), c_versionRequest, Plan9MessageType::Rversion);
+        VERIFY_IS_TRUE(std::ranges::equal(c_versionResponse, response));
+    }
+
+    WSL2_TEST_METHOD(AttachRejectsInvalidUid)
+    {
+        auto server = ConnectToServer();
+        SendMessageAndExpectResponse(server.client.get(), c_versionRequest, Plan9MessageType::Rversion);
+
+        for (const auto* username : {"", "root"})
+        {
+            std::vector<uint8_t> payload;
+            AppendU32(payload, 1);
+            AppendU32(payload, UINT32_MAX);
+            AppendString(payload, username);
+            AppendString(payload, "");
+            AppendU32(payload, UINT32_MAX);
+
+            const auto response = SendMessageAndExpectResponse(
+                server.client.get(), MakePlan9Message(Plan9MessageType::Tattach, std::move(payload)), Plan9MessageType::Rlerror);
+
+            VERIFY_IS_TRUE(std::ranges::equal(c_invalidArgumentResponse, response));
+        }
+    }
+
+    WSL2_TEST_METHOD(UnknownMessageTypesRejected)
+    {
+        auto server = ConnectToServer();
+
+        for (const uint8_t type : {0, 10, 254, 255})
+        {
+            const auto response = SendMessageAndExpectResponse(
+                server.client.get(), MakePlan9Message(static_cast<Plan9MessageType>(type), {}), Plan9MessageType::Rlerror);
+            VERIFY_IS_TRUE(std::ranges::equal(c_invalidArgumentResponse, response));
+        }
+
+        const auto response = SendMessageAndExpectResponse(server.client.get(), c_versionRequest, Plan9MessageType::Rversion);
+        VERIFY_IS_TRUE(std::ranges::equal(c_versionResponse, response));
+    }
+
+    WSL2_TEST_METHOD(SelfReferentialFlushCompletes)
+    {
+        auto server = ConnectToServer();
+        const auto socket = server.client.get();
+        const DWORD timeout = 5000;
+        VERIFY_ARE_EQUAL(setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout)), 0);
+
+        for (const uint16_t tag : {uint16_t{0}, uint16_t{42}, uint16_t{42}})
+        {
+            std::vector<uint8_t> payload;
+            AppendU16(payload, tag);
+            const auto response = SendMessageAndExpectResponse(
+                socket, MakePlan9Message(Plan9MessageType::Tflush, std::move(payload), tag), Plan9MessageType::Rflush);
+            VERIFY_IS_TRUE(std::ranges::equal(MakePlan9Message(Plan9MessageType::Rflush, {}, tag), response));
+        }
+
+        std::vector<uint8_t> payload;
+        AppendU16(payload, 123);
+        const auto response = SendMessageAndExpectResponse(
+            socket, MakePlan9Message(Plan9MessageType::Tflush, std::move(payload), 42), Plan9MessageType::Rflush);
+        VERIFY_IS_TRUE(std::ranges::equal(MakePlan9Message(Plan9MessageType::Rflush, {}, 42), response));
+
+        const auto version = SendMessageAndExpectResponse(socket, c_versionRequest, Plan9MessageType::Rversion);
+        VERIFY_IS_TRUE(std::ranges::equal(c_versionResponse, version));
+    }
+
+    WSL2_TEST_METHOD(MutuallyReferentialFlushesComplete)
+    {
+        auto server = ConnectToServer();
+        const auto socket = server.client.get();
+        const DWORD timeout = 5000;
+        VERIFY_ARE_EQUAL(setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout)), 0);
+
+        for (const uint16_t count : {uint16_t{2}, uint16_t{3}})
+        {
+            std::vector<uint8_t> requests;
+            std::vector<std::vector<uint8_t>> expected;
+            for (uint16_t tag = 1; tag <= count; ++tag)
+            {
+                std::vector<uint8_t> payload;
+                AppendU16(payload, tag == count ? 1 : tag + 1);
+                const auto request = MakePlan9Message(Plan9MessageType::Tflush, std::move(payload), tag);
+                requests.insert(requests.end(), request.begin(), request.end());
+                expected.push_back(MakePlan9Message(Plan9MessageType::Rflush, {}, tag));
+            }
+
+            SendAll(socket, requests);
+            std::vector<std::vector<uint8_t>> responses;
+            for (uint16_t index = 0; index < count; ++index)
+            {
+                responses.push_back(ReceivePlan9Message(socket));
+            }
+
+            std::ranges::sort(responses);
+            VERIFY_IS_TRUE(responses == expected);
+        }
+
+        const auto version = SendMessageAndExpectResponse(socket, c_versionRequest, Plan9MessageType::Rversion);
+        VERIFY_IS_TRUE(std::ranges::equal(c_versionResponse, version));
+    }
+
+    WSL2_TEST_METHOD(GetLockIncludesClientIdInResponseSize)
+    {
+        auto server = ConnectToOpenedServer();
+        for (const size_t length : {0, 226, 227, 512})
+        {
+            const std::string clientId(length, 'a');
+            std::vector<uint8_t> payload;
+            AppendU32(payload, 1);
+            AppendU8(payload, static_cast<uint8_t>(::p9fs::LockType::ReadLock));
+            AppendU64(payload, 10);
+            AppendU64(payload, 20);
+            AppendU32(payload, 30);
+            AppendString(payload, clientId);
+
+            const auto response = SendMessageAndExpectResponse(
+                server.client.get(), MakePlan9Message(Plan9MessageType::Tgetlock, std::move(payload)), Plan9MessageType::Rgetlock);
+
+            payload.clear();
+            AppendU8(payload, static_cast<uint8_t>(::p9fs::LockType::Unlock));
+            AppendU64(payload, 10);
+            AppendU64(payload, 20);
+            AppendU32(payload, 30);
+            AppendString(payload, clientId);
+            VERIFY_IS_TRUE(std::ranges::equal(MakePlan9Message(Plan9MessageType::Rgetlock, std::move(payload)), response));
+        }
+    }
+
+    WSL2_TEST_METHOD(XattrCreateRejectsOversizedValues)
+    {
+        auto server = ConnectToAttachedServer();
+        constexpr uint64_t c_maximumValueSize = 64 * 1024;
+        for (const uint64_t size : {c_maximumValueSize + 1, UINT64_MAX, c_maximumValueSize})
+        {
+            std::vector<uint8_t> payload;
+            AppendU32(payload, 1);
+            AppendString(payload, "user.plan9-test");
+            AppendU64(payload, size);
+            AppendU32(payload, 0);
+            const auto responseType = size > c_maximumValueSize ? Plan9MessageType::Rlerror : Plan9MessageType::Rxattrcreate;
+            const auto response = SendMessageAndExpectResponse(
+                server.client.get(), MakePlan9Message(Plan9MessageType::Txattrcreate, std::move(payload)), responseType);
+
+            payload.clear();
+            if (size > c_maximumValueSize)
+            {
+                AppendU32(payload, E2BIG);
+            }
+
+            VERIFY_IS_TRUE(std::ranges::equal(MakePlan9Message(responseType, std::move(payload)), response));
+        }
     }
 
     WSL2_TEST_METHOD(XattrCommitsUseAttachedCredentials)
@@ -360,6 +566,17 @@ class Plan9ProtocolTests
             SendMessageAndExpectResponse(socket, MakePlan9Message(Plan9MessageType::Txattrwalk, std::move(payload)), Plan9MessageType::Rxattrwalk);
 
             payload.clear();
+            AppendU32(payload, c_xattrFid);
+            AppendU64(payload, 0);
+            AppendU32(payload, 0);
+            const auto emptyRead =
+                SendMessageAndExpectResponse(socket, MakePlan9Message(Plan9MessageType::Tread, std::move(payload)), Plan9MessageType::Rread);
+
+            payload.clear();
+            AppendU32(payload, 0);
+            VERIFY_IS_TRUE(std::ranges::equal(MakePlan9Message(Plan9MessageType::Rread, std::move(payload)), emptyRead));
+
+            payload.clear();
 
             AppendU32(payload, c_xattrFid);
             AppendU64(payload, 0);
@@ -397,6 +614,44 @@ class Plan9ProtocolTests
         const auto response =
             SendMessageAndExpectResponse(server.client.get(), MakePlan9Message(Plan9MessageType::Tread, {}), Plan9MessageType::Rlerror);
         VERIFY_IS_TRUE(std::ranges::equal(c_invalidArgumentResponse, response));
+    }
+
+    WSL2_TEST_METHOD(AttachRejectsTruncatedFields)
+    {
+        auto server = ConnectToServer();
+        SendMessageAndExpectResponse(server.client.get(), c_versionRequest, Plan9MessageType::Rversion);
+
+        std::vector<uint8_t> payload;
+        AppendU32(payload, 1);
+        AppendU32(payload, UINT32_MAX);
+        AppendString(payload, "user");
+        AppendString(payload, "");
+        AppendU32(payload, 0);
+        for (size_t length = 0; length < payload.size(); ++length)
+        {
+            const std::vector<uint8_t> truncated(payload.begin(), payload.begin() + length);
+            const auto response = SendMessageAndExpectResponse(
+                server.client.get(), MakePlan9Message(Plan9MessageType::Tattach, truncated), Plan9MessageType::Rlerror);
+            VERIFY_IS_TRUE(std::ranges::equal(c_invalidArgumentResponse, response));
+        }
+
+        SendMessageAndExpectResponse(
+            server.client.get(), MakePlan9Message(Plan9MessageType::Tattach, std::move(payload)), Plan9MessageType::Rattach);
+    }
+
+    WSL2_TEST_METHOD(WriteRejectsTruncatedPayload)
+    {
+        auto server = ConnectToOpenedServer();
+        for (const uint32_t count : {uint32_t{1}, UINT32_MAX})
+        {
+            std::vector<uint8_t> payload;
+            AppendU32(payload, 1);
+            AppendU64(payload, 0);
+            AppendU32(payload, count);
+            const auto response = SendMessageAndExpectResponse(
+                server.client.get(), MakePlan9Message(Plan9MessageType::Twrite, std::move(payload)), Plan9MessageType::Rlerror);
+            VERIFY_IS_TRUE(std::ranges::equal(c_invalidArgumentResponse, response));
+        }
     }
 
     // Validate that logging and processing a string that extends past the end of the message returns EINVAL.
@@ -445,6 +700,54 @@ class Plan9ProtocolTests
         const auto lockResponse = SendMessageAndExpectResponse(
             server.client.get(), MakePlan9Message(Plan9MessageType::Tlock, std::move(payload)), Plan9MessageType::Rlerror);
         VERIFY_IS_TRUE(std::ranges::equal(c_invalidArgumentResponse, lockResponse));
+    }
+
+    WSL2_TEST_METHOD(DeleteDanglingSymlink)
+    {
+        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"-u root mkdir /tmp/plan9-delete-symlink"), 0u);
+        auto cleanup = wil::scope_exit_log(
+            WI_DIAGNOSTICS_INFO, []() { VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"-u root rm -rf /tmp/plan9-delete-symlink"), 0u); });
+        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"-u root ln -s missing /tmp/plan9-delete-symlink/link"), 0u);
+
+        auto server = ConnectToServer();
+        const auto socket = server.client.get();
+        constexpr uint32_t c_rootFid = 1;
+        constexpr uint32_t c_linkFid = 2;
+
+        std::vector<uint8_t> payload;
+        AppendU32(payload, 8192);
+        AppendString(payload, ::p9fs::ProtocolVersionW);
+        SendMessageAndExpectResponse(socket, MakePlan9Message(Plan9MessageType::Tversion, std::move(payload)), Plan9MessageType::Rversion);
+
+        payload.clear();
+        AppendU32(payload, c_rootFid);
+        AppendU32(payload, ::p9fs::NoFid);
+        AppendString(payload, "");
+        AppendString(payload, "");
+        AppendU32(payload, 0);
+        SendMessageAndExpectResponse(socket, MakePlan9Message(Plan9MessageType::Tattach, std::move(payload)), Plan9MessageType::Rattach);
+
+        payload.clear();
+        AppendU32(payload, c_rootFid);
+        AppendU32(payload, c_linkFid);
+        AppendU32(payload, static_cast<uint32_t>(::p9fs::OpenFlags::NoAccess));
+        AppendU32(payload, static_cast<uint32_t>(::p9fs::WOpenFlags::DeleteAccess | ::p9fs::WOpenFlags::OpenSymlink));
+        AppendU32(payload, 0);
+        AppendU32(payload, 0);
+        AppendU64(payload, ::p9fs::GetAttrMode);
+        AppendU16(payload, 3);
+        AppendString(payload, "tmp");
+        AppendString(payload, "plan9-delete-symlink");
+        AppendString(payload, "link");
+        const auto response =
+            SendMessageAndExpectResponse(socket, MakePlan9Message(Plan9MessageType::Twopen, std::move(payload)), Plan9MessageType::Rwopen);
+        VERIFY_IS_GREATER_THAN(response.size(), static_cast<size_t>(::p9fs::HeaderSize));
+        VERIFY_ARE_EQUAL(static_cast<uint8_t>(::p9fs::WOpenStatus::Opened), response[::p9fs::HeaderSize]);
+
+        payload.clear();
+        AppendU32(payload, c_linkFid);
+        SendMessageAndExpectResponse(socket, MakePlan9Message(Plan9MessageType::Tremove, std::move(payload)), Plan9MessageType::Rremove);
+        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"-u root test ! -L /tmp/plan9-delete-symlink/link"), 0u);
     }
 };
 } // namespace Plan9ProtocolTests

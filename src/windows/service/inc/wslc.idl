@@ -217,6 +217,7 @@ typedef struct _WSLCProcessStartOptions
     ULONG TtyRows; // Only needed when tty fd's are passed.
     ULONG TtyColumns;
     [unique, string] LPCSTR DetachKeys;
+    BOOL Detach; // Exec only: start the process without attaching its IO.
 } WSLCProcessStartOptions;
 
 typedef struct _WSLCNamedVolume
@@ -378,6 +379,7 @@ typedef struct _WSLCContainerOptions
     WSLCStringArray CapAdd;
     WSLCStringArray CapDrop;
     WSLCContainerRestartPolicy RestartPolicy;
+    ULONG RestartPolicyMaximumRetryCount; // Only valid with WSLCContainerRestartPolicyOnFailure. 0 means unlimited.
 } WSLCContainerOptions;
 
 typedef char WSLCContainerId[WSLC_CONTAINER_ID_LENGTH + 1] ;
@@ -727,6 +729,7 @@ typedef struct _WSLCSessionInitSettings
     WSLCFeatureFlags FeatureFlags;
     [unique] LPCSTR RootVhdTypeOverride;
     ULONG IdleTimeoutSec;
+    [unique] LPCSTR HostLoopback;
     [unique] LPCSTR DockerDaemonConfig;
 } WSLCSessionInitSettings;
 

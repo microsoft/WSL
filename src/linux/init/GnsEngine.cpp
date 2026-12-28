@@ -1,5 +1,6 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
+#include <algorithm>
 #include <iostream>
 #include <locale>
 #include <regex>
@@ -349,8 +350,15 @@ void GnsEngine::ProcessLinkChange(Interface& interface, const wsl::shared::hns::
 
     if (link.Connected && link.NlMtu != 0)
     {
-        GNS_LOG_INFO("Setting MTU to {} on interfaceName {} ", link.NlMtu, interface.Name().c_str());
-        interface.SetMtu(link.NlMtu);
+        const auto maxMtu = interface.GetMaxMtu();
+        const auto mtu = std::min(link.NlMtu, maxMtu.value_or(link.NlMtu));
+        if (mtu < link.NlMtu)
+        {
+            LOG_WARNING("Clamping MTU on {} from {} to {}", interface.Name().c_str(), link.NlMtu, mtu);
+        }
+
+        GNS_LOG_INFO("Setting MTU to {} on interfaceName {}", mtu, interface.Name().c_str());
+        interface.SetMtu(mtu);
     }
 
     if (link.Connected && link.Metric != 0)

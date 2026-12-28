@@ -144,8 +144,8 @@
     <value>Windows Subsystem for Linux 使开发人员可以直接在 Windows 上运行未经修改的 GNU/Linux 环境 -- 包括大多数命令行工具、实用工具和应用程序 -- 而无需传统虚拟机或双引导设置的开销。</value>
   </data>
   <data name="MessageDetachFailed" xml:space="preserve">
-    <value>磁盘分离失败： {}。有关详细信息，请在 WSL2 内运行 “dmesg”。
-若要强制 WSL2 停止并分离磁盘，请运行“wsl.exe {}”。</value>
+    <value>磁盘分离失败: Linux 错误 {}。如需更多详细信息，请在 WSL2 中运行 "dmesg"。
+若要强制 WSL2 停止并分离磁盘，请运行 "wsl.exe {}"。</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageDiskAlreadyAttached" xml:space="preserve">
@@ -171,9 +171,9 @@
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDiskMountFailed" xml:space="preserve">
-    <value>已连接磁盘，但装载失败: {}。
-有关更多详细信息，请在 WSL2 中运行“dmesg”。
-若要分离磁盘，请运行“wsl.exe {} {}”。</value>
+    <value>磁盘已附加但装载失败: Linux 错误 {}。
+如需更多详细信息，请在 WSL2 中运行 "dmesg"。
+若要分离磁盘，请运行 "wsl.exe {} {}"。</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
   <data name="MessageDistributionListOnline" xml:space="preserve">
@@ -710,6 +710,12 @@ Windows 版本: {}</value>
   <data name="MessageCheckingForUpdates" xml:space="preserve">
     <value>正在检查更新。</value>
   </data>
+  <data name="MessageGitHubRateLimited" xml:space="preserve">
+    <value>已达到 GitHub API 速率限制。请稍后重试。</value>
+  </data>
+  <data name="MessageGitHubRateLimitedFallback" xml:space="preserve">
+    <value>已达到 GitHub API 速率限制。正在使用 Windows 更新检查更新。</value>
+  </data>
   <data name="MessageDistroOnlyAvailableFromStore" xml:space="preserve">
     <value>此分发仅可从 Microsoft Store 获得。</value>
   </data>
@@ -907,6 +913,14 @@ Windows 版本: {}</value>
     <value>无法创建地址范围为“{}”的虚拟网络，已创建具有以下范围的新网络:“{}”，{}</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="MessageInvalidSavedNatSettings" xml:space="preserve">
+    <value>保存 (范围“{}”、网关“{}”) 的 WSL NAT 网络设置无效。WSL 将尝试选择新的网络范围。</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageInvalidSavedNatIpAddress" xml:space="preserve">
+    <value>保存的 WSL NAT IP 地址“{}”对于保存的网络范围“{}”无效。WSL 将尝试分配新地址。</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageNatNetworkDockerCollision" xml:space="preserve">
     <value>WSL 的 NAT 网络 ({}) 与 docker 的默认网络冲突</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -958,7 +972,7 @@ Windows 版本: {}</value>
     <comment>"proxy" refers to a network proxy server. Use the standard networking term in your locale.</comment>
   </data>
   <data name="MessageProxyLocalhostSettingsDropped" xml:space="preserve">
-    <value>检测到 localhost 代理配置，但未镜像到 WSL。NAT 模式下的 WSL 不支持 localhost 代理。</value>
+    <value>检测到 localhost 代理配置，但未镜像到 WSL。当前网络配置不支持此代理地址。</value>
     <comment>"proxy" refers to a network proxy server. Use the standard networking term in your locale.</comment>
   </data>
   <data name="MessageProxyV6SettingsDropped" xml:space="preserve">
@@ -1173,6 +1187,10 @@ Windows 版本: {}</value>
   <data name="MessageConfigVirtio9pDisabled" xml:space="preserve">
     <value>已禁用 wsl2.virtio9p，使用 vsock 传输回退到 9p。</value>
   </data>
+  <data name="MessageMemoryPageSizeSmallNotSupported" xml:space="preserve">
+    <value>此版本的 Windows 不支持 experimental.memoryPageSize=small；将回退到 medium。</value>
+    <comment>{Locked="experimental.memoryPageSize=small"}{Locked="medium"}</comment>
+  </data>
   <data name="MessageConsommeRequiresVirtio" xml:space="preserve">
     <value>当 wsl2.virtio 被禁用时，不支持 Consomme 网络；将回退到 networkingMode {}。</value>
     <comment>{Locked="wsl2.virtio"}{Locked="Consomme"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
@@ -1198,7 +1216,7 @@ Windows 版本: {}</value>
   <data name="MessageErrorCode" xml:space="preserve">
     <value>{}
 错误代码： {}
-如果此错误是意外错误，请考虑搜索现有问题或在 https://github.com/microsoft/WSL/issues 提交新问题。</value>
+如果此错误是意外错误，请考虑搜索现有问题或在 https://github.com/microsoft/WSL/issues 提交新问题</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated{Locked="https://github.com/microsoft/WSL/issues"}</comment>
   </data>
   <data name="MessageInvalidJson" xml:space="preserve">
@@ -1269,6 +1287,10 @@ Windows 版本: {}</value>
   </data>
   <data name="Settings_AutoMemoryReclaim.Header" xml:space="preserve">
     <value>自动内存回收</value>
+  </data>
+  <data name="Settings_MemoryPageSize.Description" xml:space="preserve">
+    <value>选择虚拟机主机的后备页大小。默认的 small 值可保留现有的内存行为。将 experimental.memoryPageSize 设置为 medium 后，将使用 2 MiB 后备页，这可能会提升性能，但会增加主机内存使用量和分配延迟。large 值将预留，用于未来提供支持，目前尚不可用。</value>
+    <comment>{Locked="small"}{Locked="experimental.memoryPageSize"}{Locked="medium"}{Locked="large"}</comment>
   </data>
   <data name="Settings_AutoMemoryReclaim.Description" xml:space="preserve">
     <value>检测到空闲 CPU 使用情况后自动释放缓存内存。设为 gradual 缓慢释放；设为 dropcache 迅速释放。</value>
@@ -2267,6 +2289,9 @@ Windows 版本: {}</value>
   <data name="MessageWslcContainerModeNoPorts" xml:space="preserve">
     <value>容器网络模式不支持端口映射；端口由目标容器拥有。</value>
   </data>
+  <data name="MessageWslcNetworkingDisabledNoPorts" xml:space="preserve">
+    <value>禁用容器网络时不支持端口映射。启用网络或删除端口映射。</value>
+  </data>
   <data name="MessageWslcContainerModeRequiresTarget" xml:space="preserve">
     <value>容器网络模式需要目标容器名称。</value>
   </data>
@@ -2450,10 +2475,6 @@ Windows 版本: {}</value>
   </data>
   <data name="WSLCCLI_CommandHasNoForwardArgumentsError" xml:space="preserve">
      <value>遇到无效的额外参数:“{}”</value>
-     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_ValueMustBeLastInAliasChainError" xml:space="preserve">
-     <value>带有值的别名选项必须位于别名链末尾:“{}”</value>
      <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_CopyrightHeader" xml:space="preserve">
@@ -2850,10 +2871,13 @@ Windows 版本: {}</value>
     <comment>{Locked="--detach "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_ContainerStartDesc" xml:space="preserve">
-    <value>启动容器。</value>
+    <value>启动一个或多个停止的容器。</value>
   </data>
   <data name="WSLCCLI_ContainerStartLongDesc" xml:space="preserve">
-    <value>启动容器。</value>
+    <value>启动一个或多个停止的容器。</value>
+  </data>
+  <data name="WSLCCLI_ContainerStartAttachMultipleError" xml:space="preserve">
+    <value>无法同时附加多个容器。</value>
   </data>
   <data name="WSLCCLI_ContainerStatsDesc" xml:space="preserve">
     <value>显示容器资源使用统计信息。</value>
@@ -3426,6 +3450,9 @@ Windows 版本: {}</value>
   <data name="WSLCCLI_ImportFileArgDescription" xml:space="preserve">
     <value>文件或 - 从 stdin 读取</value>
   </data>
+  <data name="WSLCCLI_InitArgDescription" xml:space="preserve">
+    <value>在容器内运行 init，以转发信号并回收进程</value>
+  </data>
   <data name="WSLCCLI_InputArgDescription" xml:space="preserve">
     <value>提供包含图像的 tar 存档文件的路径</value>
   </data>
@@ -3715,10 +3742,6 @@ Windows 版本: {}</value>
   <data name="WSLCCLI_InvalidRestartPolicyError" xml:space="preserve">
     <value>无效 {} 值 '{}'。预期为 no、always、on-failure[:max-retries] 或 unless-stopped。</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
-  </data>
-  <data name="WSLCCLI_UnsupportedRestartPolicyError" xml:space="preserve">
-    <value>Restart policy '{}' is not supported. Supported values are no and always.</value>
-    <comment>{Locked="no"}{Locked="always"}{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="WSLCCLI_InvalidProgressTypeError" xml:space="preserve">
     <value>无效的 {} 值: {} 不是可识别的进度类型。支持的进度类型为: {}。</value>
@@ -4177,6 +4200,14 @@ Windows 版本: {}</value>
     <value>未能还原容器 '{}' 的时间戳</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="MessageWslcContainerStateLoadFailed" xml:space="preserve">
+    <value>无法加载容器 '{}' 的持久状态。不会保存对其状态的更改。</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageWslcContainerStateSaveFailed" xml:space="preserve">
+    <value>无法保存容器 “{}” 的持久状态</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageWslcImportProgressParseFailed" xml:space="preserve">
     <value>未能分析映像导入进度</value>
     <comment>"Image" means a container image, as in Docker, not a picture or photo.</comment>
@@ -4212,8 +4243,8 @@ Windows 版本: {}</value>
     <value>未能将主机受信任的根证书安装到 VM 中： {}</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
-  <data name="MessageWslcLocalhostWriteFailed" xml:space="preserve">
-    <value>WSLC could not write '{}' to initialize local hostname resolution (guest error {}).</value>
+  <data name="MessageWslcGuestFileWriteFailed" xml:space="preserve">
+    <value>WSLC 无法在来宾中写入 "{}" (来宾错误 {})。</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslcDockerStartupTimedOut" xml:space="preserve">

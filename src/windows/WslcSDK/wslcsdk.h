@@ -235,6 +235,8 @@ typedef enum WslcContainerStartFlags
 {
     WSLC_CONTAINER_START_FLAG_NONE = 0x00000000,
     WSLC_CONTAINER_START_FLAG_ATTACH = 0x00000001,
+    // Registers the init process IO callbacks without delivering them until WslcActivateContainerIOCallbacks is called.
+    WSLC_CONTAINER_START_FLAG_DEFER_IO_CALLBACKS = 0x00000002,
 
 } WslcContainerStartFlags;
 
@@ -391,7 +393,7 @@ STDAPI WslcDeleteContainer(_In_ WslcContainer container, _In_ WslcDeleteContaine
 //   - Returns WSLC_E_NETWORK_NOT_FOUND if no network matches network->name.
 //   - Returns WSLC_E_NETWORK_PREFIX_AMBIGUOUS if network->name is an ID prefix that matches more than one network.
 //   - Returns E_INVALIDARG if the container's networking mode does not support additional networks.
-//   - Returns WSLC_E_RUNTIME_UPDATE_NEEDED if the installed WSL runtime does not support this operation.
+//   - Requires WSL 3.1.0 or later; returns WSLC_E_RUNTIME_UPDATE_NEEDED on older runtimes.
 STDAPI WslcConnectContainerNetwork(_In_ WslcContainer container, _In_ const WslcContainerNetwork* network, _Outptr_opt_result_z_ PWSTR* errorMessage);
 
 // Disconnects a created or running container from a session network.
@@ -412,7 +414,7 @@ STDAPI WslcConnectContainerNetwork(_In_ WslcContainer container, _In_ const Wslc
 // Notes:
 //   - Returns WSLC_E_NETWORK_NOT_FOUND if no network matches nameOrId.
 //   - Returns WSLC_E_NETWORK_PREFIX_AMBIGUOUS if nameOrId is an ID prefix that matches more than one network.
-//   - Returns WSLC_E_RUNTIME_UPDATE_NEEDED if the installed WSL runtime does not support this operation.
+//   - Requires WSL 3.1.0 or later; returns WSLC_E_RUNTIME_UPDATE_NEEDED on older runtimes.
 STDAPI WslcDisconnectContainerNetwork(_In_ WslcContainer container, _In_z_ PCSTR nameOrId, _Outptr_opt_result_z_ PWSTR* errorMessage);
 
 // PROCESS DEFINITIONS
@@ -515,6 +517,13 @@ STDAPI WslcSetProcessSettingsCallbacks(_In_ WslcProcessSettings* processSettings
 // Must be called before WslcStartContainer (with WSLC_CONTAINER_START_FLAG_ATTACH).
 // Has no effect on a container that is already running.
 STDAPI WslcSetContainerInitProcessIOCallbacks(_In_ WslcContainer container, _In_ const WslcProcessCallbacks* callbacks, _In_opt_ PVOID context);
+
+// Starts delivering the init process IO callbacks of a container started with WSLC_CONTAINER_START_FLAG_DEFER_IO_CALLBACKS.
+// Notes:
+//   - Until this is called, process output is held in the IO pipes. If they fill up, the init process blocks on writes.
+//   - Callbacks that are never activated are discarded when the container is released, and onExit is not called.
+//   - Succeeds without effect if the container has no init process IO callbacks or they are already active.
+STDAPI WslcActivateContainerIOCallbacks(_In_ WslcContainer container);
 
 // PROCESS MANAGEMENT
 

@@ -41,7 +41,7 @@ struct Process : ProcessT<Process>
     void Exited(winrt::event_token const& token) noexcept;
 
     void Close();
-    static void final_release(std::unique_ptr<Process> self);
+    static void final_release(std::unique_ptr<Process> self) noexcept;
 
     WslcProcess ToHandle();
     ProcessOutputMode OutputMode();
@@ -55,7 +55,6 @@ private:
     void EnsureNotStarted() const;
     void EnsureCanStart() const;
 
-    void ApplyCallbacksToSettings();
     void StartWaitingForExit();
     winrt::Windows::Foundation::IAsyncAction StartWaitingForExitAsync();
 

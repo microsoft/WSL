@@ -46,6 +46,12 @@ inline const rtattr* NetlinkMessage<ifaddrmsg>::FirstAttribute() const
 }
 
 template <>
+inline const rtattr* NetlinkMessage<ifinfomsg>::FirstAttribute() const
+{
+    return IFLA_RTA(Payload());
+}
+
+template <>
 inline const rtattr* NetlinkMessage<inet_diag_msg>::FirstAttribute() const
 {
     return reinterpret_cast<const rtattr*>(reinterpret_cast<const char*>(Payload()) + NLMSG_ALIGN(sizeof(inet_diag_msg)));

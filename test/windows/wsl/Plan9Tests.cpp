@@ -375,6 +375,21 @@ class Plan9Tests
         VERIFY_ARE_EQUAL(STATUS_NOT_A_DIRECTORY, status);
     }
 
+    WSL2_TEST_METHOD(TestCreateDirectoryRetainedHandle)
+    {
+        const auto parentId = GetFileId({});
+        wil::unique_hfile file;
+        IO_STATUS_BLOCK ioStatus{};
+        VERIFY_NT_SUCCESS(CreateFileNt(&file, LXSST_P9_TEST_DIR L"\\createdirtest", FILE_GENERIC_READ, ioStatus, FILE_CREATE, 0, FILE_DIRECTORY_FILE));
+        VERIFY_ARE_EQUAL(static_cast<ULONG_PTR>(FILE_CREATED), ioStatus.Information);
+
+        BY_HANDLE_FILE_INFORMATION info{};
+        VERIFY_WIN32_BOOL_SUCCEEDED(GetFileInformationByHandle(file.get(), &info));
+        const auto fileId = static_cast<ULONGLONG>(info.nFileIndexHigh) << 32 | info.nFileIndexLow;
+        VERIFY_ARE_NOT_EQUAL(parentId, fileId);
+        VERIFY_ARE_EQUAL(GetFileId(L"\\createdirtest"), fileId);
+    }
+
     static auto EnablePlan9Logging()
     {
         auto config = std::make_unique<DistroFileChange>(L"/etc/wsl.conf", false);
@@ -391,6 +406,7 @@ class Plan9Tests
         // This test has proven to be unstable, most likely because another program opens a file inside the distro, which prevents it from terminating.
         SKIP_TEST_UNSTABLE();
 
+        WslConfigChange config(LxssGenerateTestConfig({.instanceIdleTimeout = 10000}));
         auto revertLogging = EnablePlan9Logging();
 
         auto dumpLogs = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
@@ -421,7 +437,7 @@ class Plan9Tests
         VERIFY_ARE_EQUAL(getDistroState(), LxssDistributionStateRunning);
 
         // Validate that the distro does not terminate until the file is closed
-        // Note: Distributions time out after 10 seconds.
+        // The configured idle timeout is 10 seconds.
         std::this_thread::sleep_for(std::chrono::seconds(20));
 
         // Close the file and make sure that the distro terminates
@@ -522,6 +538,34 @@ class Plan9Tests
         const auto replacementContents = LxsstuLaunchWslAndCaptureOutput(std::format(L"cat /data/p9_test/{}", c_fileName));
         VERIFY_ARE_EQUAL(std::format(L"{}", c_replacementData), replacementContents.first);
         VERIFY_ARE_EQUAL(std::format(L"{}", c_originalData).substr(0, c_truncatedSize), originalContents.first);
+    }
+
+    TEST_METHOD(DirectoryAddAccess)
+    {
+        // 9P2000W support is required for this test to pass.
+        if (!IsWindowsServer() && !wsl::windows::common::helpers::IsWindows11OrAbove())
+        {
+            LogSkipped("This test is skipped on Windows 10");
+            return;
+        }
+
+        VERIFY_ARE_EQUAL(
+            0u,
+            LxsstuLaunchWsl(L"-u root cd /data/p9_test && mkdir -m 555 read-only && mkdir -m 700 writable && "
+                            L"mkdir -m 600 no-search && chown nobody writable no-search"));
+
+        auto restart = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { TerminateDistribution(); });
+        DistroFileChange config(L"/etc/wsl.conf", false);
+        config.SetContent(L"[user]\ndefault=nobody\n");
+        TerminateDistribution();
+
+        constexpr ACCESS_MASK add = FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY;
+        wil::unique_handle handle;
+        IO_STATUS_BLOCK ioStatus{};
+        VERIFY_NT_SUCCESS(CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\read-only", FILE_LIST_DIRECTORY, ioStatus));
+        VERIFY_ARE_EQUAL(STATUS_ACCESS_DENIED, CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\read-only", add, ioStatus));
+        VERIFY_NT_SUCCESS(CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\writable", add, ioStatus));
+        VERIFY_ARE_EQUAL(STATUS_ACCESS_DENIED, CreateFileNt(handle.put(), LXSST_P9_TEST_DIR L"\\no-search", add, ioStatus));
     }
 
     /* Plan9 Test Helper Methods */

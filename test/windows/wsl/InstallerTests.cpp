@@ -17,11 +17,15 @@ Abstract:
 #include <msiquery.h>
 
 #include "Common.h"
+#include "InstallGuard.h"
 #include "registry.hpp"
 #include "PluginTests.h"
+#include "WSLCProcessLauncher.h"
+#include "wslc.h"
 #include "wslcsdk.h"
 
 using namespace wsl::windows::common::registry;
+using wsl::windows::common::WSLCProcessLauncher;
 using unique_msi_handle = wil::unique_any<MSIHANDLE, decltype(MsiCloseHandle), &MsiCloseHandle>;
 
 extern std::wstring g_dumpFolder;
@@ -183,6 +187,17 @@ class InstallerTests
         }
     }
 
+    DWORD RunDirectMsiInstall(LPCWSTR Args = L"")
+    {
+        PrepareForMsiOperation();
+        const auto previousUi = MsiSetInternalUI(INSTALLUILEVEL_NONE, nullptr);
+        auto restoreUi = wil::scope_exit([&]() { MsiSetInternalUI(previousUi, nullptr); });
+
+        // Call from the test host so CLIENTPROCESSID does not identify an explicit installer.
+        const auto args = std::format(L"MSIRESTARTMANAGERCONTROL=Disable {} REBOOT=ReallySuppress", Args);
+        return MsiInstallProductW(m_msiPath.c_str(), args.c_str());
+    }
+
     std::wstring GetMsiProductCode() const
     {
         return wsl::windows::common::registry::ReadString(m_lxssKey.get(), L"MSI", L"ProductCode", L"");
@@ -268,7 +283,10 @@ class InstallerTests
 
     void WaitForMsiPackageInstall()
     {
-        auto pred = [this]() { THROW_HR_IF(E_FAIL, !IsMsiPackageInstalled()); };
+        auto pred = [this]() {
+            THROW_HR_IF(E_FAIL, !IsMsiPackageInstalled());
+            THROW_HR_IF(E_FAIL, IsMsixInstallerInstalled() && GetWslInstallerServiceState() == SERVICE_START_PENDING);
+        };
 
         try
         {
@@ -312,10 +330,13 @@ class InstallerTests
     {
         ValidateInstalledVersion(expectedVersion);
 
-        auto checkInstalled = []() {
+        const auto sharingViolationMessage =
+            wsl::windows::common::wslutil::GetSystemErrorString(HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION));
+        auto checkInstalled = [sharingViolationMessage]() {
             auto commandLine = LxssGenerateWslCommandLine(L"echo OK");
-            auto [output, _, exitCode] = LxsstuLaunchCommandAndCaptureOutputWithResult(commandLine.data());
-            if (exitCode != 0 && output.find(L"Wsl/ERROR_SHARING_VIOLATION") != std::wstring::npos)
+            auto [output, error, exitCode] = LxsstuLaunchCommandAndCaptureOutputWithResult(commandLine.data());
+            if (exitCode != 0 && (output.find(L"Wsl/ERROR_SHARING_VIOLATION") != std::wstring::npos ||
+                                  error.find(sharingViolationMessage) != std::wstring::npos))
             {
                 THROW_HR(HRESULT_FROM_WIN32(ERROR_RETRY));
             }
@@ -323,7 +344,8 @@ class InstallerTests
             return std::make_pair(exitCode, output);
         };
 
-        // When upgrading from MSIX, wsl.exe might not be available right away. Retry if we get Wsl/ERROR_SHARING_VIOLATION back.
+        // When upgrading from MSIX, wsl.exe might not be available right away. Retry on sharing violations from either
+        // the packaged WSL error or the inbox launcher.
         std::wstring output;
         int exitCode = -1;
         try
@@ -347,6 +369,44 @@ class InstallerTests
 
         VERIFY_ARE_EQUAL(version, expectedVersion);
         VERIFY_IS_FALSE(GetMsiProductCode().empty());
+
+        constexpr DWORD c_serviceAcgMinBuild = 27841;
+        const auto buildNumber = wsl::windows::common::helpers::GetWindowsVersion().BuildNumber;
+        if (buildNumber >= c_serviceAcgMinBuild)
+        {
+            constexpr DWORD c_acgMitigationFlag = 0x800;
+            const auto mitigationFlags =
+                ReadDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\WSLService", L"MitigationFlags", 0);
+
+            VERIFY_ARE_EQUAL(mitigationFlags & c_acgMitigationFlag, c_acgMitigationFlag);
+
+            const WslKeepAlive keepAlive;
+
+            const wil::unique_schandle service{OpenServiceW(m_scm.get(), L"WSLService", SERVICE_QUERY_STATUS)};
+            VERIFY_IS_NOT_NULL(service);
+            const auto [state, pid] = GetServiceState(service.get());
+
+            VERIFY_ARE_EQUAL(state, static_cast<DWORD>(SERVICE_RUNNING));
+            VERIFY_ARE_NOT_EQUAL(pid, 0u);
+
+            const auto privilegeState = wsl::windows::common::security::AcquirePrivilege(SE_DEBUG_NAME);
+            const wil::unique_handle process{OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid)};
+            THROW_LAST_ERROR_IF_NULL(process);
+
+            PROCESS_MITIGATION_DYNAMIC_CODE_POLICY dynamicCodePolicy{};
+
+            VERIFY_WIN32_BOOL_SUCCEEDED(
+                GetProcessMitigationPolicy(process.get(), ProcessDynamicCodePolicy, &dynamicCodePolicy, sizeof(dynamicCodePolicy)));
+
+            VERIFY_IS_TRUE(dynamicCodePolicy.ProhibitDynamicCode);
+            VERIFY_IS_FALSE(dynamicCodePolicy.AllowThreadOptOut);
+            VERIFY_IS_FALSE(dynamicCodePolicy.AllowRemoteDowngrade);
+        }
+        else
+        {
+            VERIFY_ARE_EQUAL(
+                -1, ReadDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\WSLService", L"MitigationFlags", -1));
+        }
 
         // TODO: check wslsupport, wslapi and p9rdr
     }
@@ -611,6 +671,29 @@ class InstallerTests
         VERIFY_ARE_EQUAL(versionValue, WIDEN(WSL_PACKAGE_VERSION));
     }
 
+    TEST_METHOD(MsixInstallerInstallsWhileWslIsBusy)
+    {
+#ifdef WSL_OFFICIAL_BUILD
+        LogSkipped("This test case requires a non-official build");
+        return;
+#else
+        auto restore = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { InstallMsi(); });
+
+        UninstallMsix();
+        UninstallMsi();
+        VERIFY_IS_FALSE(IsMsiPackageInstalled());
+        VERIFY_IS_FALSE(IsMsixInstalled());
+
+        RegistryKeyChange<std::wstring> busy(HKEY_LOCAL_MACHINE, c_configKey, L"InstallBusy", L"1");
+        InstallMsix();
+        ValidatePackageInstalledProperly();
+        VERIFY_IS_TRUE(IsMsiPackageInstalled());
+        VERIFY_IS_TRUE(IsMsixInstalled());
+        VERIFY_IS_TRUE(IsMsixInstallerInstalled());
+        restore.release();
+#endif
+    }
+
     TEST_METHOD(MsixInstallerUpgradesWithLogFile)
     {
         // Remove the MSIX package
@@ -753,6 +836,253 @@ class InstallerTests
         VERIFY_IS_LESS_THAN(removeExistingProducts, installFinalize, L"RemoveExistingProducts must precede InstallFinalize");
     }
 
+    TEST_METHOD(MsiRunningInstanceGuardPrecedesShutdown)
+    {
+        unique_msi_handle database;
+        THROW_IF_WIN32_ERROR(MsiOpenDatabaseW(m_msiPath.c_str(), MSIDBOPEN_READONLY, &database));
+
+        const auto guard = GetMsiSequenceNumber(database.get(), L"CheckForRunningInstances");
+        VERIFY_IS_GREATER_THAN(guard, 0);
+        VERIFY_IS_LESS_THAN(guard, GetMsiSequenceNumber(database.get(), L"InstallValidate"));
+        VERIFY_IS_LESS_THAN(guard, GetMsiSequenceNumber(database.get(), L"RemoveExistingProducts"));
+        VERIFY_IS_LESS_THAN(guard, GetMsiSequenceNumber(database.get(), L"StopServices"));
+    }
+
+    TEST_METHOD(MsiDetectsWslCli)
+    {
+        using wsl::windows::common::install::IsExplicitInstallClient;
+
+        const auto application = (m_installedPath / L"wsl.exe").wstring();
+        wsl::windows::common::SubProcess process(application.c_str(), L"not-wsl.exe", CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT);
+        const auto handle = process.Start();
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+            THROW_IF_WIN32_BOOL_FALSE(TerminateProcess(handle.get(), 0));
+            VERIFY_ARE_EQUAL(WAIT_OBJECT_0, WaitForSingleObject(handle.get(), 10000));
+        });
+
+        // Check that a process running wsl.exe is accepted, but not the current test process or invalid PIDs.
+        const auto clientPid = std::to_wstring(GetProcessId(handle.get()));
+        VERIFY_IS_TRUE(IsExplicitInstallClient(clientPid));
+        VERIFY_IS_FALSE(IsExplicitInstallClient(std::to_wstring(GetCurrentProcessId())));
+        const std::wstring invalidPids[] = {
+            L"", L"0", L"-1", L"4294967296", clientPid + L"abc", L"+" + clientPid, L" " + clientPid, clientPid + L'\0'};
+        for (const auto& invalidPid : invalidPids)
+        {
+            VERIFY_THROWS_SPECIFIC(IsExplicitInstallClient(invalidPid), wil::ResultException, [](const wil::ResultException& e) {
+                return e.GetErrorCode() == E_INVALIDARG;
+            });
+        }
+
+#ifndef WSL_OFFICIAL_BUILD
+        // The currently running WSL process should not authorize an installation from this test host.
+        RegistryKeyChange<std::wstring> busy(HKEY_LOCAL_MACHINE, c_configKey, L"InstallBusy", L"1");
+        const auto previousProductCode = GetMsiProductCode();
+        VERIFY_ARE_EQUAL(ERROR_INSTALL_FAILURE, RunDirectMsiInstall());
+        VERIFY_IS_TRUE(IsMsiPackageInstalled());
+        VERIFY_ARE_EQUAL(previousProductCode, GetMsiProductCode());
+        ValidatePackageInstalledProperly();
+#endif
+    }
+
+    TEST_METHOD(MsiDetectsMsiexec)
+    {
+        std::wstring systemDirectory;
+        THROW_IF_FAILED(wil::GetSystemDirectoryW(systemDirectory));
+        const auto application = systemDirectory + L"\\msiexec.exe";
+        wsl::windows::common::SubProcess process(application.c_str(), L"not-msiexec.exe", CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT);
+        const auto handle = process.Start();
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+            THROW_IF_WIN32_BOOL_FALSE(TerminateProcess(handle.get(), 0));
+            VERIFY_ARE_EQUAL(WAIT_OBJECT_0, WaitForSingleObject(handle.get(), 10000));
+        });
+
+        VERIFY_IS_TRUE(wsl::windows::common::install::IsExplicitInstallClient(std::to_wstring(GetProcessId(handle.get()))));
+    }
+
+    TEST_METHOD(MsiClientUsesImageNotCommandLineName)
+    {
+        std::wstring systemDirectory;
+        THROW_IF_FAILED(wil::GetSystemDirectoryW(systemDirectory));
+        const auto application = systemDirectory + L"\\cmd.exe";
+        for (const auto* commandLine : {L"wsl.exe --update", L"msiexec.exe /i wsl.msi"})
+        {
+            wsl::windows::common::SubProcess process(application.c_str(), commandLine, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT);
+            const auto handle = process.Start();
+            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+                THROW_IF_WIN32_BOOL_FALSE(TerminateProcess(handle.get(), 0));
+                VERIFY_ARE_EQUAL(WAIT_OBJECT_0, WaitForSingleObject(handle.get(), 10000));
+            });
+
+            VERIFY_IS_FALSE(wsl::windows::common::install::IsExplicitInstallClient(std::to_wstring(GetProcessId(handle.get()))));
+        }
+    }
+
+    TEST_METHOD(MsiRunningInstanceGuard)
+    {
+#ifdef WSL_OFFICIAL_BUILD
+        LogSkipped("This test case requires a non-official build");
+        return;
+#else
+        auto restore = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { InstallMsi(); });
+
+        UninstallMsi();
+        InstallGitHubRelease(L"2.0.2");
+
+        VERIFY_IS_TRUE(IsMsiPackageInstalled());
+        const auto previousProductCode = GetMsiProductCode();
+        const auto previousVersion = wsl::windows::common::registry::ReadString(m_lxssKey.get(), L"MSI", L"Version", L"");
+        VERIFY_IS_FALSE(previousVersion.empty());
+
+        // Installing with the MSI API should fail when WSL is busy
+        RegistryKeyChange<std::wstring> busy(HKEY_LOCAL_MACHINE, c_configKey, L"InstallBusy", L"1");
+        VERIFY_ARE_EQUAL(ERROR_INSTALL_FAILURE, RunDirectMsiInstall());
+        VERIFY_IS_TRUE(IsMsiPackageInstalled());
+        VERIFY_ARE_EQUAL(previousProductCode, GetMsiProductCode());
+        ValidateInstalledVersion(previousVersion.c_str());
+        VERIFY_ARE_EQUAL(previousVersion, wsl::windows::common::registry::ReadString(m_lxssKey.get(), L"MSI", L"Version", L""));
+
+        // Installing with msiexec should succeed even if WSL is busy
+        PrepareForMsiOperation();
+        CallMsiExec(std::format(L"/qn /norestart /i \"{}\" /L*V \"{}\"", m_msiPath, GenerateMsiLogPath()));
+        VERIFY_IS_TRUE(IsMsiPackageInstalled());
+        VERIFY_ARE_NOT_EQUAL(previousProductCode, GetMsiProductCode());
+        ValidatePackageInstalledProperly();
+        restore.release();
+#endif
+    }
+
+    TEST_METHOD(MsiRunningInstanceGuardCanBeSkipped)
+    {
+#ifdef WSL_OFFICIAL_BUILD
+        LogSkipped("This test case requires a non-official build");
+        return;
+#else
+        RegistryKeyChange<std::wstring> busy(HKEY_LOCAL_MACHINE, c_configKey, L"InstallBusy", L"1");
+        const auto previousProductCode = GetMsiProductCode();
+        VERIFY_ARE_EQUAL(ERROR_INSTALL_FAILURE, RunDirectMsiInstall(L"SKIPBUSYCHECK=0"));
+
+        const auto exitCode = RunDirectMsiInstall(L"SKIPBUSYCHECK=1");
+        VERIFY_IS_TRUE(exitCode == ERROR_SUCCESS || exitCode == ERROR_SUCCESS_REBOOT_REQUIRED);
+        VERIFY_IS_TRUE(IsMsiPackageInstalled());
+        VERIFY_ARE_EQUAL(previousProductCode, GetMsiProductCode());
+        ValidatePackageInstalledProperly();
+#endif
+    }
+
+    TEST_METHOD(MsiRunningInstanceGuardAllowsIdleAndUnknown)
+    {
+#ifdef WSL_OFFICIAL_BUILD
+        LogSkipped("This test case requires a non-official build");
+        return;
+#else
+        const auto previousProductCode = GetMsiProductCode();
+        for (const auto* busy : {L"0", L"error"})
+        {
+            // Direct installation should proceed when WSL is not busy, or we fail to determine if it is busy.
+            RegistryKeyChange<std::wstring> change(HKEY_LOCAL_MACHINE, c_configKey, L"InstallBusy", busy);
+            const auto exitCode = RunDirectMsiInstall();
+            VERIFY_IS_TRUE(exitCode == ERROR_SUCCESS || exitCode == ERROR_SUCCESS_REBOOT_REQUIRED);
+            VERIFY_IS_TRUE(IsMsiPackageInstalled());
+            VERIFY_ARE_EQUAL(previousProductCode, GetMsiProductCode());
+            ValidatePackageInstalledProperly();
+        }
+#endif
+    }
+
+    TEST_METHOD(MsiRunningInstanceGuardAllowsUninstall)
+    {
+#ifdef WSL_OFFICIAL_BUILD
+        LogSkipped("This test case requires a non-official build");
+        return;
+#else
+        auto restore = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { InstallMsi(); });
+
+        RegistryKeyChange<std::wstring> busy(HKEY_LOCAL_MACHINE, c_configKey, L"InstallBusy", L"1");
+        const auto exitCode = RunDirectMsiInstall(L"REMOVE=ALL");
+        VERIFY_IS_TRUE(exitCode == ERROR_SUCCESS || exitCode == ERROR_SUCCESS_REBOOT_REQUIRED);
+        VERIFY_IS_FALSE(IsMsiPackageInstalled());
+#endif
+    }
+
+    TEST_METHOD(MsiRunningInstanceGuardWithLiveWorkload)
+    {
+        WslShutdown();
+        auto shutdownOnExit = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
+            WslShutdown();
+            VerifyServiceBecomesIdle();
+        });
+        VerifyServiceBecomesIdle();
+
+        auto [inputRead, inputWrite] = CreateSubprocessPipe(true, false);
+        auto [outputRead, outputWrite] = wsl::windows::common::wslutil::OpenAnonymousPipe(0, true, false);
+        wsl::windows::common::helpers::SetHandleInheritable(outputWrite.get());
+        auto commandLine = LxssGenerateWslCommandLine(L"-e /bin/sh -c \"printf ready; read reply && printf survived\"");
+        const auto process = LxsstuStartProcess(commandLine.data(), inputRead.get(), outputWrite.get(), nullptr);
+        inputRead.reset();
+        outputWrite.reset();
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+            inputWrite.reset();
+            VERIFY_ARE_EQUAL(WAIT_OBJECT_0, WaitForSingleObject(process.get(), 10000));
+        });
+
+        PartialHandleRead output{outputRead.get()};
+        output.ExpectConsume("ready");
+        const auto previousProductCode = GetMsiProductCode();
+        const auto exitCode = RunDirectMsiInstall();
+        VERIFY_ARE_EQUAL(ERROR_INSTALL_FAILURE, exitCode);
+        VERIFY_IS_TRUE(IsMsiPackageInstalled());
+        VERIFY_ARE_EQUAL(previousProductCode, GetMsiProductCode());
+        ValidatePackageInstalledProperly();
+
+        // Require a reply from the original Linux process, not just a newly started WSL instance.
+        DWORD bytesWritten{};
+        VERIFY_IS_TRUE(WriteFile(inputWrite.get(), "\n", 1, &bytesWritten, nullptr));
+        VERIFY_ARE_EQUAL(1u, bytesWritten);
+        output.ExpectConsume("survived");
+        VERIFY_ARE_EQUAL(0u, wsl::windows::common::SubProcess::GetExitCode(process.get(), 10000));
+    }
+
+    TAEF_BEGIN_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE(MsiRunningInstanceGuardWithLiveWslcSession)
+    TEST_METHOD_PROPERTY(L"Ignore[not(@Version=2)]", L"true")
+    TEST_METHOD_PROPERTY(L"TestCategory", L"WSLC")
+    TAEF_END_TEST_METHOD_PROPERTIES_IN_CLASS_SCOPE()
+    TEST_METHOD(MsiRunningInstanceGuardWithLiveWslcSession)
+    {
+        RestartWslService();
+        auto shutdownOnExit = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
+            RestartWslService();
+            VerifyServiceBecomesIdle();
+        });
+
+        wil::com_ptr<IWSLCSessionManager> manager;
+        VERIFY_SUCCEEDED(CoCreateInstance(__uuidof(WSLCSessionManager), nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&manager)));
+        wsl::windows::common::security::ConfigureForCOMImpersonation(manager.get());
+        VerifyServiceBecomesIdle();
+
+        WSLCSessionSettings settings{};
+        settings.DisplayName = L"wsl-installer-test";
+        settings.CpuCount = 1;
+        settings.MemoryMb = 2048;
+        settings.BootTimeoutMs = 30 * 1000;
+
+        wil::com_ptr<IWSLCSession> session;
+        VERIFY_SUCCEEDED(manager->CreateSession(&settings, WSLCSessionFlagsNone, nullptr, &session));
+        wsl::windows::common::security::ConfigureForCOMImpersonation(session.get());
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { VERIFY_SUCCEEDED(session->Terminate()); });
+
+        auto process = WSLCProcessLauncher("/bin/sleep", {"/bin/sleep", "600"}).Launch(*session);
+        VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
+        const auto previousProductCode = GetMsiProductCode();
+        VERIFY_ARE_EQUAL(ERROR_INSTALL_FAILURE, RunDirectMsiInstall());
+        VERIFY_IS_TRUE(IsMsiPackageInstalled());
+        VERIFY_ARE_EQUAL(previousProductCode, GetMsiProductCode());
+
+        WSLCSessionState state{};
+        VERIFY_SUCCEEDED(session->GetState(&state));
+        VERIFY_ARE_EQUAL(WSLCSessionStateRunning, state);
+        VERIFY_ARE_EQUAL(WslcProcessStateRunning, process.State());
+    }
+
     TEST_METHOD(MsiUpgradeFailureRestoresFiles)
     {
 #ifdef WSL_OFFICIAL_BUILD
@@ -822,6 +1152,59 @@ class InstallerTests
         auto [out, _] = LxsstuLaunchWslAndCaptureOutput(L"--update");
         VERIFY_ARE_EQUAL(
             out, L"Checking for updates.\r\nThe most recent version of Windows Subsystem for Linux is already installed.\r\n");
+    }
+
+    TEST_METHOD(WslUpdateGitHubRateLimited)
+    {
+        constexpr auto endpoint = L"http://127.0.0.1:12345/";
+        constexpr auto assetEndpoint = L"http://127.0.0.1:12346/";
+        RegistryKeyChange<std::wstring> change(
+            HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss", wsl::windows::common::wslutil::c_githubUrlOverrideRegistryValue, endpoint);
+
+        auto verifyRateLimited = [](UINT statusCode, bool expectAssetDownload) {
+            // --pre-release does not fall back to Windows Update, so the rate limit error is reported.
+            auto [out, _] = LxsstuLaunchWslAndCaptureOutput(L"--update --pre-release", -1);
+
+            const auto context = std::format(L"statusCode: {}, output: {}", statusCode, out);
+            if (expectAssetDownload)
+            {
+                VERIFY_IS_TRUE(
+                    out.find(L"Updating Windows Subsystem for Linux to version: 999.0.0.") != std::wstring::npos, context.c_str());
+            }
+            VERIFY_IS_TRUE(out.find(L"The GitHub API rate limit was reached. Try again later.") != std::wstring::npos, context.c_str());
+            VERIFY_IS_TRUE(out.find(L"WSL_E_GITHUB_RATE_LIMITED") != std::wstring::npos, context.c_str());
+        };
+
+        for (const auto statusCode : {403u, 429u})
+        {
+            UniqueWebServer server(endpoint, L"{}", statusCode);
+            verifyRateLimited(statusCode, false);
+        }
+
+        constexpr auto GitHubApiResponse =
+            LR"([{
+                    \"name\": \"999.0.0\",
+                    \"created_at\": \"2023-06-14T16:56:30Z\",
+                    \"assets\": [
+                        {
+                            \"url\": \"http://127.0.0.1:12346/wsl.999.0.0.0.x64.msi\",
+                            \"id\": 1,
+                            \"name\": \"wsl.999.0.0.0.x64.msi\"
+                        },
+                        {
+                            \"url\": \"http://127.0.0.1:12346/wsl.999.0.0.0.arm64.msi\",
+                            \"id\": 2,
+                            \"name\": \"wsl.999.0.0.0.arm64.msi\"
+                        }
+                     ]
+                 }])";
+
+        UniqueWebServer apiServer(endpoint, GitHubApiResponse);
+        for (const auto statusCode : {403u, 429u})
+        {
+            UniqueWebServer assetServer(assetEndpoint, L"{}", statusCode);
+            verifyRateLimited(statusCode, true);
+        }
     }
 
     TEST_METHOD(InstallRemovesStaleComRegistration)
@@ -1220,7 +1603,37 @@ class InstallerTests
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
         VerifyWslSettingsProtocolAssociationExistsWithRetry();
 
+        const auto applications = OpenKey(HKEY_LOCAL_MACHINE, L"Software\\RegisteredApplications", KEY_READ);
+        const auto executable = std::format(L"\"{}\"", (m_installedPath / L"wslsettings\\wslsettings.exe").native());
+        std::wstring appId;
+        std::wstring associationsKey;
+        std::wstring commandKey;
+        for (const auto& [name, capabilities] : EnumStringValues(applications.get()))
+        {
+            associationsKey = capabilities + L"\\UrlAssociations";
+            const auto progId = ReadOptionalString(HKEY_LOCAL_MACHINE, associationsKey.c_str(), L"wsl-settings");
+            if (!progId)
+            {
+                continue;
+            }
+
+            commandKey = std::format(L"Software\\Classes\\{}\\shell\\open\\command", *progId);
+            const auto command = ReadOptionalString(HKEY_LOCAL_MACHINE, commandKey.c_str(), nullptr);
+            if (command && command->starts_with(executable))
+            {
+                appId = name;
+                break;
+            }
+        }
+
+        VERIFY_IS_FALSE(appId.empty());
+
         UninstallMsi();
+        auto reinstall = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { InstallMsi(); });
+        VERIFY_IS_FALSE(ReadOptionalString(applications.get(), nullptr, appId.c_str()).has_value());
+        VERIFY_IS_FALSE(ReadOptionalString(HKEY_LOCAL_MACHINE, associationsKey.c_str(), L"wsl-settings").has_value());
+        VERIFY_IS_FALSE(ReadOptionalString(HKEY_LOCAL_MACHINE, commandKey.c_str(), nullptr).has_value());
+
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
 
         wil::com_ptr<IEnumAssocHandlers> enumAssocHandlers;
@@ -1234,7 +1647,7 @@ class InstallerTests
             VERIFY_IS_FALSE(WslSettingsProtocolAssociationExists());
         }
 
-        InstallMsi();
+        reinstall.reset();
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
         VerifyWslSettingsProtocolAssociationExistsWithRetry();
     }
