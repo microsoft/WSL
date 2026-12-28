@@ -1033,6 +1033,8 @@ class WSLCCLISettingsUnitTests
             "https://user:password@mirror.example.com", // credentials are not allowed
             "https://mirror.example.com/v2",            // a mirror is a registry root, not a path
             "https://mirror.example.com?query",         // query strings are not allowed
+            "https://2001:db8::abcd",                   // IPv6 in a URL authority must be bracketed
+            "https://::1",                              // bare IPv6 loopback without brackets
         };
 
         for (const auto& mirror : invalidMirrors)
@@ -1109,13 +1111,14 @@ class WSLCCLISettingsUnitTests
             "  registry:\n"
             "    insecureRegistries:\n"
             "      - \"[fd00::1]:5000\"\n"
+            "      - fd00::1\n"
             "      - 10.0.0.0/8\n"
             "      - fd00::/8\n");
 
         UserSettingsTest s{dir};
 
         VERIFY_ARE_EQUAL(0u, s.GetWarnings().size());
-        const std::vector<std::string> expected{"[fd00::1]:5000", "10.0.0.0/8", "fd00::/8"};
+        const std::vector<std::string> expected{"[fd00::1]:5000", "fd00::1", "10.0.0.0/8", "fd00::/8"};
         VERIFY_IS_TRUE(s.Get<Setting::SessionRegistryInsecure>() == expected);
     }
 };

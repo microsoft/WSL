@@ -306,7 +306,20 @@ namespace {
         }
 
         // Mirrors are registry roots: a path is not a valid endpoint.
-        return !authority.empty() && authority.find('/') == std::string_view::npos && IsValidHostPort(authority);
+        if (authority.empty() || authority.find('/') != std::string_view::npos)
+        {
+            return false;
+        }
+
+        // A URL authority must enclose IPv6 literals in brackets (RFC 3986): without brackets dockerd's
+        // URL parser splits on the last colon and rejects the port (or misparses the address). Bare IPv6
+        // literals are only accepted for insecure registries.
+        if (authority.front() != '[' && authority.find(':') != authority.rfind(':'))
+        {
+            return false;
+        }
+
+        return IsValidHostPort(authority);
     }
 
     // dockerd validates insecure registries as "host", "host:port" or a CIDR block and refuses to
