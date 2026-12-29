@@ -1,3 +1,5 @@
+// Copyright (C) Microsoft Corporation. All rights reserved.
+
 #include "precomp.h"
 #include "MirroredNetworkRepair.h"
 #include "WslCoreNetworkingSupport.h"
@@ -54,6 +56,15 @@ struct HostNetworkService
         wil::unique_cotaskmem_string error;
         const auto result = HcnDeleteNetwork(id, &error);
         THROW_IF_FAILED_MSG(result, "HcnDeleteNetwork %ls", error.get());
+    }
+
+    static void ReportPartialFailure(std::size_t removed) noexcept
+    {
+        try
+        {
+            wslutil::PrintMessage(Localization::MessageNetworkRepairPartialFailure(removed), stderr);
+        }
+        CATCH_LOG()
     }
 };
 

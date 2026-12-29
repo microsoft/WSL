@@ -945,6 +945,10 @@ For more information on Admin Protection, please visit https://aka.ms/apdevguide
     <value>Network repair stopped because a compute system or endpoint is present or a network changed. Networks removed: {}. Stop other compute workloads and run wsl.exe --shutdown before retrying.</value>
     <comment>{FixedPlaceholder="{}"}Number of networks removed. {Locked="wsl.exe --shutdown"}</comment>
   </data>
+  <data name="MessageNetworkRepairPartialFailure" xml:space="preserve">
+    <value>Mirrored network repair failed. Networks already removed: {}. Run wsl.exe --repair-network to check the remaining networks before retrying.</value>
+    <comment>{FixedPlaceholder="{}"}Number of networks successfully removed before the failure. {Locked="wsl.exe --repair-network"}</comment>
+  </data>
   <data name="MessageNetworkRepairRemoved" xml:space="preserve">
     <value>Removed temporary mirrored networks: {}. Start WSL in mirrored mode to recreate them.</value>
     <comment>{FixedPlaceholder="{}"}Number of networks removed.</comment>

@@ -1,3 +1,5 @@
+// Copyright (C) Microsoft Corporation. All rights reserved.
+
 #pragma once
 
 #include <algorithm>
@@ -43,15 +45,26 @@ Result Repair(Host& host, bool apply)
     }
 
     std::size_t removed = 0;
-    for (const auto& id : networks)
+    try
     {
-        if (host.HasComputeSystems() || !host.IsIdleTarget(id))
+        for (const auto& id : networks)
         {
-            return {Outcome::Busy, removed};
-        }
+            if (host.HasComputeSystems() || !host.IsIdleTarget(id))
+            {
+                return {Outcome::Busy, removed};
+            }
 
-        host.Remove(id);
-        ++removed;
+            host.Remove(id);
+            ++removed;
+        }
+    }
+    catch (...)
+    {
+        if (removed != 0)
+        {
+            host.ReportPartialFailure(removed);
+        }
+        throw;
     }
 
     return {Outcome::Removed, removed};
