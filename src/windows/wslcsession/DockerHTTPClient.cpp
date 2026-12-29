@@ -27,6 +27,7 @@ Abstract:
 
 #include <winrt/Windows.Foundation.h>
 #include "DockerHTTPClient.h"
+#include "WSLCVirtualMachine.h"
 #include "timestamp.hpp"
 
 namespace http = boost::beast::http;
@@ -742,14 +743,7 @@ wil::unique_socket DockerHTTPClient::ConnectSocket()
         std::vector<HANDLE>(m_cancelEvents)};
     lock.reset();
 
-    // Connect that socket to the docker unix socket.
-    shared::MessageWriter<WSLC_UNIX_CONNECT> writer;
-    writer.WriteString(writer->PathOffset, "/var/run/docker.sock");
-
-    auto result = newChannel.Transaction<WSLC_UNIX_CONNECT>(writer.Span());
-    THROW_HR_IF_MSG(E_FAIL, result.Result < 0, "Failed to connect to unix socket: '/var/run/docker.sock', %i", result.Result);
-
-    return newChannel.Release();
+    return WSLCVirtualMachine::ConnectUnixSocket(newChannel, "/var/run/docker.sock");
 }
 
 std::pair<DockerHTTPClient::HTTPResponse, std::string> DockerHTTPClient::SendRequestAndReadResponse(verb Method, const URL& Url, const std::string& Body)

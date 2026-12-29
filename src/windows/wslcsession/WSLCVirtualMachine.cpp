@@ -1506,18 +1506,20 @@ std::shared_ptr<VmPortAllocation> WSLCVirtualMachine::AllocatePort(int Family, i
     THROW_HR_MSG(HRESULT_FROM_WIN32(ERROR_NO_SYSTEM_RESOURCES), "Failed to allocate port");
 }
 
-wil::unique_socket WSLCVirtualMachine::ConnectUnixSocket(const char* Path)
+wil::unique_socket WSLCVirtualMachine::ConnectUnixSocket(wsl::shared::SocketChannel& Channel, const char* Path)
 {
-    auto [_, __, channel] = Fork(WSLC_FORK::Thread);
-
     shared::MessageWriter<WSLC_UNIX_CONNECT> message;
     message.WriteString(message->PathOffset, Path);
 
-    auto result = channel.Transaction<WSLC_UNIX_CONNECT>(message.Span());
+    const auto result = Channel.Transaction<WSLC_UNIX_CONNECT>(message.Span());
+    if (result.Result != 0)
+    {
+        THROW_HR_WITH_USER_ERROR(
+            HRESULT_FROM_WIN32(WSAECONNREFUSED),
+            shared::Localization::MessageWslcUnixSocketConnectFailed(shared::string::MultiByteToWide(Path), result.Result));
+    }
 
-    THROW_HR_IF_MSG(E_FAIL, result.Result < 0, "Failed to connect to unix socket: '%hs', %i", Path, result.Result);
-
-    return channel.Release();
+    return Channel.Release();
 }
 
 void WSLCVirtualMachine::CollectCrashDumps(wil::unique_socket&& listenSocket)

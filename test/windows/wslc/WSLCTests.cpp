@@ -3737,6 +3737,22 @@ class WSLCTests
         VERIFY_IS_TRUE(process.GetExitEvent().wait(30 * 1000));
     }
 
+    WSLC_TEST_METHOD(UnixSocketConnectFailure)
+    {
+        auto session = CreateSession(GetDefaultSessionSettings(L"dockerd-exit"));
+        const auto result = RunCommand(
+            session.get(),
+            {"/bin/sh",
+             "-ec",
+             "pid=$(cat /var/run/docker.pid); kill -9 \"$pid\"; while kill -0 \"$pid\" 2>/dev/null; do sleep 0.1; done"},
+            30000);
+        VERIFY_ARE_EQUAL(0, result.Code);
+
+        wil::unique_cotaskmem_array_ptr<WSLCImageInformation> images;
+        VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(WSAECONNREFUSED), session->ListImages(nullptr, &images, images.size_address<ULONG>()));
+        ValidateCOMErrorMessage(wsl::shared::Localization::MessageWslcUnixSocketConnectFailed(L"/var/run/docker.sock", 111));
+    }
+
     WSLC_TEST_METHOD(LocalhostColdStartAndLocalOperationsWithoutDns)
     {
         constexpr DWORD c_waitTimeoutMs = 120000;
