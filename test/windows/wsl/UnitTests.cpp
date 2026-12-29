@@ -1937,6 +1937,13 @@ class UnitTests
         VerifyOutput(L"--help \t ", ExpectedUsageMessage(), -1);
     }
 
+    TEST_METHOD(RepairNetworkInvalidUsage)
+    {
+        VerifyInvalidUsage(L"--repair-network --force");
+        VerifyInvalidUsage(L"--repair-network --apply extra");
+        VerifyInvalidUsage(L"--repair-network --apply --apply");
+    }
+
     TEST_METHOD(ManageInvalidUsage)
     {
         VerifyInvalidUsage(L"--manage " LXSS_DISTRO_NAME_TEST_L L" --compact --resize 10GB");
@@ -2072,6 +2079,11 @@ Arguments for managing Windows Subsystem for Linux:
 
             --partition <Index>
                 Index of the partition to mount, if not specified defaults to the whole disk.
+
+    --repair-network [--apply]
+        Previews a host-wide reset of temporary mirrored networks. Requires administrator privileges.
+        With --apply, removes the networks only when no compute systems or attached endpoints are found.
+        Stop Docker Desktop and run wsl.exe --shutdown first. WSL recreates the networks on next use.
 
     --set-default-version <Version>
         Changes the default install version for new distributions.

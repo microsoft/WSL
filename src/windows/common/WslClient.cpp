@@ -20,6 +20,7 @@ Abstract:
 #include "CommandLine.h"
 #include <conio.h>
 #include "WslCoreFilesystem.h"
+#include "MirroredNetworkRepair.h"
 
 #define BASH_PATH L"/bin/bash"
 
@@ -1736,6 +1737,18 @@ int WslMain(_In_ std::wstring_view commandLine)
         {
             commandLine = wsl::windows::common::helpers::ConsumeArgument(commandLine, argument);
             return SetDefaultVersion(commandLine);
+        }
+        else if (argument == WSL_REPAIR_NETWORK_ARG)
+        {
+            commandLine = wsl::windows::common::helpers::ConsumeArgument(commandLine, argument);
+            const bool apply = wsl::windows::common::helpers::ParseArgument(commandLine) == WSL_REPAIR_NETWORK_OPTION_APPLY;
+            if (apply)
+            {
+                commandLine = wsl::windows::common::helpers::ConsumeArgument(commandLine, WSL_REPAIR_NETWORK_OPTION_APPLY);
+            }
+
+            THROW_HR_IF(WSL_E_INVALID_USAGE, !commandLine.empty());
+            return networkrepair::RepairMirroredNetwork(apply);
         }
         else if (argument == WSL_SHUTDOWN_ARG)
         {

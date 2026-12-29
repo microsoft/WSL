@@ -522,6 +522,11 @@ Arguments for managing Windows Subsystem for Linux:
             --partition &lt;Index&gt;
                 Index of the partition to mount, if not specified defaults to the whole disk.
 
+    --repair-network [--apply]
+        Previews a host-wide reset of temporary mirrored networks. Requires administrator privileges.
+        With --apply, removes the networks only when no compute systems or attached endpoints are found.
+        Stop Docker Desktop and run wsl.exe --shutdown first. WSL recreates the networks on next use.
+
     --set-default-version &lt;Version&gt;
         Changes the default install version for new distributions.
 
@@ -621,7 +626,7 @@ Arguments for managing distributions in Windows Subsystem for Linux:
 "}{Locked="--manage "}{Locked="--move "}{Locked="--set-sparse,"}{Locked="--set-default-user "}{Locked="--resize "}{Locked="--compact
 "}{Locked="--mount "}{Locked="--vhd
 "}{Locked="--bare
-"}{Locked="--name "}{Locked="--type "}{Locked="--options "}{Locked="--partition "}{Locked="--set-default-version "}{Locked="--shutdown
+"}{Locked="--name "}{Locked="--type "}{Locked="--options "}{Locked="--partition "}{Locked="--repair-network"}{Locked="--apply"}{Locked="wsl.exe --shutdown"}{Locked="--set-default-version "}{Locked="--shutdown
 "}{Locked="--force
 "}{Locked="--status
 "}{Locked="--unmount "}{Locked="--uninstall
@@ -928,6 +933,21 @@ For more information on Admin Protection, please visit https://aka.ms/apdevguide
   <data name="MessageSafeModeEnabled" xml:space="preserve">
     <value>SAFE MODE ENABLED - many features will be disabled</value>
     <comment>"safe mode" refers to a minimal/diagnostic startup mode. Use the standard OS term for safe mode in your locale.</comment>
+  </data>
+  <data name="MessageNetworkRepairEmpty" xml:space="preserve">
+    <value>No supported temporary mirrored networks were found. No changes were made.</value>
+  </data>
+  <data name="MessageNetworkRepairPreview" xml:space="preserve">
+    <value>Temporary mirrored networks on this host: {}. No changes were made. To reset them, stop Docker Desktop and other compute workloads, run wsl.exe --shutdown, then run wsl.exe --repair-network --apply.</value>
+    <comment>{FixedPlaceholder="{}"}Number of networks. {Locked="wsl.exe --shutdown"}{Locked="wsl.exe --repair-network --apply"}</comment>
+  </data>
+  <data name="MessageNetworkRepairBusy" xml:space="preserve">
+    <value>Network repair stopped because a compute system or endpoint is present or a network changed. Networks removed: {}. Stop other compute workloads and run wsl.exe --shutdown before retrying.</value>
+    <comment>{FixedPlaceholder="{}"}Number of networks removed. {Locked="wsl.exe --shutdown"}</comment>
+  </data>
+  <data name="MessageNetworkRepairRemoved" xml:space="preserve">
+    <value>Removed temporary mirrored networks: {}. Start WSL in mirrored mode to recreate them.</value>
+    <comment>{FixedPlaceholder="{}"}Number of networks removed.</comment>
   </data>
   <data name="MessageMirroredNetworkingNotSupportedReason" xml:space="preserve">
     <value>Mirrored networking mode is not supported: {}.
