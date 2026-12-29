@@ -15,6 +15,7 @@ Abstract:
 #include "precomp.h"
 #include "computenetwork.h"
 #include "Common.h"
+#include "InstallGuard.h"
 #include "LxssHttpProxy.h"
 #include "wslpolicies.h"
 #include "hns_schema.h"
@@ -28,6 +29,7 @@ Abstract:
 #include "SocketChannel.h"
 #include "message.h"
 
+#include <map>
 #include <mstcpip.h>
 #include <stdexcept>
 #include <winhttp.h>
@@ -90,6 +92,28 @@ static const std::wstring c_dnsTunnelingDefaultIp = L"10.255.255.254";
 static constexpr bool ManualConnectivityValidation = false;
 
 namespace {
+
+wil::com_ptr<IWslNetworkMaintenance> OpenNetworkMaintenance()
+{
+    auto session = wil::CoCreateInstance<LxssUserSession, ILxssUserSession>(CLSCTX_LOCAL_SERVER);
+    auto maintenance = session.query<IWslNetworkMaintenance>();
+    wsl::windows::common::security::ConfigureForCOMImpersonation(maintenance.get());
+    return maintenance;
+}
+
+auto GetNetworkInventory()
+{
+    using wsl::windows::common::helpers::GuidLess;
+    std::map<GUID, std::vector<GUID>, GuidLess> inventory;
+    for (const auto& id : wsl::core::networking::EnumerateNetworks())
+    {
+        auto endpoints = wsl::core::networking::EnumerateEndpointsByNetworkId(id);
+        std::ranges::sort(endpoints, GuidLess{});
+        inventory.emplace(id, std::move(endpoints));
+    }
+
+    return inventory;
+}
 
 bool DefaultSwitchExists()
 {
@@ -292,6 +316,21 @@ class NetworkTests
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"ln -f -s /init /gns"), (DWORD)0);
 
         return true;
+    }
+
+    WSL2_TEST_METHOD(MirroredRepairRejectsUnelevatedCaller)
+    {
+        WslKeepAlive workload(nullptr, LXSS_DISTRO_NAME_TEST_L);
+        VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
+        const auto maintenance = OpenNetworkMaintenance();
+        const auto token = GetNonElevatedToken(TokenImpersonation);
+        VERIFY_IS_FALSE(wsl::windows::common::security::IsTokenElevated(token.get()));
+
+        ULONG removed = 1;
+        HRESULT operationResult = E_UNEXPECTED;
+        const auto impersonate = wil::impersonate_token(token.get());
+        VERIFY_ARE_EQUAL(E_ACCESSDENIED, maintenance->ResetMirroredNetworks(&removed, &operationResult));
+        VERIFY_ARE_EQUAL(0UL, removed);
     }
 
     TEST_METHOD(MirroredRepairTargetSelection)
@@ -4786,6 +4825,31 @@ class MirroredTests
         VERIFY_NO_THROW(LxsstuUninitialize(false));
 
         return true;
+    }
+
+    WSL2_TEST_METHOD(MirroredRepairRejectsActiveWsl2)
+    {
+        MIRRORED_NETWORKING_TEST_ONLY();
+        m_config->Update(LxssGenerateTestConfig({.networkingMode = wsl::core::NetworkingMode::Mirrored}));
+        WslKeepAlive workload(nullptr, LXSS_DISTRO_NAME_TEST_L);
+        WaitForMirroredStateInLinux();
+        VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
+
+        const auto maintenance = OpenNetworkMaintenance();
+        const auto before = GetNetworkInventory();
+        VERIFY_IS_TRUE(std::ranges::any_of(before, [](const auto& entry) {
+            const auto& [id, endpoints] = entry;
+            const auto network = wsl::core::networking::OpenNetwork(id);
+            const auto properties = wsl::core::networking::QueryNetworkProperties(network.get());
+            return !endpoints.empty() && wsl::windows::common::networkrepair::IsRepairTarget(properties.first);
+        }));
+
+        ULONG removed = 1;
+        HRESULT operationResult = E_UNEXPECTED;
+        VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_BUSY), maintenance->ResetMirroredNetworks(&removed, &operationResult));
+        VERIFY_ARE_EQUAL(0UL, removed);
+        VERIFY_IS_TRUE(before == GetNetworkInventory());
+        VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
     }
 
     WSL2_TEST_METHOD(DnsTunneling)
