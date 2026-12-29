@@ -1393,6 +1393,66 @@ WslConfigChange::~WslConfigChange()
     }
 }
 
+TemporaryFile::TemporaryFile(const std::filesystem::path& Path) : m_path(wsl::windows::common::filesystem::GetCanonicalPath(Path))
+{
+    std::filesystem::remove(m_path);
+}
+
+TemporaryFile::~TemporaryFile()
+{
+    std::error_code error;
+    std::filesystem::remove(m_path, error);
+    LOG_IF_WIN32_ERROR(error.value());
+}
+
+TemporaryFolder::TemporaryFolder(const std::filesystem::path& Path) :
+    m_path(wsl::windows::common::filesystem::GetCanonicalPath(Path))
+{
+    THROW_HR_IF(E_INVALIDARG, Path.empty() || !m_path.has_relative_path() || m_path == std::filesystem::current_path());
+    std::filesystem::remove_all(m_path);
+}
+
+TemporaryFolder::~TemporaryFolder()
+{
+    std::error_code error;
+    std::filesystem::remove_all(m_path, error);
+    LOG_IF_WIN32_ERROR(error.value());
+}
+
+TemporaryDistro::TemporaryDistro(std::wstring Name, std::initializer_list<std::filesystem::path> Folders) :
+    m_name(std::move(Name))
+{
+    THROW_HR_IF(E_INVALIDARG, m_name.empty() || wsl::shared::string::IsEqual(m_name, LXSS_DISTRO_NAME_TEST_L, true));
+    UnregisterIfPresent();
+
+    for (const auto& folder : Folders)
+    {
+        m_folders.emplace_back(folder);
+    }
+}
+
+TemporaryDistro::~TemporaryDistro()
+{
+    try
+    {
+        UnregisterIfPresent();
+    }
+    CATCH_LOG()
+}
+
+void TemporaryDistro::UnregisterIfPresent() const
+{
+    if (GetDistributionId(m_name.c_str()).has_value())
+    {
+        Unregister();
+    }
+}
+
+void TemporaryDistro::Unregister() const
+{
+    VERIFY_ARE_EQUAL(0u, LxsstuLaunchWsl(std::format(L"--unregister {}", m_name)));
+}
+
 HostFileChange::HostFileChange(const std::filesystem::path& Path, const std::string& NewContent) : m_path(Path)
 {
     if (std::filesystem::exists(m_path))

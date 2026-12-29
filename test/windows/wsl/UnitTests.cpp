@@ -182,10 +182,8 @@ class UnitTests
     {
         constexpr auto tarPath = L"exported-test-distro.tar";
         constexpr auto vhdPath = L"exported-test-distro.vhdx";
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
-            LOG_IF_WIN32_BOOL_FALSE(DeleteFile(tarPath));
-            LOG_IF_WIN32_BOOL_FALSE(DeleteFile(vhdPath));
-        });
+        TemporaryFile tar(tarPath);
+        TemporaryFile vhd(vhdPath);
 
         {
             auto [out, err] = LxsstuLaunchWslAndCaptureOutput(std::format(L"--export {} {}", LXSS_DISTRO_NAME_TEST_L, tarPath));
@@ -670,10 +668,8 @@ class UnitTests
         auto cleanupSystemd = EnableSystemd();
 
         // Import a second distro from the same tarball as the test distro.
+        TemporaryDistro peer(peerDistroName);
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version 2", peerDistroName, g_testDistroPath)), 0L);
-
-        auto cleanupPeer =
-            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"--unregister {}", peerDistroName)); });
 
         auto cleanupPeerSystemd = EnableSystemd("", peerDistroName);
 
@@ -720,10 +716,8 @@ class UnitTests
             auto cleanupVm = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { WslShutdown(); });
             auto cleanupSystemd = EnableSystemd(extraConfig);
 
-            LxsstuLaunchWsl(std::format(L"--unregister {}", peerDistroName));
+            TemporaryDistro peer(peerDistroName);
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version 2", peerDistroName, g_testDistroPath)), 0L);
-            auto cleanupPeer = wil::scope_exit_log(
-                WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"--unregister {}", peerDistroName)); });
 
             auto cleanupPeerSystemd = EnableSystemd(extraConfig, peerDistroName);
 
@@ -1337,19 +1331,7 @@ class UnitTests
         const auto tarFileName = LXSST_IMPORT_DISTRO_TEST_DIR L"test.tar";
         const auto rootfsDirectoryName = LXSST_IMPORT_DISTRO_TEST_DIR L"rootfs";
         const auto vhdFileName = LXSST_IMPORT_DISTRO_TEST_DIR L"ext4.vhdx";
-        auto cleanup = wil::scope_exit([&] {
-            try
-            {
-                VERIFY_IS_TRUE(DeleteFileW(tarFileName));
-                VERIFY_IS_TRUE(RemoveDirectoryW(rootfsDirectoryName));
-                VERIFY_IS_TRUE(DeleteFileW(vhdFileName));
-                VERIFY_IS_TRUE(RemoveDirectoryW(LXSST_IMPORT_DISTRO_TEST_DIR));
-            }
-            catch (...)
-            {
-                LogError("Error during cleanup")
-            }
-        });
+        TemporaryFolder importFolder(LXSST_IMPORT_DISTRO_TEST_DIR);
 
         //
         // Create a dummy tar file, rootfs folder, and vhdx. These will be used
@@ -1430,15 +1412,12 @@ class UnitTests
 
         auto newDistroName = L"symlink_distro";
         auto newDistroTar = L"symlink_distro.tar";
+        TemporaryFile tar(newDistroTar);
+        TemporaryDistro distro(newDistroName);
         validateOutput(
             std::format(L"--export {} {}", LXSS_DISTRO_NAME_TEST_L, newDistroTar).c_str(),
             L"The operation completed successfully. \r\n",
             0);
-
-        auto deleteNewDistro = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-            VERIFY_IS_TRUE(DeleteFileW(newDistroTar));
-            LxsstuLaunchWsl(std::format(L"--unregister {}", newDistroName));
-        });
 
         validateOutput(
             std::format(L"--import {} . {} --version {}", newDistroName, newDistroTar, version).c_str(),
@@ -1456,6 +1435,7 @@ class UnitTests
 
     TEST_METHOD(ImportDistroInvalidTar)
     {
+        TemporaryFolder importFolder(LXSST_IMPORT_DISTRO_TEST_DIR);
         const auto commandLine = std::format(
             L"--import dummy {} C:\\windows\\system32\\drivers\\etc\\hosts --version {}", LXSST_IMPORT_DISTRO_TEST_DIR, LxsstuVmMode() ? 2 : 1);
 
@@ -1488,15 +1468,17 @@ class UnitTests
             key.get(), nullptr, L"PackageFamilyName", L"Microsoft.AppThatIsntInstalledForSure.1.0.0.0_8wekyb3d8bbwe");
         wsl::windows::common::registry::WriteDword(key.get(), nullptr, L"Version", 2);
 
-        const auto vhdDir = std::filesystem::current_path();
+        const auto vhdDir = std::filesystem::current_path() / L"appx-distro-deletion-test";
+        TemporaryFolder folder(vhdDir);
+        VERIFY_IS_TRUE(std::filesystem::create_directory(vhdDir));
         wsl::windows::common::registry::WriteString(key.get(), nullptr, L"BasePath", vhdDir.c_str());
         wsl::windows::common::registry::WriteDword(key.get(), nullptr, L"DefaultUid", 0);
         wsl::windows::common::registry::WriteDword(key.get(), nullptr, L"Flags", LXSS_DISTRO_FLAGS_VM_MODE);
 
         // Create a dummy vhd
-        const auto vhdPath = vhdDir.string() + "\\ext4.vhdx";
+        const auto vhdPath = vhdDir / L"ext4.vhdx";
 
-        wil::unique_handle vhdHandle(CreateFileA(vhdPath.c_str(), GENERIC_READ, 0, nullptr, CREATE_ALWAYS, 0, nullptr));
+        wil::unique_handle vhdHandle(CreateFileW(vhdPath.c_str(), GENERIC_READ, 0, nullptr, CREATE_ALWAYS, 0, nullptr));
         VERIFY_IS_TRUE(vhdHandle.is_valid());
         vhdHandle.reset();
 
@@ -1513,7 +1495,7 @@ class UnitTests
         VERIFY_IS_TRUE(isDistroListed());
 
         // Delete the VHD
-        VERIFY_IS_TRUE(DeleteFileA(vhdPath.c_str()));
+        VERIFY_IS_TRUE(DeleteFileW(vhdPath.c_str()));
 
         // Now the distro should be deleted.
         VERIFY_IS_FALSE(isDistroListed());
@@ -2227,14 +2209,12 @@ Usage:
     {
         // Create a 100MB swap vhdx.
         const auto swapVhd = wil::GetCurrentDirectoryW<std::wstring>() + L"\\TestSwap.vhdx";
+        TemporaryFile swapFile(swapVhd);
 
         const auto tokenUser = wil::get_token_information<TOKEN_USER>(GetCurrentProcessToken());
         wsl::core::filesystem::CreateVhd(swapVhd.c_str(), 100 * _1MB, tokenUser->User.Sid, false, false);
 
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-            WslShutdown();
-            DeleteFile(swapVhd.c_str());
-        });
+        auto shutdown = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { WslShutdown(); });
 
         // Update .wslconfig. Escape the swapVhd path to replace single backslash
         // with double backslashes so as to be compatible with .wslconfig parsing.
@@ -2261,10 +2241,8 @@ Usage:
         WslConfigChange configChange(LxssGenerateTestConfig({.vmIdleTimeout = 60000}) + L"\nswap=256MB\n");
         const auto swapPath = wsl::windows::common::helpers::GetVmTempPath(GetCurrentProcessToken()) / L"swap.vhdx";
         const auto tokenUser = wil::get_token_information<TOKEN_USER>(GetCurrentProcessToken());
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-            WslShutdown();
-            DeleteFileW(swapPath.c_str());
-        });
+        TemporaryFile swapFile(swapPath);
+        auto shutdown = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { WslShutdown(); });
 
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--list --quiet"), 0u);
         for (const bool existingSwap : {false, true})
@@ -2713,7 +2691,7 @@ Usage:
     WSL2_TEST_METHOD(DmesgCollection)
     {
         const auto dmesgLogFile = std::filesystem::current_path() / L"test-dmesg.txt";
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { DeleteFile(dmesgLogFile.c_str()); });
+        TemporaryFile logFile(dmesgLogFile);
         WslConfigChange config(LxssGenerateTestConfig({}));
 
         auto readDmesgLog = [&](uint64_t offset) -> std::string {
@@ -2997,9 +2975,13 @@ Usage:
 
     WSL2_TEST_METHOD(CorruptedVhd)
     {
+        TemporaryDistro distro(L"test-distro-corrupted");
+        TemporaryFile tar(L"dummy.tar");
+
         // Create a 100MB vhd without a filesystem.
         auto distroPath = wsl::windows::common::filesystem::GetCanonicalPath(wil::GetCurrentDirectoryW<std::wstring>());
         auto vhdPath = distroPath / L"CorruptedTest.vhdx";
+        TemporaryFile vhdFile(vhdPath);
 
         VIRTUAL_STORAGE_TYPE storageType{};
         storageType.DeviceId = VIRTUAL_STORAGE_TYPE_DEVICE_VHDX;
@@ -3015,11 +2997,6 @@ Usage:
             ::CreateVirtualDisk(
                 &storageType, vhdPath.c_str(), VIRTUAL_DISK_ACCESS_NONE, nullptr, CREATE_VIRTUAL_DISK_FLAG_SUPPORT_COMPRESSED_VOLUMES, 0, &createVhdParameters, nullptr, &vhd),
             0l);
-
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-            vhd.reset();
-            DeleteFileW(vhdPath.c_str());
-        });
 
         auto validateOutput = [&](const std::wstring& command, const std::wstring& expectedOutput) {
             auto [output, _] = LxsstuLaunchWslAndCaptureOutput(command.c_str(), -1);
@@ -3421,11 +3398,7 @@ EOF
     WSL2_TEST_METHOD(CrashCollection)
     {
         const auto folder = std::filesystem::absolute(L"test-crash-dumps");
-
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-            std::error_code error;
-            std::filesystem::remove_all(folder, error);
-        });
+        TemporaryFolder crashDumps(folder);
 
         auto countCrashes = [&]() {
             std::error_code error;
@@ -3498,13 +3471,9 @@ EOF
     {
         constexpr auto name = L"move-test-distro";
         constexpr auto testFolder = L"move-test-test-folder";
+        TemporaryDistro distro(name, {testFolder});
 
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version 2", name, g_testDistroPath)), 0L);
-
-        auto cleanupName = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [name]() {
-            LxsstuLaunchWsl(std::format(L"--unregister {}", name));
-            std::filesystem::remove_all(testFolder);
-        });
 
         auto validateDistro = []() {
             auto [cmdOutput, _] = LxsstuLaunchWslAndCaptureOutput(L"echo ok");
@@ -3569,8 +3538,7 @@ EOF
 
         {
             const auto volumeVhdPath = std::filesystem::current_path() / L"move-test-volume.vhdx";
-            auto deleteVolume =
-                wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LOG_IF_WIN32_BOOL_FALSE(DeleteFileW(volumeVhdPath.c_str())); });
+            TemporaryFile volume(volumeVhdPath);
 
             const auto volumeSize = std::filesystem::file_size(std::filesystem::path(absolutePath) / L"ext4.vhdx") + _1GB;
             LxsstuLaunchPowershellAndCaptureOutput(std::format(
@@ -3598,22 +3566,13 @@ EOF
             const auto destination = clientDriveRoot / destinationName;
             const auto wrongDestination = std::filesystem::path(wil::GetSystemDirectoryW<std::wstring>()).root_path() / destinationName;
             const auto exportPath = std::filesystem::current_path() / L"move-test-export";
-            auto cleanupDirectories = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-                for (const auto& path : {exportPath, destination, wrongDestination})
-                {
-                    std::error_code error;
-                    std::filesystem::remove_all(path, error);
-                    LOG_IF_WIN32_ERROR(error.value());
-                }
-            });
 
             // Use a disposable copy so it can be unregistered before the temporary drive is unmounted
             // without moving or unregistering the shared test distro.
             constexpr auto copyName = L"move-test-copy";
+            TemporaryDistro copy(copyName, {exportPath, destination, wrongDestination});
             VERIFY_ARE_EQUAL(
                 LxsstuLaunchWsl(std::format(L"--import {} \"{}\" \"{}\" --version 2", copyName, exportPath.wstring(), g_testDistroPath)), 0L);
-            auto unregisterDistro =
-                wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"--unregister {}", copyName)); });
 
             VERIFY_IS_TRUE(std::filesystem::create_directory(destination));
             GrantInheritedReadAccess(destination);
@@ -3676,7 +3635,7 @@ EOF
 
         for (const auto fixed : {false, true})
         {
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove(path); });
+            TemporaryFile vhd(path);
             wsl::core::filesystem::CreateVhd(path.c_str(), 16 * _1MB, tokenUser->User.Sid, false, fixed);
 
             ValidateVhdPermissions(path);
@@ -3687,8 +3646,8 @@ EOF
     TEST_METHOD(CreateImportedVhdPermissions)
     {
         const std::filesystem::path directory = L"wsl-test-import-vhd-permissions";
+        TemporaryFolder folder(directory);
         VERIFY_IS_TRUE(std::filesystem::create_directory(directory));
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(directory); });
         GrantInheritedReadAccess(directory);
 
         const auto path = directory / L"ext4.vhdx";
@@ -3701,9 +3660,8 @@ EOF
     WSL2_TEST_METHOD(SetSparseWithProtectedVhd)
     {
         constexpr auto name = L"sparse-protected-test-distro";
+        TemporaryDistro distro(name);
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version 2", name, g_testDistroPath)), 0L);
-        auto cleanup =
-            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [name]() { LxsstuLaunchWsl(std::format(L"--unregister {}", name)); });
         WslShutdown();
 
         const auto distroKey = OpenDistributionKey(name);
@@ -3766,15 +3724,10 @@ EOF
         constexpr auto name = L"move-owner-test-distro";
         constexpr auto moveElevatedFolder = L"move-owner-elevated";
         constexpr auto moveNonElevatedFolder = L"move-owner-non-elevated";
+        TemporaryDistro distro(name, {moveElevatedFolder, moveNonElevatedFolder});
 
         // Import a WSL2 distro.
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version 2", name, g_testDistroPath)), 0L);
-
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [name]() {
-            LxsstuLaunchWsl(std::format(L"--unregister {}", name));
-            std::filesystem::remove_all(moveElevatedFolder);
-            std::filesystem::remove_all(moveNonElevatedFolder);
-        });
 
         auto verifyVhdOwner = [](const std::wstring& path) {
             PSID ownerSid = nullptr;
@@ -3842,15 +3795,10 @@ EOF
         constexpr auto name = L"move-admin-owner-test-distro";
         constexpr auto firstFolder = L"move-admin-owner-first";
         constexpr auto secondFolder = L"move-admin-owner-second";
+        TemporaryDistro distro(name, {firstFolder, secondFolder});
 
         // Import a WSL2 distro.
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version 2", name, g_testDistroPath)), 0L);
-
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [name]() {
-            LxsstuLaunchWsl(std::format(L"--unregister {}", name));
-            std::filesystem::remove_all(firstFolder);
-            std::filesystem::remove_all(secondFolder);
-        });
 
         // Move to first folder so we know where the VHD is.
         WslShutdown();
@@ -3908,12 +3856,10 @@ EOF
     WSL2_TEST_METHOD(Resize)
     {
         constexpr auto name = L"resize-test-distro";
+        TemporaryDistro distro(name);
 
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version 2", name, g_testDistroPath)), 0L);
         WslShutdown();
-
-        auto cleanupName =
-            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [name]() { LxsstuLaunchWsl(std::format(L"--unregister {}", name)); });
 
         auto validateDistro = [name](LPCWSTR size, LPCWSTR expectedSize, const std::wstring& expectedError = {}) {
             auto [out, _] =
@@ -3950,10 +3896,9 @@ EOF
     WSL2_TEST_METHOD(ManageRejectedWhileLocked)
     {
         constexpr auto name = L"manage-locked-test-distro";
+        TemporaryDistro distro(name, {L"manage-locked-move-target"});
 
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version 2", name, g_testDistroPath)), 0L);
-        auto cleanupName =
-            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [name]() { LxsstuLaunchWsl(std::format(L"--unregister {}", name)); });
         WslShutdown();
 
         // Start an export to a pipe we deliberately don't drain. Use a tiny buffer so the export blocks
@@ -4010,12 +3955,10 @@ EOF
     WSL2_TEST_METHOD(Compact)
     {
         constexpr auto name = L"compact-test-distro";
+        TemporaryDistro distro(name);
 
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version 2", name, g_testDistroPath)), 0L);
         WslShutdown();
-
-        auto cleanupName =
-            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [name]() { LxsstuLaunchWsl(std::format(L"--unregister {}", name)); });
 
         const auto distroKey = OpenDistributionKey(name);
         VERIFY_IS_NOT_NULL(distroKey.get());
@@ -4095,10 +4038,9 @@ EOF
         WSL_TEST_VERSION_REQUIRED(wsl::windows::common::helpers::WindowsBuildNumbers::Nickel_23H2);
 
         constexpr auto name = L"compact-encrypted-test-distro";
+        TemporaryDistro distro(name);
 
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version 2", name, g_testDistroPath)), 0L);
-        auto cleanupName =
-            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [name]() { LxsstuLaunchWsl(std::format(L"--unregister {}", name)); });
         WslShutdown();
 
         const auto distroKey = OpenDistributionKey(name);
@@ -4126,7 +4068,7 @@ EOF
 
     WSL2_TEST_METHOD(FileOffsets)
     {
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { DeleteFile(L"output.txt"); });
+        TemporaryFile outputFile(L"output.txt");
 
         std::ofstream file("output.txt");
         VERIFY_IS_TRUE(file.good() && file << "previous content\n");
@@ -4141,7 +4083,7 @@ EOF
     WSL2_TEST_METHOD(MergedOutputFileOffsets)
     {
         constexpr auto c_outputPath = L"merged-output.txt";
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { DeleteFile(c_outputPath); });
+        TemporaryFile outputFile(c_outputPath);
         constexpr int c_byteCount = 100;
         const auto command = std::format(
             L"cmd.exe /d /s /c \"wsl.exe -d {} --exec /bin/sh -c "
@@ -5098,6 +5040,7 @@ localhostForwarding=true
             const auto testDistroVhdPath = std::filesystem::path(testDistroBasePath) / LXSS_VM_MODE_VHD_NAME;
             VERIFY_IS_TRUE(std::filesystem::exists(testDistroVhdPath));
             const auto testDistroVhdPathExported = std::filesystem::path(testDistroBasePath) / L"exported.vhdx";
+            TemporaryFile exportedVhd(testDistroVhdPathExported);
 
             WslShutdown();
             VERIFY_ARE_EQUAL(
@@ -5117,7 +5060,7 @@ localhostForwarding=true
             const auto testDistroRootfsPath = std::filesystem::path(testDistroBasePath) / LXSS_ROOTFS_DIRECTORY;
             VERIFY_IS_TRUE(std::filesystem::exists(testDistroRootfsPath));
             const auto testDistroExported = std::filesystem::path(testDistroBasePath) / L"exported.tar";
-            auto deleteTar = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { DeleteFile(testDistroExported.c_str()); });
+            TemporaryFile exportedTar(testDistroExported);
 
             WslShutdown();
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--export {} \"{}\"", testDistro.DistroName, testDistroExported.c_str())), 0u);
@@ -5178,11 +5121,8 @@ localhostForwarding=true
 
         constexpr auto testTar = L"exported-distro.tar";
         constexpr auto tmpDistroName = L"tmpdistro";
-
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [tmpDistroName]() {
-            DeleteFile(testTar);
-            LxsstuLaunchWsl(std::format(L"--unregister {}", tmpDistroName));
-        });
+        TemporaryFile tar(testTar);
+        TemporaryDistro distro(tmpDistroName);
 
         DistroFileChange osRelease(L"/etc/os-release");
 
@@ -5253,7 +5193,7 @@ VERSION_ID="Invalid|Format"
 
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"-d {} echo -e 'VERSION_ID=v' > /etc/os-release", tmpDistroName).c_str()), 0L);
             validateFlavorVersion(tmpDistroName, L"", L"v");
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--unregister {}", tmpDistroName).c_str()), 0L);
+            distro.Unregister();
         }
 
         // Validate that importing and then converting also behaves correctly when there's no os-release
@@ -5268,7 +5208,7 @@ VERSION_ID="Invalid|Format"
 
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"-d {} echo -e 'VERSION_ID=v2' > /etc/os-release", tmpDistroName).c_str()), 0L);
             validateFlavorVersion(tmpDistroName, L"", L"v2");
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--unregister {}", tmpDistroName).c_str()), 0L);
+            distro.Unregister();
         }
 
         // Verify that importing a distribution with an os-release as then converting works as well
@@ -5344,11 +5284,8 @@ VERSION_ID="Invalid|Format"
         THROW_IF_FAILED(CoCreateGuid(&runId));
         const auto drvFsTestPath = std::filesystem::temp_directory_path() /
                                    std::format(L"wsl-oobe-drvfs-test-{}", wsl::shared::string::GuidToString<wchar_t>(runId));
+        TemporaryFolder drvFsFolder(drvFsTestPath);
         std::filesystem::create_directory(drvFsTestPath);
-        auto cleanupDrvFsTestPath = wil::scope_exit([&]() {
-            std::error_code ignored;
-            std::filesystem::remove_all(drvFsTestPath, ignored);
-        });
 
         auto cleanupUser = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
             TerminateDistribution();
@@ -5544,13 +5481,8 @@ VERSION_ID="Invalid|Format"
         {
             constexpr auto testDir = L"test-oobe-import";
             constexpr auto testDistroName = L"test-oobe-import";
-
+            TemporaryDistro distro(testDistroName, {testDir});
             std::filesystem::create_directory(testDir);
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [this, testDistroName]() {
-                LxsstuLaunchWsl(std::format(L"--unregister {}", testDistroName));
-                std::error_code error;
-                std::filesystem::remove_all(testDir, error);
-            });
 
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--export {} {}/exported.tar", LXSS_DISTRO_NAME_TEST_L, testDir)), 0L);
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--import {} {} {}/exported.tar", testDistroName, testDir, testDistroName)), 0L);
@@ -5681,6 +5613,7 @@ VERSION_ID="Invalid|Format"
     TEST_METHOD(InstallWithBrokenDefault)
     {
         // This test case validates that a broken 'DefaultDistribution' value doesn't prevent installing new distributions.
+        TemporaryDistro distro(L"test_new_default");
 
         // Create a broken default
         RegistryKeyChange defaultDistro(
@@ -5690,8 +5623,6 @@ VERSION_ID="Invalid|Format"
             std::wstring{L"{1DB260CB-912D-432A-B898-518DFD0F374E}"});
 
         // Validate that installing a new distribution succeeds.
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { LxsstuLaunchWsl(L"--unregister test_new_default"); });
-
         VERIFY_ARE_EQUAL(
             LxsstuLaunchWsl(std::format(L"--install --from-file \"{}\" --no-launch --name test_new_default", g_testDistroPath)), 0L);
 
@@ -5760,10 +5691,8 @@ VERSION_ID="Invalid|Format"
 
         // Distribution with default name and icon
         {
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
-                LxsstuLaunchWsl(L"--unregister test-default-name");
-                DeleteFile(L"distro-default-name-icon.tar");
-            });
+            TemporaryFile tar(L"distro-default-name-icon.tar");
+            TemporaryDistro distro(L"test-default-name");
 
             CreateTarFromManifest(
                 L"[shortcut]\nicon = /icon.ico\n[oobe]\ndefaultName = test-default-name", L"distro-default-name-icon.tar");
@@ -5778,8 +5707,7 @@ VERSION_ID="Invalid|Format"
                 auto currentDirectory = std::filesystem::absolute(std::filesystem::current_path()).wstring();
                 for (const auto& location : {currentDirectory, std::wstring(L".")})
                 {
-                    auto cleanup = wil::scope_exit_log(
-                        WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"--unregister {}", distroName)); });
+                    TemporaryDistro importedDistro(distroName);
 
                     VERIFY_ARE_EQUAL(
                         LxsstuLaunchWsl(
@@ -5809,7 +5737,7 @@ VERSION_ID="Invalid|Format"
             auto [json, profile_path] = ValidateDistributionTerminalProfile(L"test-default-name", false);
 
             VERIFY_IS_TRUE(std::filesystem::exists(profile_path));
-            cleanup.reset();
+            distro.Unregister();
 
             // Terminal profile should be removed when the distribution is unregistered.
             VERIFY_IS_FALSE(std::filesystem::exists(profile_path));
@@ -5821,10 +5749,8 @@ VERSION_ID="Invalid|Format"
 
         // Distribution with default name and no icon
         {
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
-                LxsstuLaunchWsl(L"--unregister test-default-name");
-                DeleteFile(L"distro-default-name-no-icon.tar");
-            });
+            TemporaryFile tar(L"distro-default-name-no-icon.tar");
+            TemporaryDistro distro(L"test-default-name");
 
             CreateTarFromManifest(L"\n[oobe]\ndefaultName = test-default-name", L"distro-default-name-no-icon.tar");
             InstallFromTar(L"distro-default-name-no-icon.tar");
@@ -5841,7 +5767,7 @@ VERSION_ID="Invalid|Format"
             VERIFY_IS_TRUE(std::filesystem::exists(basePath));
             ValidateDistributionShortcut(L"test-default-name", nullptr);
 
-            cleanup.reset();
+            distro.Unregister();
 
             // Validate that the base path is removed and that the shortcut is gone*
             VERIFY_IS_FALSE(std::filesystem::exists(shortcutPath));
@@ -5850,10 +5776,8 @@ VERSION_ID="Invalid|Format"
 
         // Distribution with no default name
         {
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
-                LxsstuLaunchWsl(L"--unregister test-distro-no-default-name");
-                DeleteFile(L"distro-no-default-name.tar");
-            });
+            TemporaryFile tar(L"distro-no-default-name.tar");
+            TemporaryDistro distro(L"test-distro-no-default-name");
 
             CreateTarFromManifest(L"", L"distro-no-default-name.tar");
 
@@ -5880,7 +5804,7 @@ VERSION_ID="Invalid|Format"
             VERIFY_IS_TRUE(std::filesystem::exists(basePath));
             ValidateDistributionShortcut(L"test-distro-no-default-name", nullptr);
 
-            cleanup.reset();
+            distro.Unregister();
 
             // Validate that the base path is removed and that the shortcut is gone*
             VERIFY_IS_FALSE(std::filesystem::exists(shortcutPath));
@@ -5891,10 +5815,8 @@ VERSION_ID="Invalid|Format"
         auto InstallWithVhdSize = [&](bool FixedVhd) {
             constexpr auto distroName = L"distro-vhd-size";
             constexpr auto tarFileName = L"distro-vhd-size.tar";
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-                LxsstuLaunchWsl(std::format(L"--unregister {}", distroName));
-                DeleteFile(tarFileName);
-            });
+            TemporaryFile tar(tarFileName);
+            TemporaryDistro distro(distroName);
 
             CreateTarFromManifest(std::format(L"[shortcut]\nicon = /icon.ico\n[oobe]\ndefaultName = {}", distroName).c_str(), tarFileName);
 
@@ -5943,8 +5865,7 @@ VERSION_ID="Invalid|Format"
                 VERIFY_ARE_EQUAL(FixedVhd, diskInfo.ProviderSubtype == 2);
             }
 
-            // Unregister the distribution.
-            cleanup.reset();
+            distro.Unregister();
 
             // Terminal profile should be removed when the distribution is unregistered.
             VERIFY_IS_FALSE(std::filesystem::exists(profile_path));
@@ -5987,9 +5908,9 @@ VERSION_ID="Invalid|Format"
                 };
 
             const auto importDirectory = std::filesystem::current_path() / L"wsl-import-in-place";
+            const auto distroName = L"distro-import-in-place";
+            TemporaryDistro distro(distroName, {importDirectory});
             VERIFY_IS_TRUE(std::filesystem::create_directory(importDirectory));
-            auto cleanupDirectory =
-                wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(importDirectory); });
 
             const auto siblingDirectories = {importDirectory / LXSS_ROOTFS_DIRECTORY, importDirectory / LXSS_TEMP_DIRECTORY};
             for (const auto& directory : siblingDirectories)
@@ -5997,12 +5918,7 @@ VERSION_ID="Invalid|Format"
                 VERIFY_IS_TRUE(std::filesystem::create_directory(directory));
             }
 
-            const auto distroName = L"distro-import-in-place";
             const auto vhdPath = importDirectory / L"distro-import-in-place.vhdx";
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-                LxsstuLaunchWsl(std::format(L"--unregister {}", distroName).c_str());
-                DeleteFileW(vhdPath.c_str());
-            });
 
             CreateVhdFromManifest(L"", vhdPath.c_str());
 
@@ -6022,8 +5938,7 @@ VERSION_ID="Invalid|Format"
             auto [json, profile_path] = ValidateDistributionTerminalProfile(distroName, true);
 
             VERIFY_IS_TRUE(std::filesystem::exists(profile_path));
-            VERIFY_ARE_EQUAL(0L, LxsstuLaunchWsl(std::format(L"--unregister {}", distroName)));
-            cleanup.release();
+            distro.Unregister();
 
             VERIFY_IS_FALSE(std::filesystem::exists(vhdPath));
             for (const auto& directory : siblingDirectories)
@@ -6040,8 +5955,7 @@ VERSION_ID="Invalid|Format"
 
         // Distribution with overridden default location
         {
-            auto cleanup = wil::scope_exit_log(
-                WI_DIAGNOSTICS_INFO, []() { LxsstuLaunchWsl(L"--unregister test-overridden-default-location"); });
+            TemporaryDistro distro(L"test-overridden-default-location");
 
             auto currentPath = std::filesystem::current_path();
             WslConfigChange wslconfig(std::format(L"[general]\ndistributionInstallPath = {}", EscapePath(currentPath.wstring())));
@@ -6063,7 +5977,7 @@ VERSION_ID="Invalid|Format"
 
             ValidateDistributionShortcut(L"test-overridden-default-location", nullptr);
 
-            cleanup.reset();
+            distro.Unregister();
 
             // Validate that the base path is removed and that the shortcut is gone*
             VERIFY_IS_FALSE(std::filesystem::exists(shortcutPath));
@@ -6071,9 +5985,8 @@ VERSION_ID="Invalid|Format"
         }
 
         // Distribution installed in a custom location
-
         {
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { LxsstuLaunchWsl(L"--unregister test-custom-location"); });
+            TemporaryDistro distro(L"test-custom-location", {L"test-distro-folder"});
 
             InstallFromTar(g_testDistroPath.c_str(), L"--name test-custom-location --location test-distro-folder");
             ValidateDistributionStarts(L"test-custom-location");
@@ -6091,7 +6004,7 @@ VERSION_ID="Invalid|Format"
 
             ValidateDistributionShortcut(L"test-custom-location", nullptr);
 
-            cleanup.reset();
+            distro.Unregister();
 
             // Validate that the base path is removed and that the shortcut is gone*
             VERIFY_IS_FALSE(std::filesystem::exists(shortcutPath));
@@ -6100,8 +6013,7 @@ VERSION_ID="Invalid|Format"
 
         // Distribution installed from stdin
         {
-
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { LxsstuLaunchWsl(L"--unregister test-install-stdin"); });
+            TemporaryDistro distro(L"test-install-stdin");
 
             wil::unique_handle importTar{
                 CreateFile(g_testDistroPath.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, HANDLE_FLAG_INHERIT, nullptr)};
@@ -6126,7 +6038,7 @@ VERSION_ID="Invalid|Format"
 
             ValidateDistributionShortcut(L"test-install-stdin", nullptr);
 
-            cleanup.reset();
+            distro.Unregister();
 
             // Validate that the base path is removed and that the shortcut is gone*
             VERIFY_IS_FALSE(std::filesystem::exists(shortcutPath));
@@ -6135,7 +6047,7 @@ VERSION_ID="Invalid|Format"
 
         // Distribution default name conflicts with already installed distribution
         {
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { DeleteFile(L"conflict.tar"); });
+            TemporaryFile tar(L"conflict.tar");
 
             CreateTarFromManifest(L"[oobe]\ndefaultName = test_distro", L"conflict.tar");
 
@@ -6150,7 +6062,7 @@ VERSION_ID="Invalid|Format"
 
         // Distribution default name is invalid
         {
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { DeleteFile(L"invalid.tar"); });
+            TemporaryFile tar(L"invalid.tar");
 
             CreateTarFromManifest(L"[oobe]\ndefaultName = invalid!", L"invalid.tar");
 
@@ -6163,10 +6075,8 @@ VERSION_ID="Invalid|Format"
 
         // Distribution icon file is too big
         {
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
-                DeleteFile(L"big-icon.tar");
-                LxsstuLaunchWsl(L"--unregister big-icon");
-            });
+            TemporaryFile tar(L"big-icon.tar");
+            TemporaryDistro distro(L"big-icon");
 
             VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"fallocate /icon.ico -l 20MB"), 0L);
 
@@ -6193,7 +6103,7 @@ VERSION_ID="Invalid|Format"
 
             ValidateDistributionShortcut(L"big-icon", nullptr);
 
-            cleanup.reset();
+            distro.Unregister();
 
             // Validate that the base path is removed and that the shortcut is gone*
             VERIFY_IS_FALSE(std::filesystem::exists(shortcutPath));
@@ -6202,10 +6112,8 @@ VERSION_ID="Invalid|Format"
 
         // Distribution icon file doesn't exist
         {
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
-                DeleteFile(L"icon-not-found.tar");
-                LxsstuLaunchWsl(L"--unregister icon-not-found");
-            });
+            TemporaryFile tar(L"icon-not-found.tar");
+            TemporaryDistro distro(L"icon-not-found");
 
             CreateTarFromManifest(L"[shortcut]\nicon = /does-not-exist.ico", L"icon-not-found.tar");
 
@@ -6224,7 +6132,7 @@ VERSION_ID="Invalid|Format"
 
             ValidateDistributionShortcut(L"icon-not-found", nullptr);
 
-            cleanup.reset();
+            distro.Unregister();
 
             // Validate that the base path is removed and that the shortcut is gone*
             VERIFY_IS_FALSE(std::filesystem::exists(shortcutPath));
@@ -6235,11 +6143,8 @@ VERSION_ID="Invalid|Format"
         {
             constexpr auto distroName = L"custom-terminal-profile";
             constexpr auto tarName = L"custom-terminal-profile.tar";
-
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [distroName]() {
-                DeleteFile(tarName);
-                LxsstuLaunchWsl(std::format(L"--unregister {}", distroName));
-            });
+            TemporaryFile tar(tarName);
+            TemporaryDistro distro(distroName);
 
             DistroFileChange profileTemplate(L"/terminal.json", false);
 
@@ -6267,7 +6172,7 @@ VERSION_ID="Invalid|Format"
             VERIFY_ARE_EQUAL(json["schemes"][0]["name"].get<std::string>(), "my-scheme");
 
             VERIFY_IS_TRUE(std::filesystem::exists(profile_path));
-            cleanup.reset();
+            distro.Unregister();
 
             // Terminal profile should be removed when the distribution is unregistered.
             VERIFY_IS_FALSE(std::filesystem::exists(profile_path));
@@ -6277,11 +6182,8 @@ VERSION_ID="Invalid|Format"
         {
             constexpr auto distroName = L"custom-terminal-profile-bad-json";
             constexpr auto tarName = L"custom-terminal-profile-bad-json.tar";
-
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [distroName]() {
-                DeleteFile(tarName);
-                LxsstuLaunchWsl(std::format(L"--unregister {}", distroName));
-            });
+            TemporaryFile tar(tarName);
+            TemporaryDistro distro(distroName);
 
             DistroFileChange profileTemplate(L"/terminal.json", false);
             profileTemplate.SetContent(L"bad-json");
@@ -6305,11 +6207,8 @@ VERSION_ID="Invalid|Format"
         {
             constexpr auto distroName = L"custom-terminal-profile-hide";
             constexpr auto tarName = L"custom-terminal-profile-hide.tar";
-
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [distroName]() {
-                DeleteFile(tarName);
-                LxsstuLaunchWsl(std::format(L"--unregister {}", distroName));
-            });
+            TemporaryFile tar(tarName);
+            TemporaryDistro distro(distroName);
 
             auto profileGuid = wsl::shared::string::GuidToString<wchar_t>(
                 CreateV5Uuid(GeneratedProfilesTerminalNamespace, std::as_bytes(std::span{std::wstring_view{distroName}})));
@@ -6339,7 +6238,7 @@ VERSION_ID="Invalid|Format"
             VERIFY_ARE_EQUAL(
                 profile_path, wsl::windows::common::registry::ReadString(distroKey.get(), nullptr, L"TerminalProfilePath", L""));
 
-            cleanup.reset();
+            distro.Unregister();
 
             // Terminal profile should be removed when the distribution is unregistered.
             VERIFY_IS_FALSE(std::filesystem::exists(profile_path));
@@ -6349,11 +6248,8 @@ VERSION_ID="Invalid|Format"
         {
             constexpr auto distroName = L"no-terminal-profile";
             constexpr auto tarName = L"no-terminal-profile.tar";
-
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [distroName]() {
-                DeleteFile(tarName);
-                LxsstuLaunchWsl(std::format(L"--unregister {}", distroName));
-            });
+            TemporaryFile tar(tarName);
+            TemporaryDistro distro(distroName);
 
             CreateTarFromManifest(L"[windowsterminal]\nenabled = false", tarName);
 
@@ -6371,11 +6267,8 @@ VERSION_ID="Invalid|Format"
         {
             constexpr auto distroName = L"no-shortcut";
             constexpr auto tarName = L"no-shortcut.tar";
-
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [distroName]() {
-                DeleteFile(tarName);
-                LxsstuLaunchWsl(std::format(L"--unregister {}", distroName));
-            });
+            TemporaryFile tar(tarName);
+            TemporaryDistro distro(distroName);
 
             CreateTarFromManifest(L"[shortcut]\nenabled = false", tarName);
 
@@ -6420,11 +6313,6 @@ VERSION_ID="Invalid|Format"
 
         VERIFY_ARE_EQUAL(expectedOutput, out);
         VERIFY_ARE_EQUAL(expectedWarnings, err);
-    }
-
-    static void UnregisterDistribution(LPCWSTR Name)
-    {
-        LxsstuLaunchWsl(std::format(L"--unregister {}", Name));
     }
 
     TEST_METHOD(FileUrl)
@@ -6522,16 +6410,16 @@ VERSION_ID="Invalid|Format"
 
             auto restore = SetManifest(manifest);
 
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { UnregisterDistribution(L"debian-12"); });
+            TemporaryDistro distro(L"wsl-test-debian-12");
 
-            ValidateInstall(L"debian --no-launch --name debian-12");
+            ValidateInstall(L"debian --no-launch --name wsl-test-debian-12");
 
-            ValidateDistributionStarts(L"debian-12");
+            ValidateDistributionStarts(L"wsl-test-debian-12");
 
-            UnregisterDistribution(L"debian-12");
+            distro.Unregister();
 
-            ValidateInstall(L"debian-12 --no-launch --name debian-12");
-            ValidateDistributionStarts(L"debian-12");
+            ValidateInstall(L"debian-12 --no-launch --name wsl-test-debian-12");
+            ValidateDistributionStarts(L"wsl-test-debian-12");
 
             ValidateInstallError(
                 L"--install DoesNotExists",
@@ -6540,29 +6428,29 @@ VERSION_ID="Invalid|Format"
                     L"--list --online'.",
                     L"Wsl/InstallDistro/WSL_E_DISTRO_NOT_FOUND"));
 
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--unregister debian-12"), 0L);
+            distro.Unregister();
 
             // Verify that name matching is not case-sensitive on the version.
-            ValidateInstall(L"Debian-12 --no-launch --name debian-12");
-            ValidateDistributionStarts(L"debian-12");
+            ValidateInstall(L"Debian-12 --no-launch --name wsl-test-debian-12");
+            ValidateDistributionStarts(L"wsl-test-debian-12");
 
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--unregister debian-12"), 0L);
+            distro.Unregister();
 
             // Verify that name matching is not case-sensitive on the flavor.
-            ValidateInstall(L"Debian --no-launch --name debian-12");
-            ValidateDistributionStarts(L"debian-12");
+            ValidateInstall(L"Debian --no-launch --name wsl-test-debian-12");
+            ValidateDistributionStarts(L"wsl-test-debian-12");
 
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--unregister debian-12"), 0L);
+            distro.Unregister();
 
             // Validate an install with a vhd size.
-            ValidateInstall(L"Debian --no-launch --name debian-12 --vhd-size 1GB");
-            ValidateDistributionStarts(L"debian-12");
+            ValidateInstall(L"Debian --no-launch --name wsl-test-debian-12 --vhd-size 1GB");
+            ValidateDistributionStarts(L"wsl-test-debian-12");
 
-            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--unregister debian-12"), 0L);
+            distro.Unregister();
 
             // Validate an install with a vhd size and fixed vhd.
-            ValidateInstall(L"Debian --no-launch --name debian-12 --vhd-size 1GB --fixed-vhd");
-            ValidateDistributionStarts(L"debian-12");
+            ValidateInstall(L"Debian --no-launch --name wsl-test-debian-12 --vhd-size 1GB --fixed-vhd");
+            ValidateDistributionStarts(L"wsl-test-debian-12");
         }
 
         // Validate that default works correctly
@@ -6634,10 +6522,8 @@ VERSION_ID="Invalid|Format"
 
             auto restore = SetManifest(manifest);
 
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
-                UnregisterDistribution(L"debian-default");
-                UnregisterDistribution(L"ubuntu-default");
-            });
+            TemporaryDistro debian(L"debian-default");
+            TemporaryDistro ubuntu(L"ubuntu-default");
 
             ValidateInstall(
                 L"--no-launch --name debian-default",
@@ -6656,7 +6542,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             // Validate that default can be override via the 'Append' manifest
             auto overrideRestore = SetManifest(R"({"Default": "ubuntu"})", true);
 
-            UnregisterDistribution(L"ubuntu-default");
+            ubuntu.Unregister();
 
             ValidateInstall(
                 L"--no-launch --name ubuntu-default",
@@ -6751,10 +6637,10 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
             auto restore = SetManifest(manifest);
 
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { UnregisterDistribution(L"debian-12"); });
+            TemporaryDistro distro(L"wsl-test-debian-12");
 
-            ValidateInstall(L"debian-12 --no-launch --name debian-12");
-            ValidateDistributionStarts(L"debian-12");
+            ValidateInstall(L"debian-12 --no-launch --name wsl-test-debian-12");
+            ValidateDistributionStarts(L"wsl-test-debian-12");
 
             // Validate that --legacy takes the appx path.
             ValidateInstallError(
@@ -6829,15 +6715,13 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             auto restore = SetManifest(manifest);
             auto override = SetManifest(overrideManifest, true);
 
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
-                UnregisterDistribution(L"debian-12");
-                UnregisterDistribution(L"debian-base");
-            });
+            TemporaryDistro distro(L"wsl-test-debian-12");
+            TemporaryDistro base(L"wsl-test-debian-base");
 
-            ValidateInstall(L"debian-12 --no-launch --name debian-12");
+            ValidateInstall(L"debian-12 --no-launch --name wsl-test-debian-12");
 
             // Validate that distros coming from the 'main' manifest can still be installed.
-            ValidateInstall(L"debian-12 --no-launch --name debian-base");
+            ValidateInstall(L"debian-12 --no-launch --name wsl-test-debian-base");
         }
 
         // Validate that the distribution default name comes from the manifest, event if oobe.defaultName isn't set
@@ -6866,7 +6750,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
             auto restore = SetManifest(manifest);
 
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { UnregisterDistribution(L"test-default-manifest-name"); });
+            TemporaryDistro distro(L"test-default-manifest-name");
 
             ValidateInstall(L"test-default-manifest-name");
             ValidateDistributionStarts(L"test-default-manifest-name");
@@ -7114,7 +6998,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
             auto restore = SetManifest(manifest);
 
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { UnregisterDistribution(L"test-url-download"); });
+            TemporaryDistro distro(L"test-url-download");
 
             auto [output, error] = LxsstuLaunchWslAndCaptureOutput(L"--install --no-launch test-url-download");
             VERIFY_ARE_EQUAL(
@@ -7248,18 +7132,14 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
     TEST_METHOD(ModernInstallEndToEnd)
     {
         constexpr auto tarName = L"end2end.tar";
+        TemporaryFile tar(tarName);
+        TemporaryDistro distro(L"end2end");
 
         DistroFileChange distributionconf(L"/etc/wsl-distribution.conf", false);
         distributionconf.SetContent(
             L"[oobe]\ncommand = /bin/bash -c 'echo OOBE && useradd -u 1011 -m -s /bin/bash myuser'\n defaultUid = 1011\n");
 
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--export test_distro {}", tarName)), 0L);
-
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
-            DeleteFile(tarName);
-
-            LxsstuLaunchWsl(L"--unregister end2end");
-        });
 
         wil::unique_handle tarHandle{CreateFile(tarName, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)};
         VERIFY_IS_TRUE(!!tarHandle);
@@ -7345,36 +7225,25 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
     {
         auto version = LxsstuVmMode() ? L"2" : L"1";
 
-        auto convert = [](LPCWSTR Command, LPCWSTR FileName) {
-            const wil::unique_handle output{CreateFile(FileName, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)};
-            VERIFY_IS_TRUE(!!output);
+        auto importAndTest = [version](LPCWSTR Command, LPCWSTR FileName) {
+            TemporaryFile tar(FileName);
+            {
+                const wil::unique_handle output{CreateFile(FileName, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)};
+                VERIFY_IS_TRUE(!!output);
 
-            wsl::windows::common::helpers::SetHandleInheritable(output.get());
+                wsl::windows::common::helpers::SetHandleInheritable(output.get());
+                LxsstuLaunchWsl(std::format(L"xz -d -c $(wslpath '{}') | {}", g_testDistroPath, Command), nullptr, output.get());
+            }
 
-            LxsstuLaunchWsl(std::format(L"xz -d -c $(wslpath '{}') | {}", g_testDistroPath, Command), nullptr, output.get());
-
-            return wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [FileName]() { std::filesystem::remove(FileName); });
-        };
-
-        auto importAndTest = [&version](LPCWSTR FileName) {
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [FileName]() { LxsstuLaunchWsl(L"--unregister test-format"); });
+            TemporaryDistro distro(L"test-format");
             LxsstuLaunchWsl(std::format(L"--install --no-launch --from-file {} --name test-format --version {}", FileName, version));
 
             auto [out, _] = LxsstuLaunchWslAndCaptureOutput(L"-d test-format echo OK");
             VERIFY_ARE_EQUAL(out, L"OK\n");
         };
 
-        // Tar bz2
-        {
-            auto cleanup = convert(L"bzip2", L"test-distro.tar.bz2");
-            importAndTest(L"test-distro.tar.bz2");
-        }
-
-        // Tar gz
-        {
-            auto cleanup = convert(L"gzip", L"test-distro.tar.gz");
-            importAndTest(L"test-distro.tar.gz");
-        }
+        importAndTest(L"bzip2", L"test-distro.tar.bz2");
+        importAndTest(L"gzip", L"test-distro.tar.gz");
 
         // N.B. tar xz is already covered since it's the format of the test distro.
         VERIFY_IS_TRUE(wsl::shared::string::EndsWith(g_testDistroPath, std::wstring_view{L".xz"}));
@@ -7631,7 +7500,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
         constexpr auto testDir = L"case-test";
         constexpr auto flags = wsl::windows::common::filesystem::c_case_sensitive_folders_only | LXSS_CREATE_INSTANCE_FLAGS_ALLOW_FS_UPGRADE;
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { std::filesystem::remove_all(testDir); });
+        TemporaryFolder folder(testDir);
 
         std::filesystem::create_directories(testDir);
         setCaseSensitivity(testDir, false);
@@ -7673,16 +7542,10 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         constexpr int depth = 1024;
         constexpr auto flags = wsl::windows::common::filesystem::c_case_sensitive_folders_only | LXSS_CREATE_INSTANCE_FLAGS_ALLOW_FS_UPGRADE;
 
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [testDir]() {
-            // The deep tree exceeds MAX_PATH; remove it via the long-path prefix so the
-            // remove walk can see every component.
-            std::error_code ec;
-            std::filesystem::remove_all(std::format(L"\\\\?\\{}\\{}", std::filesystem::current_path().wstring(), testDir), ec);
-        });
-
         // Build the deep chain via the \\?\ long-path prefix because the cumulative path
         // length goes well past MAX_PATH.
         auto deepPath = std::format(L"\\\\?\\{}\\{}", std::filesystem::current_path().wstring(), testDir);
+        TemporaryFolder folder(deepPath);
         for (int i = 0; i < depth; ++i)
         {
             deepPath += std::format(L"\\d{}", i);
@@ -7730,7 +7593,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
     // See: https://github.com/microsoft/WSL/issues/12523
     TEST_METHOD(DualPipeRelay)
     {
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { DeleteFile(L"compressed.gz"); });
+        TemporaryFile compressedFile(L"compressed.gz");
 
         wsl::windows::common::SubProcess process{
             nullptr, L"cmd /c type \"C:\\Program Files\\WSL\\wsl.exe\" | wsl gzip > compressed.gz"};
@@ -7921,10 +7784,8 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         const auto vhdPath = std::filesystem::absolute(L"testvhd.vhd").wstring();
 
         // A directory passes the existence check but cannot be opened as a VHD backing file.
+        TemporaryFolder folder(vhdPath);
         VERIFY_IS_TRUE(CreateDirectoryW(vhdPath.c_str(), nullptr));
-
-        auto cleanup =
-            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { THROW_IF_WIN32_BOOL_FALSE(RemoveDirectoryW(vhdPath.c_str())); });
 
         WslConfigChange config{LxssGenerateTestConfig({.systemDistro = vhdPath})};
 
@@ -7960,9 +7821,9 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         wil::unique_hlocal_string userSid;
         THROW_IF_WIN32_BOOL_FALSE(ConvertSidToStringSidW(tokenUser->User.Sid, &userSid));
 
-        const auto testFolder = wsl::windows::common::filesystem::GetCanonicalPath("read-access-test");
+        const auto testFolder = wsl::windows::common::filesystem::GetCanonicalPath(L"read-access-test");
 
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(testFolder); });
+        TemporaryFolder folder(testFolder);
         std::filesystem::create_directories(testFolder);
 
         for (const bool isKernel : {true, false})
@@ -8069,13 +7930,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         const auto testModules = testFolder / L"test-modules.vhd";
         const auto testSystemDistro = testFolder / L"test-system.vhd";
 
-        // Construct the cleanup scope before any filesystem mutations so a failed copy or
-        // VERIFY does not leak the directory across runs.
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-            std::error_code ignored;
-            std::filesystem::remove_all(testFolder, ignored);
-        });
-
+        TemporaryFolder folder(testFolder);
         std::filesystem::create_directories(testFolder);
 
         VERIFY_IS_TRUE(CopyFile(modulesPath.c_str(), testModules.c_str(), false));
@@ -8107,7 +7962,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         const auto directory =
             std::filesystem::temp_directory_path() /
             (L"wsl-test-boot-vhdx-" + wsl::shared::string::GuidToString<wchar_t>(id, wsl::shared::string::GuidToStringFlags::None));
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] { std::filesystem::remove_all(directory); });
+        TemporaryFolder folder(directory);
         std::filesystem::create_directories(directory);
 
         const auto modulesPath = directory / L"modules.vhdx";
@@ -8147,7 +8002,10 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
     }
 
     TEST_METHOD(BrokenDistroImport)
-    { // Validate that importing an empty tar fails.
+    {
+        TemporaryDistro brokenDistro(L"broken-test-distro");
+
+        // Validate that importing an empty tar fails.
         {
             auto [out, err] = LxsstuLaunchWslAndCaptureOutput(L"--import broken-test-distro . NUL", -1);
 
@@ -8181,7 +8039,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             constexpr auto testVhd = L"EmptyVhd.vhdx";
             constexpr auto c_testVhdSize = 20 * _1MB;
 
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { DeleteFile(testVhd); });
+            TemporaryFile vhd(testVhd);
 
             LxsstuLaunchPowershellAndCaptureOutput(std::format(L"New-Vhd {} -SizeBytes {}", testVhd, c_testVhdSize));
 
@@ -8204,7 +8062,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         // Validate that tars containing /etc, but not /bin/sh are accepted.
         if (LxsstuVmMode())
         {
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { LxsstuLaunchWsl(L"--unregister empty-distro"); });
+            TemporaryDistro distro(L"empty-distro");
 
             DistroFileChange conf(L"/etc/wsl.conf", false);
             conf.SetContent(L"");
@@ -8218,8 +8076,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
     TEST_METHOD(ImportExportStdout)
     {
         constexpr auto test_distro = L"import-test-distro";
-        auto cleanup = wil::scope_exit_log(
-            WI_DIAGNOSTICS_INFO, [test_distro]() { LxsstuLaunchWsl(std::format(L"--unregister {}", test_distro)); });
+        TemporaryDistro distro(test_distro);
 
         // The below logline makes it easier to find the bsdtar output when debugging this test case.
         fprintf(stderr, "Starting ImportExportStdout test case\n");
@@ -8237,7 +8094,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
     {
         constexpr auto inputFileName = L"test-etc-hosts.txt";
 
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { DeleteFile(inputFileName); });
+        TemporaryFile hostsFile(inputFileName);
 
         auto validate = [](const std::string& Input, const std::string& ExpectedOutput) {
             wil::unique_handle inputFile{CreateFile(inputFileName, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, 0, nullptr)};
@@ -8263,8 +8120,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
 
         for (const bool terminateFirst : {false, true})
         {
-            auto cleanup = wil::scope_exit_log(
-                WI_DIAGNOSTICS_INFO, [distroName]() { LxsstuLaunchWsl(std::format(L"--unregister {}", distroName)); });
+            TemporaryDistro distro(distroName);
 
             VERIFY_ARE_EQUAL(
                 LxsstuLaunchWsl(std::format(L"--install --from-file \"{}\" --no-launch --name {} --version 2", g_testDistroPath, distroName)), 0L);
@@ -8285,7 +8141,6 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
             VERIFY_ARE_EQUAL(err, L"");
             VERIFY_IS_FALSE(std::filesystem::exists(vhdPath));
             VERIFY_IS_FALSE(GetDistributionId(distroName).has_value());
-            cleanup.release();
         }
     }
 
@@ -8436,13 +8291,10 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         constexpr auto vhdxPath = L"exported-test-distro.vhdx";
         constexpr auto exportedVhdPath = L"exported-vhd.vhd";
         constexpr auto newDistroName = L"imported-test-distro";
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-            LOG_IF_WIN32_BOOL_FALSE(DeleteFile(vhdPath));
-            LOG_IF_WIN32_BOOL_FALSE(DeleteFile(vhdxPath));
-            LOG_IF_WIN32_BOOL_FALSE(DeleteFile(exportedVhdPath));
-            LxsstuLaunchWsl(std::format(L"--unregister {}", newDistroName));
-            std::filesystem::remove_all(newDistroName);
-        });
+        TemporaryFile vhd(vhdPath);
+        TemporaryFile vhdx(vhdxPath);
+        TemporaryFile exportedVhd(exportedVhdPath);
+        TemporaryDistro distro(newDistroName, {newDistroName});
 
         // Attempt to export the distribution to a .vhd (should fail).
         auto [out, err] =
@@ -8489,6 +8341,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         tempFile.Handle.reset();
 
         constexpr auto negativeVariationDistro = L"negative-variation-distro";
+        TemporaryDistro invalidDistro(negativeVariationDistro, {negativeVariationDistro});
         std::tie(out, err) = LxsstuLaunchWslAndCaptureOutput(
             std::format(L"--import {} {} {} --vhd", negativeVariationDistro, negativeVariationDistro, tempFile.Path), -1);
         VERIFY_ARE_EQUAL(
@@ -9114,11 +8967,8 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
     {
         // Avoid contaminating the real temp folder.
         const auto testTempFolder = std::filesystem::temp_directory_path() / L"wsl-download-test";
+        TemporaryFolder folder(testTempFolder);
         std::filesystem::create_directories(testTempFolder);
-        auto cleanupTempFolder = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
-            std::error_code error;
-            std::filesystem::remove_all(testTempFolder, error);
-        });
 
         const auto originalAttributes = GetFileAttributesW(testTempFolder.c_str());
         VERIFY_IS_TRUE(originalAttributes != INVALID_FILE_ATTRIBUTES);
@@ -9170,15 +9020,7 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
         };
 
         constexpr auto secondDistroName = L"cgroup-test-distro";
-
-        // Ensure no stale state from a previous run.
-        LxsstuLaunchWsl(std::format(L"--terminate {}", secondDistroName));
-        LxsstuLaunchWsl(std::format(L"--unregister {}", secondDistroName));
-
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-            LxsstuLaunchWsl(std::format(L"--terminate {}", secondDistroName));
-            LxsstuLaunchWsl(std::format(L"--unregister {}", secondDistroName));
-        });
+        TemporaryDistro secondDistro(secondDistroName);
 
         // Import the second distro.
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version 2", secondDistroName, g_testDistroPath)), 0L);
@@ -9684,8 +9526,8 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
     TEST_METHOD(WriteInstallLog)
     {
         const auto directory = std::filesystem::current_path() / L"install-log-test";
+        TemporaryFolder folder(directory);
         VERIFY_IS_TRUE(std::filesystem::create_directory(directory));
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(directory); });
 
         wil::unique_mutex mutex{wsl::windows::common::install::c_installLogMutexName};
 
@@ -9793,10 +9635,9 @@ Distribution successfully installed. It can be launched via 'wsl.exe -d ubuntu-d
     TEST_METHOD(ListRunningDistributions)
     {
         constexpr auto c_stoppedDistroName = L"list-running-stopped";
+        TemporaryDistro stoppedDistro(c_stoppedDistroName);
         VERIFY_ARE_EQUAL(
             LxsstuLaunchWsl(std::format(L"--import {} . \"{}\" --version {}", c_stoppedDistroName, g_testDistroPath, LxsstuVmMode() ? 2 : 1)), 0L);
-        auto cleanup = wil::scope_exit_log(
-            WI_DIAGNOSTICS_INFO, [&]() { LxsstuLaunchWsl(std::format(L"--unregister {}", c_stoppedDistroName)); });
 
         WslShutdown();
 

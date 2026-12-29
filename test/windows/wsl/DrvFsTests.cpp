@@ -352,8 +352,7 @@ public:
         VERIFY_NO_THROW(LxsstuRunTest(L"/data/test/wsl_unit_tests wslpath", L"wslpath"));
 
         auto testWslPath = [](const std::wstring& testDir) {
-            auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(testDir); });
-
+            TemporaryFolder folder(testDir);
             std::filesystem::create_directory(testDir);
 
             auto [out, err] = LxsstuLaunchWslAndCaptureOutput(std::format(L"wslpath -aw '{}'", testDir));
@@ -388,8 +387,7 @@ public:
     {
         // Create a Windows directory with unicode characters
         constexpr auto unicodeDir = L"C:\\drvfs-测试-テスト";
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(unicodeDir); });
-
+        TemporaryFolder folder(unicodeDir);
         std::filesystem::create_directory(unicodeDir);
 
         // Create a test file inside the directory
@@ -437,13 +435,10 @@ public:
 
         const auto iterations = AggregateShares ? 32 : 12;
         auto testDir = std::filesystem::current_path() / "virtiofs-loop-test";
-
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+        TemporaryFolder folder(testDir);
+        auto unmount = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
             LxsstuLaunchWsl(L"umount /tmp/virtiofs-loop-test-*-nested");
             LxsstuLaunchWsl(L"umount /tmp/virtiofs-loop-test-*");
-
-            std::error_code ec;
-            std::filesystem::remove_all(testDir, ec);
         });
 
         for (int i = 0; i < iterations; ++i)
@@ -521,10 +516,7 @@ public:
     static void DrvfsMountReadOnly()
     {
         const auto testDir = std::filesystem::current_path() / "drvfs-read-only-test";
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
-            std::error_code ec;
-            std::filesystem::remove_all(testDir, ec);
-        });
+        TemporaryFolder folder(testDir);
 
         struct TestCase
         {

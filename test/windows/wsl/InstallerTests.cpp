@@ -710,8 +710,7 @@ class InstallerTests
         RegistryKeyChange<std::wstring> logFile(
             HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Lxss\\MSI", L"UpgradeLogFile", logFilePath.c_str());
 
-        auto cleanup =
-            wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&logFilePath]() { LOG_IF_WIN32_BOOL_FALSE(DeleteFile(logFilePath.c_str())); });
+        TemporaryFile installLog(logFilePath);
 
         DeleteProductCode();
         VERIFY_IS_TRUE(GetMsiProductCode().empty());

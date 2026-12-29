@@ -77,32 +77,14 @@ class SimpleTests
     {
         WslConfigChange config(LxssGenerateTestConfig({.sparse = true}));
 
-        std::filesystem::path tar = std::tmpnam(nullptr);
-        tar += ".tar";
-        LogInfo("tar %ls", tar.c_str());
-        auto cleanupTar = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
-            try
-            {
-                std::filesystem::remove(tar);
-            }
-            CATCH_LOG()
-        });
-
+        const std::filesystem::path tar = L"wsl-sparse-test.tar";
+        const std::filesystem::path vhdDir = L"wsl-sparse-test";
         const std::wstring tempDistro = L"temp_distro";
-        const std::filesystem::path vhdDir = std::tmpnam(nullptr);
-        LogInfo("vhdDir %ls", vhdDir.c_str());
+        TemporaryFile tarFile(tar);
+        TemporaryDistro distro(tempDistro, {vhdDir});
         VERIFY_IS_TRUE(std::filesystem::create_directory(vhdDir));
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
-            try
-            {
-                LxsstuLaunchWsl(std::format(L"{} {}", WSL_UNREGISTER_ARG, tempDistro).c_str());
-                std::filesystem::remove_all(vhdDir);
-            }
-            CATCH_LOG()
-        });
 
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(std::format(L"{} {} {}", WSL_EXPORT_ARG, LXSS_DISTRO_NAME_TEST, tar.wstring()).c_str()), (DWORD)0);
-        LxsstuLaunchWsl(std::format(L"{} {}", WSL_UNREGISTER_ARG, tempDistro).c_str());
         ValidateOutput(
             std::format(L"{} {} {} {}", WSL_IMPORT_ARG, tempDistro, vhdDir.wstring(), tar.wstring()).c_str(),
             L"The operation completed successfully. \r\n",
