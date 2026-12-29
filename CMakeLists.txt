@@ -533,7 +533,23 @@ set(LINUX_LDFLAGS -target ${LLVM_TARGET}
                   -static)
 
 set(COMMON_LINUX_LINK_LIBRARIES configfile)
-file(GLOB COMMON_LINUX_HEADERS CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/*.h")
+set(COMMON_LINUX_HEADERS
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/cdi_schema.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/CommandLine.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/conncheckshared.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/defs.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/gslhelpers.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/hns_schema.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/JsonUtils.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/lxfsshares.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/lxinitshared.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/message.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/prettyprintshared.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/retryshared.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/SocketChannel.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/socketshared.h
+    ${CMAKE_CURRENT_LIST_DIR}/src/shared/inc/stringshared.h
+)
 
 if(DEFINED ENV{WSL_DEV_BINARY_PATH})
     set(WSL_DEV_BINARY_PATH $ENV{WSL_DEV_BINARY_PATH})

@@ -3,17 +3,20 @@
 # Shared fixtures and helpers live in ../common/, along with the unit tests for
 # src/windows/common.
 
-file(GLOB_RECURSE WSL_TEST_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp
-)
+target_sources(wsltests PRIVATE
+    DrvFsTests.cpp
+    InstallerTests.cpp
+    MountTests.cpp
+    NetworkTests.cpp
+    Plan9ProtocolTests.cpp
+    Plan9Tests.cpp
+    PluginTests.cpp
+    PolicyTests.cpp
+    SimpleTests.cpp
+    UnitTests.cpp
 
-file(GLOB_RECURSE WSL_TEST_HEADERS CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/*.h
+    PluginTests.h
 )
-
-# Add the sources to the parent wsltests target.
-# This ensures they're compiled into the main test binary.
-target_sources(wsltests PRIVATE ${WSL_TEST_SOURCES} ${WSL_TEST_HEADERS})
 
 # N.B. These sources are compiled into wsltests, which is defined in the parent
 # directory. Source file properties are scoped to the directory that sets them,

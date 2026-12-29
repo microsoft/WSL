@@ -1,11 +1,30 @@
 # common/ holds the fixtures and helpers shared by the wsl/ and wslc/ tests, along
 # with the unit tests for src/windows/common.
-file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/common/*.cpp
+set(SOURCES
+    common/COMImplClassUnitTests.cpp
+    common/Common.cpp
+    common/FilesystemUnitTests.cpp
+    common/MountSpecParsingUnitTests.cpp
+    common/StringUnitTests.cpp
+    common/TestImageRegistry.cpp
+    common/ThreadPoolUnitTests.cpp
+    common/TimestampUnitTests.cpp
+    common/VTSupportUnitTests.cpp
+    common/WindowsUpdateTests.cpp
+    common/WorkloadStatusTests.cpp
+    common/WSLCCredStorageUnitTests.cpp
+    common/WSLCE2EHelpers.cpp
+    common/WSLCExecutor.cpp
+    common/WSLCSettingsUnitTests.cpp
 )
 
-file(GLOB_RECURSE HEADERS CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/common/*.h
+set(HEADERS
+    common/Common.h
+    common/lxsstest.h
+    common/TestImageRegistry.h
+    common/WSLCCLITestHelpers.h
+    common/WSLCE2EHelpers.h
+    common/WSLCExecutor.h
 )
 
 add_compile_definitions(INLINE_TEST_METHOD_MARKUP)
