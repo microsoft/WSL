@@ -201,7 +201,10 @@ WSLCVirtualMachineHost::WSLCVirtualMachineHost(_In_ const WSLCSessionSettings* S
     m_backend = BackendFactory(request);
     auto cleanupBackendOnFailure = wil::scope_exit([&] { m_backend.reset(); });
     THROW_IF_NULL_ALLOC(m_backend);
-    m_backend->RegisterTerminationCallback([this](GUID) { m_vmExitEvent.SetEvent(); });
+    m_backend->RegisterTerminationCallback([this](GUID) {
+        m_busyToken.reset();
+        m_vmExitEvent.SetEvent();
+    });
 
     m_guestListener = m_backend->CreateGuestListener(GuestServicePort{LX_INIT_UTILITY_VM_INIT_PORT});
     m_backend->Start();

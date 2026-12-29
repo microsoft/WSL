@@ -59,7 +59,7 @@ public:
 private:
     bool FeatureEnabled(WSLCFeatureFlags Value) const;
 
-    ServiceBusyToken m_busyToken;
+    std::optional<ServiceBusyToken> m_busyToken{std::in_place};
     std::recursive_mutex m_lock;
 
     std::unique_ptr<IVirtualMachineBackend> m_backend;
