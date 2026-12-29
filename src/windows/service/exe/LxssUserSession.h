@@ -23,6 +23,7 @@ Abstract:
 #include "PluginManager.h"
 #include "Lifetime.h"
 #include "DistributionRegistration.h"
+#include "UsbTypes.h"
 
 #define WSL_NEW_DISTRO_LXFS L"NewDistributionLxFs"
 #define WSL_DISTRO_CONFIG_DEFAULT_UID L"DefaultUid"
@@ -265,6 +266,11 @@ public:
     /// Unregisters a distribution.
     /// </summary>
     IFACEMETHOD(UnregisterDistribution)(_In_ LPCGUID DistroGuid, _Out_ LXSS_ERROR_INFO* Error) override;
+
+    /// <summary>
+    /// Enumerates USB devices and their states for the current user session.
+    /// </summary>
+    IFACEMETHOD(EnumerateUsbDevices)(_Out_ ULONG* DeviceCount, _Out_ WSL_USB_DEVICE** Devices, _Out_ LXSS_ERROR_INFO* Error) override;
 
     // IWslSupport methods.
 
@@ -537,6 +543,11 @@ public:
     /// </summary>
     HRESULT
     UnregisterDistribution(_In_ LPCGUID DistroGuid);
+
+    /// <summary>
+    /// Enumerates USB devices and their states for the current user session.
+    /// </summary>
+    HRESULT EnumerateUsbDevices(_Out_ ULONG* DeviceCount, _Out_ WSL_USB_DEVICE** Devices);
 
     /// <summary>
     /// Queries a distribution's default UID, default environment, and flags.
@@ -929,6 +940,17 @@ private:
 
     wil::unique_event m_timezoneStopEvent{wil::EventOptions::ManualReset};
     std::thread m_timezoneThread;
+
+    struct UsbAttachment
+    {
+        wsl::windows::common::usb::DeviceReservation Reservation;
+        bool Attached = false;
+    };
+
+    /// <summary>
+    /// Tracks this session's USB reservations and VM attachment state, keyed by reservation ID.
+    /// </summary>
+    _Guarded_by_(m_instanceLock) std::map<GUID, UsbAttachment, wsl::windows::common::helpers::GuidLess> m_usbAttachments;
 };
 
 #define LXSS_CLIENT_ID_WILDCARD ((ULONG)0)

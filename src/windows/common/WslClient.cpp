@@ -20,6 +20,7 @@ Abstract:
 #include "CommandLine.h"
 #include <conio.h>
 #include "WslCoreFilesystem.h"
+#include "UsbTypes.h"
 
 #define BASH_PATH L"/bin/bash"
 
@@ -1315,6 +1316,84 @@ int Version()
     return 0;
 }
 
+std::wstring FormatUsbDevices(const std::vector<usb::ListedDevice>& devices, bool verbose)
+{
+    constexpr size_t c_columnCount = 4;
+    constexpr size_t c_columnSpacing = 4;
+    const size_t columns = verbose ? c_columnCount : c_columnCount - 1;
+    std::vector<std::array<std::wstring, c_columnCount>> rows;
+    rows.reserve(devices.size() + 1);
+    rows.push_back({L"PORT ID", L"NAME", L"STATE", L"INSTANCE ID"});
+    for (const auto& device : devices)
+    {
+        LPCWSTR state{};
+        switch (device.State)
+        {
+        case usb::DeviceState::Unattached:
+            state = L"Unattached";
+            break;
+        case usb::DeviceState::Attached:
+            state = L"Attached";
+            break;
+        case usb::DeviceState::Unsupported:
+            if (!verbose)
+            {
+                continue;
+            }
+            state = L"Unsupported";
+            break;
+        default:
+            state = L"Unavailable";
+            break;
+        }
+
+        rows.push_back({device.Port, device.Name, state, verbose ? device.InstanceId : std::wstring{}});
+    }
+
+    const auto isControlCharacter = [](wchar_t character) {
+        return character < L' ' || (character >= L'\x7f' && character <= L'\x9f');
+    };
+    std::array<size_t, c_columnCount> widths{};
+    for (auto& row : rows)
+    {
+        for (size_t column = 0; column < columns; ++column)
+        {
+            std::ranges::replace_if(row[column], isControlCharacter, L' ');
+            widths[column] = std::max(widths[column], row[column].size());
+        }
+    }
+
+    std::wstring output;
+    for (const auto& row : rows)
+    {
+        for (size_t column = 0; column < columns; ++column)
+        {
+            output += row[column];
+            if (column + 1 < columns)
+            {
+                output.append(widths[column] - row[column].size() + c_columnSpacing, L' ');
+            }
+        }
+        output += L'\n';
+    }
+    return output;
+}
+
+int Usb(_In_ std::wstring_view commandLine)
+{
+    bool list = false;
+    bool verbose = false;
+    ArgumentParser parser(std::wstring{commandLine}, WSL_BINARY_NAME);
+    parser.AddArgument(list, WSL_USB_ARG_LIST_OPTION);
+    parser.AddArgument(verbose, WSL_USB_ARG_VERBOSE_OPTION);
+    parser.Parse();
+    THROW_HR_IF(WSL_E_INVALID_USAGE, !list);
+
+    SvcComm service;
+    wprintf(L"%ls", FormatUsbDevices(service.EnumerateUsbDevices(), verbose).c_str());
+    return 0;
+}
+
 int WslconfigMain(_In_ int argc, _In_reads_(argc) LPWSTR* argv)
 {
     // Call the MSI package if we're in an MSIX context
@@ -1785,6 +1864,10 @@ int WslMain(_In_ std::wstring_view commandLine)
             }
 
             return Uninstall();
+        }
+        else if (argument == WSL_USB_ARG)
+        {
+            return Usb(commandLine);
         }
         else
         {

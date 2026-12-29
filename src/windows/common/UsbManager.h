@@ -8,16 +8,36 @@
 #include <wil/resource.h>
 #include <functional>
 #include <list>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
 
 namespace wsl::windows::common::usb {
 
+class Inventory;
+
 class Manager
 {
 public:
     using RemovalCallback = std::function<void(const GUID&)>;
+
+    struct DeviceInfo
+    {
+        enum class State
+        {
+            Available,
+            Reserved,
+            Unavailable,
+            Unsupported
+        };
+
+        PortLocation Location;
+        std::wstring Name;
+        std::wstring InstanceId;
+        State CurrentState;
+        std::optional<GUID> ReservationId;
+    };
 
     Manager() = default;
     ~Manager();
@@ -34,6 +54,7 @@ public:
     void Release(PSID UserSid, const GUID& ReservationId, bool WaitForReappearance = false);
     GUID GetReservationId(PSID UserSid, const PortId& Port);
     bool IsValid(PSID UserSid, const GUID& ReservationId);
+    std::vector<DeviceInfo> List(PSID UserSid, const Inventory& Current);
 
 private:
     struct Record
@@ -42,7 +63,9 @@ private:
         PortLocation Location;
         std::wstring OwnerSid;
         std::wstring InterfacePath;
-        std::wstring InstanceId;
+        std::wstring RedirectedInstanceId;
+        std::wstring OriginalName;
+        std::wstring OriginalInstanceId;
         RemovalCallback OnRemoval;
     };
 

@@ -25,11 +25,11 @@ struct Device
     bool IsRedirected() const;
     bool IsReady() const;
     std::optional<std::wstring> ProbeWinUsb() const;
+    bool HasUnsupportedClass() const;
 
     PortLocation Location;
     std::wstring InstanceId;
     std::wstring Name;
-    std::wstring DisplayInstanceId;
     std::vector<std::wstring> HardwareIds;
     std::vector<std::wstring> InterfacePaths;
     std::wstring Service;

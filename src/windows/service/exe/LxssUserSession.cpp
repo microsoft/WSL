@@ -21,6 +21,9 @@ Abstract:
 #include "WslInstall.h"
 #include "WslCoreInstance.h"
 #include "resource.h"
+#include "UsbDevice.h"
+#include "UsbManager.h"
+#include "UsbUxdRegistry.h"
 #include <winrt\Windows.ApplicationModel.Background.h>
 #include <nlohmann\json.hpp>
 
@@ -42,6 +45,7 @@ constexpr auto c_shortIconName = L"shortcut.ico";
 #define LXSS_RELAY_BUFFER_SIZE (0x1000000)
 
 extern bool g_lxcoreInitialized;
+extern wsl::windows::common::usb::Manager g_usbManager;
 
 using namespace std::placeholders;
 using namespace Microsoft::WRL;
@@ -566,6 +570,22 @@ try
     RETURN_IF_FAILED(GetDistributionId(DistributionName, 0, nullptr, &distroGuid));
 
     return UnregisterDistribution(&distroGuid, nullptr);
+}
+CATCH_RETURN()
+
+HRESULT STDMETHODCALLTYPE LxssUserSession::EnumerateUsbDevices(_Out_ ULONG* DeviceCount, _Out_ WSL_USB_DEVICE** Devices, _Out_ LXSS_ERROR_INFO* Error)
+try
+{
+    ServiceExecutionContext context(Error);
+    RETURN_HR_IF_NULL(E_POINTER, DeviceCount);
+    RETURN_HR_IF_NULL(E_POINTER, Devices);
+    *DeviceCount = 0;
+    *Devices = nullptr;
+
+    const auto session = m_session.lock();
+    RETURN_HR_IF(RPC_E_DISCONNECTED, !session);
+
+    return session->EnumerateUsbDevices(DeviceCount, Devices);
 }
 CATCH_RETURN()
 
@@ -2619,6 +2639,69 @@ HRESULT LxssUserSessionImpl::UnregisterDistribution(_In_ LPCGUID DistroGuid)
     }
 
     return result;
+}
+
+HRESULT LxssUserSessionImpl::EnumerateUsbDevices(_Out_ ULONG* DeviceCount, _Out_ WSL_USB_DEVICE** Devices)
+{
+    namespace usb = wsl::windows::common::usb;
+    using State = usb::Manager::DeviceInfo::State;
+
+    const auto token = wsl::windows::common::security::GetUserToken(TokenImpersonation);
+    const auto user = wil::get_token_information<TOKEN_USER>(token.get());
+    RETURN_HR_IF(E_ACCESSDENIED, !EqualSid(user->User.Sid, GetUserSid()));
+    THROW_HR_WITH_USER_ERROR_IF(
+        HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), wsl::shared::Localization::MessageUsbWindowsUpdateRequired(), !usb::uxd::IsSupported());
+
+    const auto inventory = usb::Inventory::Enumerate();
+    const auto devices = g_usbManager.List(GetUserSid(), inventory);
+    auto result = wil::make_unique_cotaskmem<WSL_USB_DEVICE[]>(devices.size());
+    {
+        std::lock_guard lock(m_instanceLock);
+        THROW_HR_IF(CO_E_SERVER_STOPPING, m_disableNewInstanceCreation);
+        for (size_t index = 0; index < devices.size(); ++index)
+        {
+            const auto& device = devices[index];
+            auto& state = result[index].State;
+            state = WslUsbDeviceStateUnavailable;
+            if (device.CurrentState == State::Available)
+            {
+                state = WslUsbDeviceStateUnattached;
+            }
+            else if (device.CurrentState == State::Unsupported)
+            {
+                state = WslUsbDeviceStateUnsupported;
+            }
+            else if (device.CurrentState == State::Reserved && device.ReservationId)
+            {
+                const auto attachment = m_usbAttachments.find(*device.ReservationId);
+                if (attachment != m_usbAttachments.end() && attachment->second.Attached)
+                {
+                    state = WslUsbDeviceStateAttached;
+                }
+            }
+        }
+    }
+
+    auto cleanup = wil::scope_exit([&]() {
+        for (size_t index = 0; index < devices.size(); ++index)
+        {
+            CoTaskMemFree(result[index].Port);
+            CoTaskMemFree(result[index].Name);
+            CoTaskMemFree(result[index].InstanceId);
+        }
+    });
+    for (size_t index = 0; index < devices.size(); ++index)
+    {
+        const auto& device = devices[index];
+        const auto port = inventory.GetPortId(device.Location).ToString();
+        result[index].Port = wil::make_cotaskmem_string(port.c_str()).release();
+        result[index].Name = wil::make_cotaskmem_string(device.Name.c_str()).release();
+        result[index].InstanceId = wil::make_cotaskmem_string(device.InstanceId.c_str()).release();
+    }
+    cleanup.release();
+    *DeviceCount = gsl::narrow_cast<ULONG>(devices.size());
+    *Devices = result.release();
+    return S_OK;
 }
 
 _Requires_lock_not_held_(m_instanceLock)

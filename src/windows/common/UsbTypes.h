@@ -36,4 +36,20 @@ struct DeviceReservation
     std::wstring DeviceInstanceId;
 };
 
+enum class DeviceState
+{
+    Unattached,
+    Attached,
+    Unavailable,
+    Unsupported
+};
+
+struct ListedDevice
+{
+    std::wstring Port;
+    std::wstring Name;
+    std::wstring InstanceId;
+    DeviceState State;
+};
+
 } // namespace wsl::windows::common::usb

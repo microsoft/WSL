@@ -2027,6 +2027,18 @@ Arguments for managing Windows Subsystem for Linux:
             --pre-release
                 Download a pre-release version if available.
 
+    --usb <Options...>
+        Manage USB devices for WSL 2.
+
+        Options:
+            --list [Options]
+                List supported devices by port ID, name, and state.
+                The port ID changes when the device or hub is moved.
+
+                Options:
+                    --verbose
+                        Show instance IDs and include unsupported devices.
+
     --version, -v
         Display version information.
 
