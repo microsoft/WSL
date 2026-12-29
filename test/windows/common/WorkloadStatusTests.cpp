@@ -1,6 +1,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
 #include "precomp.h"
+#include <future>
 #include "Common.h"
 #include "InstallGuard.h"
 #include "WSLCProcessLauncher.h"
@@ -185,6 +186,98 @@ class MachineWideWorkloadStatusTests
     {
         ValidateRunningWslInstances(true, true);
     }
+
+#ifndef WSL_OFFICIAL_BUILD
+    static wil::com_ptr<IWslNetworkMaintenance> OpenMaintenanceSession()
+    {
+        auto maintenance = wil::CoCreateInstance<LxssUserSession, IWslNetworkMaintenance>(CLSCTX_LOCAL_SERVER);
+        wsl::windows::common::security::ConfigureForCOMImpersonation(maintenance.get());
+        return maintenance;
+    }
+
+    void VerifyResetAdmission(bool failRemoval)
+    {
+        wsl::windows::common::SvcComm workload;
+        const auto distro = workload.GetDistributionId(LXSS_DISTRO_NAME_TEST_L);
+        const auto competitor = OpenMaintenanceSession();
+        wil::unique_event enumerating{wil::EventOptions::ManualReset};
+        wil::unique_event continueEnumeration{wil::EventOptions::ManualReset};
+        wil::unique_event removing{wil::EventOptions::ManualReset};
+        wil::unique_event continueRemoval{wil::EventOptions::ManualReset};
+
+        auto reset = std::async(std::launch::async, [&] {
+            const auto com = wil::CoInitializeEx();
+            const auto maintenance = OpenMaintenanceSession();
+            ULONG removed{};
+            HRESULT result = E_UNEXPECTED;
+            THROW_IF_FAILED(maintenance->ResetMirroredNetworksForTest(
+                enumerating.get(),
+                continueEnumeration.get(),
+                removing.get(),
+                continueRemoval.get(),
+                failRemoval,
+                &removed,
+                &result));
+            return std::pair{removed, result};
+        });
+        auto releaseOnExit = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
+            continueEnumeration.SetEvent();
+            continueRemoval.SetEvent();
+        });
+
+        const auto probeReset = [&](bool expectBusy) {
+            wil::unique_event entered{wil::EventOptions::ManualReset};
+            wil::unique_event proceed{wil::EventOptions::ManualReset};
+            proceed.SetEvent();
+            ULONG removed = 1;
+            HRESULT result = E_UNEXPECTED;
+            const auto status = competitor->ResetMirroredNetworksForTest(
+                entered.get(), proceed.get(), entered.get(), proceed.get(), FALSE, &removed, &result);
+            VERIFY_ARE_EQUAL(expectBusy ? HRESULT_FROM_WIN32(ERROR_BUSY) : S_OK, status);
+            VERIFY_ARE_EQUAL(!expectBusy, entered.wait(0));
+            VERIFY_ARE_EQUAL(expectBusy ? 0UL : 1UL, removed);
+            if (!expectBusy)
+            {
+                VERIFY_ARE_EQUAL(S_OK, result);
+            }
+        };
+
+        const auto verifyExclusive = [&] {
+            VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
+            probeReset(true);
+            VERIFY_THROWS_SPECIFIC(
+                workload.CreateInstance(&distro), wil::ResultException, [](const wil::ResultException& ex) {
+                    return ex.GetErrorCode() == HRESULT_FROM_WIN32(ERROR_BUSY);
+                });
+        };
+
+        VERIFY_IS_TRUE(enumerating.wait(15000));
+        VERIFY_IS_FALSE(removing.wait(0));
+        verifyExclusive();
+        continueEnumeration.SetEvent();
+        VERIFY_IS_TRUE(removing.wait(15000));
+        verifyExclusive();
+        continueRemoval.SetEvent();
+
+        const auto [removed, result] = reset.get();
+        VERIFY_ARE_EQUAL(failRemoval ? E_FAIL : S_OK, result);
+        VERIFY_ARE_EQUAL(failRemoval ? 0UL : 1UL, removed);
+        VERIFY_IS_FALSE(wsl::windows::common::install::IsServiceBusy());
+        probeReset(false);
+        VERIFY_NO_THROW(workload.CreateInstance(&distro));
+        VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
+    }
+
+    WSL2_TEST_METHOD(MirroredResetReleasesAdmissionAfterSuccess)
+    {
+        VerifyResetAdmission(false);
+    }
+
+    WSL2_TEST_METHOD(MirroredResetReleasesAdmissionAfterFailure)
+    {
+        VerifyResetAdmission(true);
+    }
+#endif
 
     WSL2_TEST_METHOD(ReportsIdleAfterFailedVmStartup)
     {

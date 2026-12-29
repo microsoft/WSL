@@ -363,6 +363,17 @@ interface IWslNetworkMaintenance : IUnknown
     HRESULT ResetMirroredNetworks(
         [out] ULONG* Removed,
         [out] HRESULT* OperationResult);
+
+#ifndef WSL_OFFICIAL_BUILD
+    HRESULT ResetMirroredNetworksForTest(
+        [in, system_handle(sh_event)] HANDLE Enumerating,
+        [in, system_handle(sh_event)] HANDLE ContinueEnumeration,
+        [in, system_handle(sh_event)] HANDLE Removing,
+        [in, system_handle(sh_event)] HANDLE ContinueRemoval,
+        [in] BOOL FailRemoval,
+        [out] ULONG* Removed,
+        [out] HRESULT* OperationResult);
+#endif
 };
 
 cpp_quote("// LXSS specific errors")

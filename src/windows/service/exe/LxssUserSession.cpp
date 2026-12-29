@@ -521,6 +521,28 @@ try
 CATCH_RETURN()
 
 HRESULT STDMETHODCALLTYPE LxssUserSession::ResetMirroredNetworks(_Out_ ULONG* Removed, _Out_ HRESULT* OperationResult)
+{
+    return RunNetworkMaintenance(Removed, OperationResult, wsl::windows::common::networkrepair::ResetMirroredNetworks);
+}
+
+#ifndef WSL_OFFICIAL_BUILD
+HRESULT STDMETHODCALLTYPE LxssUserSession::ResetMirroredNetworksForTest(
+    _In_ HANDLE Enumerating,
+    _In_ HANDLE ContinueEnumeration,
+    _In_ HANDLE Removing,
+    _In_ HANDLE ContinueRemoval,
+    _In_ BOOL FailRemoval,
+    _Out_ ULONG* Removed,
+    _Out_ HRESULT* OperationResult)
+{
+    const wsl::windows::common::networkrepair::SimulatedNetworkReset reset{
+        Enumerating, ContinueEnumeration, Removing, ContinueRemoval, FailRemoval != FALSE};
+    return RunNetworkMaintenance(Removed, OperationResult, reset);
+}
+#endif
+
+template <typename Operation>
+HRESULT LxssUserSession::RunNetworkMaintenance(_Out_ ULONG* Removed, _Out_ HRESULT* OperationResult, const Operation& Reset)
 try
 {
     RETURN_HR_IF(E_POINTER, !Removed || !OperationResult);
@@ -536,7 +558,7 @@ try
 
     const ServiceBusyToken maintenance{ServiceActivity::Access::Exclusive};
     const auto runAsUser = wil::impersonate_token(token.get());
-    *OperationResult = wsl::windows::common::networkrepair::ResetMirroredNetworks(*Removed);
+    *OperationResult = Reset(*Removed);
     return S_OK;
 }
 CATCH_RETURN()

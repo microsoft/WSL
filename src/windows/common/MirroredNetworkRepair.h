@@ -44,4 +44,17 @@ bool IsRepairTarget(const wsl::shared::hns::HNSNetwork& network);
 HRESULT ResetMirroredNetworks(_Out_ ULONG& removed) noexcept;
 int RepairMirroredNetwork(std::wstring_view options);
 
+#ifndef WSL_OFFICIAL_BUILD
+struct SimulatedNetworkReset
+{
+    HANDLE Enumerating;
+    HANDLE ContinueEnumeration;
+    HANDLE Removing;
+    HANDLE ContinueRemoval;
+    bool FailRemoval;
+
+    HRESULT operator()(_Out_ ULONG& removed) const noexcept;
+};
+#endif
+
 }

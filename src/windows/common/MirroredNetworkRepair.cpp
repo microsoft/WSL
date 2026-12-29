@@ -1,6 +1,7 @@
 // Copyright (C) Microsoft Corporation. All rights reserved.
 
 #include "precomp.h"
+#include <array>
 #include "MirroredNetworkRepair.h"
 #include "WslCoreNetworkingSupport.h"
 
@@ -59,15 +60,66 @@ struct HostNetworkService
     }
 };
 
-}
-
-HRESULT ResetMirroredNetworks(_Out_ ULONG& removed) noexcept
+template <typename Host>
+HRESULT RunReset(Host& host, _Out_ ULONG& removed) noexcept
 try
 {
-    HostNetworkService host;
     return RemoveIdleNetworks(host, removed) ? S_OK : HRESULT_FROM_WIN32(ERROR_BUSY);
 }
 CATCH_RETURN()
+
+#ifndef WSL_OFFICIAL_BUILD
+struct SimulatedNetworkHost
+{
+    const SimulatedNetworkReset& Control;
+
+    static void Pause(HANDLE reached, HANDLE proceed)
+    {
+        THROW_IF_WIN32_BOOL_FALSE(SetEvent(reached));
+        const auto result = WaitForSingleObject(proceed, 30000);
+        THROW_LAST_ERROR_IF(result == WAIT_FAILED);
+        THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_TIMEOUT), result != WAIT_OBJECT_0);
+    }
+
+    std::array<GUID, 1> GetTargets() const
+    {
+        Pause(Control.Enumerating, Control.ContinueEnumeration);
+        return {};
+    }
+
+    static bool HasComputeSystems()
+    {
+        return false;
+    }
+
+    static bool IsIdleTarget(const GUID&)
+    {
+        return true;
+    }
+
+    void Remove(const GUID&) const
+    {
+        Pause(Control.Removing, Control.ContinueRemoval);
+        THROW_HR_IF(E_FAIL, Control.FailRemoval);
+    }
+};
+#endif
+
+}
+
+HRESULT ResetMirroredNetworks(_Out_ ULONG& removed) noexcept
+{
+    HostNetworkService host;
+    return RunReset(host, removed);
+}
+
+#ifndef WSL_OFFICIAL_BUILD
+HRESULT SimulatedNetworkReset::operator()(_Out_ ULONG& removed) const noexcept
+{
+    SimulatedNetworkHost host{*this};
+    return RunReset(host, removed);
+}
+#endif
 
 int RepairMirroredNetwork(std::wstring_view options)
 {
