@@ -20,7 +20,9 @@ using wsl::shared::string::IsEqual;
 
 namespace {
 
+    constexpr std::wstring_view c_audioClassPrefix = L"USB\\Class_01";
     constexpr std::wstring_view c_hubClassPrefix = L"USB\\Class_09";
+    constexpr std::wstring_view c_videoClassPrefix = L"USB\\Class_0E";
 
     using DeviceInfoSet = wil::unique_any<HDEVINFO, decltype(&SetupDiDestroyDeviceInfoList), SetupDiDestroyDeviceInfoList>;
     using WinUsbHandle = wil::unique_any<WINUSB_INTERFACE_HANDLE, decltype(&WinUsb_Free), WinUsb_Free>;
@@ -294,9 +296,6 @@ Inventory Inventory::Enumerate()
                 device.Name = GetDevicePropertyString(node.DevInst, DEVPKEY_Device_DeviceDesc);
             }
 
-            // Collect display IDs and the interface state needed to detect redirection.
-            device.DisplayInstanceId = device.InstanceId;
-            std::ranges::replace(device.DisplayInstanceId, L'\\', L'#');
             device.HardwareIds = GetDevicePropertyStrings(node.DevInst, DEVPKEY_Device_HardwareIds);
             device.Service = GetDevicePropertyString(node.DevInst, DEVPKEY_Device_Service);
             ULONG problemCode = 0;
@@ -393,6 +392,44 @@ std::optional<std::wstring> Device::ProbeWinUsb() const
     WinUsbHandle usb;
     THROW_IF_WIN32_BOOL_FALSE_MSG(WinUsb_Initialize(file.get(), usb.put()), "Initializing WinUSB device '%ls'", path.c_str());
     return path;
+}
+
+bool Device::HasUnsupportedClass() const
+{
+    THROW_HR_IF(E_INVALIDARG, InstanceId.empty());
+
+    auto instanceId = InstanceId;
+    DEVINST node{};
+    THROW_IF_CM_ERROR(CM_Locate_DevNodeW(&node, instanceId.data(), CM_LOCATE_DEVNODE_NORMAL));
+
+    std::vector<DEVINST> pending{node};
+    while (!pending.empty())
+    {
+        const auto current = pending.back();
+        pending.pop_back();
+
+        const auto compatible = GetDevicePropertyStrings(current, DEVPKEY_Device_CompatibleIds);
+        if (std::ranges::any_of(compatible, [](std::wstring_view compatibleId) {
+                const auto deviceClass = compatibleId.substr(0, compatibleId.find(L'&'));
+                return IsEqual(deviceClass, c_audioClassPrefix, true) || IsEqual(deviceClass, c_videoClassPrefix, true);
+            }))
+        {
+            return true;
+        }
+
+        DEVINST child{};
+        auto result = CM_Get_Child(&child, current, 0);
+        while (result == CR_SUCCESS)
+        {
+            pending.push_back(child);
+            result = CM_Get_Sibling(&child, child, 0);
+        }
+        if (result != CR_NO_SUCH_DEVNODE)
+        {
+            THROW_IF_CM_ERROR(result);
+        }
+    }
+    return false;
 }
 
 void GrantDeviceAccess(const std::wstring& InterfacePath, PSID UserSid)

@@ -734,3 +734,31 @@ void wsl::windows::common::SvcComm::UnregisterDistribution(_In_ LPCGUID DistroGu
     ClientExecutionContext context;
     THROW_IF_FAILED(m_userSession->UnregisterDistribution(DistroGuid, context.OutError()));
 }
+
+std::vector<wsl::windows::common::usb::ListedDevice> wsl::windows::common::SvcComm::EnumerateUsbDevices() const
+{
+    static_assert(static_cast<WslUsbDeviceState>(usb::DeviceState::Unattached) == WslUsbDeviceStateUnattached);
+    static_assert(static_cast<WslUsbDeviceState>(usb::DeviceState::Attached) == WslUsbDeviceStateAttached);
+    static_assert(static_cast<WslUsbDeviceState>(usb::DeviceState::Unavailable) == WslUsbDeviceStateUnavailable);
+    static_assert(static_cast<WslUsbDeviceState>(usb::DeviceState::Unsupported) == WslUsbDeviceStateUnsupported);
+
+    ClientExecutionContext context;
+    wil::unique_cotaskmem_array_ptr<WSL_USB_DEVICE> devices;
+    auto cleanup = wil::scope_exit([&]() {
+        for (auto& device : devices)
+        {
+            CoTaskMemFree(device.Port);
+            CoTaskMemFree(device.Name);
+            CoTaskMemFree(device.InstanceId);
+        }
+    });
+    THROW_IF_FAILED(m_userSession->EnumerateUsbDevices(devices.size_address<ULONG>(), &devices, context.OutError()));
+
+    std::vector<usb::ListedDevice> result;
+    result.reserve(devices.size());
+    for (const auto& device : devices)
+    {
+        result.push_back({device.Port, device.Name, device.InstanceId, static_cast<usb::DeviceState>(device.State)});
+    }
+    return result;
+}

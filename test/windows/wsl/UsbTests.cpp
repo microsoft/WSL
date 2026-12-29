@@ -13,6 +13,9 @@
 #include <cfgmgr32.h>
 #include <cstring>
 #include <future>
+#include <optional>
+#include <string_view>
+#include <utility>
 
 #define WSL_GET_USBIP_CLI_OR_SKIP(_cli) \
     const auto _cli = ::wsl::test::usbip::FindClient(); \
@@ -85,6 +88,18 @@ namespace {
 class UsbTests
 {
     WSL_TEST_CLASS(UsbTests)
+
+    TEST_CLASS_SETUP(TestClassSetup)
+    {
+        VERIFY_ARE_EQUAL(LxsstuInitialize(FALSE), TRUE);
+        return true;
+    }
+
+    TEST_CLASS_CLEANUP(TestClassCleanup)
+    {
+        LxsstuUninitialize(FALSE);
+        return true;
+    }
 
     TEST_METHOD(PortIds)
     {
@@ -266,7 +281,8 @@ class UsbTests
         usb::DeviceReservation reservation{};
         {
             const fixture::ScopedImport serial(*cli, server, fixture::Device::Serial);
-            location = WaitForSerial(server.InstanceId(fixture::Device::Serial)).Location;
+            const auto original = WaitForSerial(server.InstanceId(fixture::Device::Serial));
+            location = original.Location;
             const auto port = usb::Inventory::Enumerate().GetPortId(location);
             reservation = manager.Reserve(owner->User.Sid, port, [&](const GUID& id) {
                 manager.Release(owner->User.Sid, id);
@@ -276,6 +292,24 @@ class UsbTests
             VERIFY_THROWS_SPECIFIC(manager.IsValid(otherSid, reservation.Id), wil::ResultException, accessDenied);
             VERIFY_THROWS_SPECIFIC(manager.Release(otherSid, reservation.Id), wil::ResultException, accessDenied);
             VERIFY_IS_TRUE(IsEqualGUID(reservation.Id, manager.GetReservationId(owner->User.Sid, port)));
+
+            const auto inventory = usb::Inventory::Enumerate();
+            const auto listDevice = [&](PSID sid) {
+                const auto devices = manager.List(sid, inventory);
+                const auto device = std::ranges::find(devices, location, &usb::Manager::DeviceInfo::Location);
+                VERIFY_IS_TRUE(device != devices.end());
+                return *device;
+            };
+
+            const auto owned = listDevice(owner->User.Sid);
+            VERIFY_IS_TRUE(owned.CurrentState == usb::Manager::DeviceInfo::State::Reserved);
+            VERIFY_IS_TRUE(owned.ReservationId && IsEqualGUID(*owned.ReservationId, reservation.Id));
+            VERIFY_ARE_EQUAL(original.Name, owned.Name);
+            VERIFY_ARE_EQUAL(original.InstanceId, owned.InstanceId);
+
+            const auto other = listDevice(otherSid);
+            VERIFY_IS_TRUE(other.CurrentState == usb::Manager::DeviceInfo::State::Unavailable);
+            VERIFY_IS_FALSE(other.ReservationId.has_value());
         }
 
         VERIFY_IS_TRUE(removed.wait_for(20s) == std::future_status::ready);
@@ -324,6 +358,71 @@ class UsbTests
         VERIFY_IS_FALSE(usb::uxd::HasReservation(device.Location));
         VERIFY_IS_FALSE(usb::uxd::IsMappingValid(reservation.Id));
         VERIFY_ARE_EQUAL(device.Service, WaitForSerial(instanceId).Service);
+    }
+
+    WSL2_TEST_METHOD(ListDevices)
+    {
+        WSL_GET_USBIP_CLI_IF_SUPPORTED_OR_SKIP(cli);
+
+        const fixture::Server server;
+        const fixture::ScopedImport serial(*cli, server, fixture::Device::Serial);
+        const fixture::ScopedImport audio(*cli, server, fixture::Device::Audio);
+        const auto token = GetNonElevatedToken();
+        const auto serialId = server.InstanceId(fixture::Device::Serial);
+        const auto audioId = server.InstanceId(fixture::Device::Audio);
+
+        struct ListedDevice
+        {
+            std::wstring Port;
+            std::wstring State;
+        };
+
+        const auto [serialPort, audioPort] = wsl::shared::retry::RetryWithTimeout<std::pair<std::wstring, std::wstring>>(
+            [&] {
+                const auto [output, error] = LxsstuLaunchWslAndCaptureOutput(L"--usb --list --verbose", 0, nullptr, token.get());
+                VERIFY_ARE_EQUAL(L"", error);
+                const auto lines = wsl::shared::string::Split(output, L'\n');
+                VERIFY_IS_TRUE(!lines.empty() && lines.front().find(L"INSTANCE ID") != std::wstring::npos, output.c_str());
+
+                const auto findListedDevice = [&lines](const std::wstring& instanceId) -> std::optional<ListedDevice> {
+                    for (const auto& line : lines)
+                    {
+                        const auto fields = wsl::shared::string::SplitByMultipleSeparators<wchar_t>(line, L" \t\r");
+                        if (fields.size() >= 4 && fields.back() == instanceId)
+                        {
+                            return ListedDevice{fields.front(), fields[fields.size() - 2]};
+                        }
+                    }
+                    return std::nullopt;
+                };
+
+                const auto serialDevice = findListedDevice(serialId);
+                const auto audioDevice = findListedDevice(audioId);
+                THROW_HR_IF_MSG(
+                    E_PENDING,
+                    !serialDevice || serialDevice->State != L"Unattached",
+                    "Expected USB device %ls to be Unattached, got %ls",
+                    serialId.c_str(),
+                    serialDevice ? serialDevice->State.c_str() : L"not listed");
+                THROW_HR_IF_MSG(
+                    E_PENDING,
+                    !audioDevice || audioDevice->State != L"Unsupported",
+                    "Expected USB device %ls to be Unsupported, got %ls",
+                    audioId.c_str(),
+                    audioDevice ? audioDevice->State.c_str() : L"not listed");
+                return std::pair{serialDevice->Port, audioDevice->Port};
+            },
+            100ms,
+            20s,
+            [] { return wil::ResultFromCaughtException() == E_PENDING; });
+
+        const auto [output, error] = LxsstuLaunchWslAndCaptureOutput(L"--usb --list", 0, nullptr, token.get());
+        VERIFY_ARE_EQUAL(L"", error);
+        VERIFY_IS_TRUE(output.find(L"INSTANCE ID") == std::wstring::npos, output.c_str());
+        const auto lines = wsl::shared::string::Split(output, L'\n');
+        const auto getPort = [](std::wstring_view line) { return line.substr(0, line.find(L' ')); };
+        VERIFY_ARE_EQUAL(1, std::ranges::count(lines, serialPort, getPort));
+        VERIFY_ARE_EQUAL(0, std::ranges::count(lines, audioPort, getPort));
     }
 };
 

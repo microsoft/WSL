@@ -550,6 +550,18 @@ Arguments for managing Windows Subsystem for Linux:
             --pre-release
                 Download a pre-release version if available.
 
+    --usb &lt;Options...&gt;
+        Manage USB devices for WSL 2.
+
+        Options:
+            --list [Options]
+                List supported devices by port ID, name, and state.
+                The port ID changes when the device or hub is moved.
+
+                Options:
+                    --verbose
+                        Show instance IDs and include unsupported devices.
+
     --version, -v
         Display version information.
 
@@ -627,6 +639,7 @@ Arguments for managing distributions in Windows Subsystem for Linux:
 "}{Locked="--unmount "}{Locked="--uninstall
 "}{Locked="--update
 "}{Locked="--pre-release
+"}{Locked="--usb "}{Locked="--list "}{Locked="--verbose
 "}{Locked="--version,"}{Locked="--export "}{Locked="--format "}{Locked="--import "}{Locked="--version "}{Locked="--vhd
 "}{Locked="--import-in-place "}{Locked="--list,"}{Locked="--all
 "}{Locked="--running
@@ -1253,6 +1266,10 @@ See recovery instructions on: https://aka.ms/wsldiskmountrecovery</value>
   <data name="MessageWindowsInstallerBusy" xml:space="preserve">
     <value>WSL installation is blocked because Windows Installer is busy. Wait for other software installations to finish, then retry.</value>
     <comment>{Locked="WSL"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageUsbWindowsUpdateRequired" xml:space="preserve">
+    <value>USB device redirect is not supported on this version of Windows. Please update Windows and try again.</value>
+    <comment>{Locked="USB"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="Settings_ErrorTryAgainLater.Text" xml:space="preserve">
     <value>Something went wrong. Try again later.</value>

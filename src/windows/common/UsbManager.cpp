@@ -216,7 +216,7 @@ void Manager::WaitForWinUsbDevice(Record& Value) const
         {
             if (auto path = current->ProbeWinUsb())
             {
-                Value.InstanceId = current->InstanceId;
+                Value.RedirectedInstanceId = current->InstanceId;
                 Value.InterfacePath = std::move(*path);
                 return;
             }
@@ -310,7 +310,7 @@ try
                 {
                     const auto record = next++;
                     if (!std::ranges::any_of(removals, [&](const auto& removal) {
-                            return IsEqual(removal.Identifier, removal.IsInstance ? record->InstanceId : record->InterfacePath, true);
+                            return IsEqual(removal.Identifier, removal.IsInstance ? record->RedirectedInstanceId : record->InterfacePath, true);
                         }))
                     {
                         continue;
@@ -323,7 +323,7 @@ try
                         uxd::RemoveMapping(record->Id);
                         RemoveJournalEntry(m_journal.get(), record->Id);
                     }
-                    CATCH_LOG_MSG("Cleaning up removed USB device '%ls'", record->InstanceId.c_str())
+                    CATCH_LOG_MSG("Cleaning up removed USB device '%ls'", record->RedirectedInstanceId.c_str())
 
                     removed.splice(removed.end(), m_records, record);
                 }
@@ -365,12 +365,20 @@ DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCall
 
     const auto* source = FindDeviceAtPort(inventory, location);
     THROW_WIN32_IF(ERROR_NOT_FOUND, !source);
+    THROW_WIN32_IF(ERROR_NOT_SUPPORTED, source->HasUnsupportedClass());
     THROW_WIN32_IF(ERROR_BUSY, uxd::HasReservation(location) || source->IsRedirected());
 
     GUID id{};
     THROW_IF_FAILED(CoCreateGuid(&id));
     const auto record = m_records.emplace(
-        m_records.end(), Record{.Id = id, .Location = location, .OwnerSid = sid.get(), .OnRemoval = std::move(OnRemoval)});
+        m_records.end(),
+        Record{
+            .Id = id,
+            .Location = location,
+            .OwnerSid = sid.get(),
+            .OriginalName = source->Name,
+            .OriginalInstanceId = source->InstanceId,
+            .OnRemoval = std::move(OnRemoval)});
     bool journaled = false;
     auto rollback = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&] {
         if (journaled)
@@ -390,7 +398,7 @@ DeviceReservation Manager::Reserve(PSID UserSid, const PortId& Port, RemovalCall
     WaitForWinUsbDevice(*record);
     GrantDeviceAccess(record->InterfacePath, UserSid);
 
-    DeviceReservation result{id, Port, record->InstanceId};
+    DeviceReservation result{id, Port, record->RedirectedInstanceId};
     rollback.release();
     return result;
 }
@@ -440,6 +448,61 @@ bool Manager::IsValid(PSID UserSid, const GUID& ReservationId)
 
     THROW_HR_IF(E_ACCESSDENIED, record->OwnerSid != sid.get());
     return HasValidReservationWithId(record->Location, record->Id);
+}
+
+std::vector<Manager::DeviceInfo> Manager::List(PSID UserSid, const Inventory& Current)
+{
+    using State = DeviceInfo::State;
+    const auto sid = wslutil::SidToString(UserSid);
+    auto lock = m_lock.lock_shared();
+    THROW_HR_IF(CO_E_SERVER_STOPPING, m_stop.is_signaled());
+
+    std::vector<DeviceInfo> result;
+    result.reserve(Current.Devices.size());
+    for (const auto& device : Current.Devices)
+    {
+        const auto record = FindReservationRecord(device.Location);
+        const bool hasRecord = record != m_records.end();
+        auto state = State::Available;
+        try
+        {
+            if (device.HasUnsupportedClass())
+            {
+                state = State::Unsupported;
+            }
+            else if (hasRecord || device.IsRedirected() || uxd::HasReservation(device.Location))
+            {
+                state = State::Unavailable;
+            }
+        }
+        catch (...)
+        {
+            LOG_CAUGHT_EXCEPTION_MSG("Listing USB device '%ls'", device.InstanceId.c_str());
+            continue;
+        }
+
+        std::optional<GUID> reservationId;
+        if (state == State::Unavailable && hasRecord && record->OwnerSid == sid.get())
+        {
+            try
+            {
+                if (HasValidReservationWithId(record->Location, record->Id))
+                {
+                    state = State::Reserved;
+                    reservationId = record->Id;
+                }
+            }
+            CATCH_LOG_MSG("Validating USB reservation for '%ls'", device.InstanceId.c_str())
+        }
+
+        result.push_back(
+            {device.Location,
+             hasRecord && !record->OriginalName.empty() ? record->OriginalName : device.Name,
+             hasRecord && !record->OriginalInstanceId.empty() ? record->OriginalInstanceId : device.InstanceId,
+             state,
+             reservationId});
+    }
+    return result;
 }
 
 std::list<Manager::Record>::iterator Manager::FindReservationRecord(const PortLocation& Location)
