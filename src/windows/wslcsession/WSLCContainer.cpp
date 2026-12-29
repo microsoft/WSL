@@ -2767,14 +2767,20 @@ WslcInspectContainer WSLCContainerImpl::BuildInspectContainer(const DockerInspec
     }
 
     // Map tmpfs mounts from Docker inspect data.
-    for (const auto& entry : dockerInspect.HostConfig.Tmpfs)
+    for (const auto& [destination, options] : dockerInspect.HostConfig.Tmpfs)
     {
         wslc_schema::InspectMount mountInfo{};
         mountInfo.Type = "tmpfs";
-        mountInfo.Destination = entry.first;
-        // Tmpfs mounts are read-write by default. We currently do not parse tmpfs options
-        // (e.g. "ro") for inspect output; Docker enforces actual mount behavior.
+        mountInfo.Destination = destination;
         mountInfo.ReadWrite = true;
+        for (const auto option : wsl::shared::string::SplitPreserveEmpty<char>(options, ','))
+        {
+            if (option == "ro" || option == "rw")
+            {
+                mountInfo.ReadWrite = option == "rw";
+            }
+        }
+
         wslcInspect.Mounts.push_back(std::move(mountInfo));
     }
 

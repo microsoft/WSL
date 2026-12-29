@@ -13489,6 +13489,11 @@ sys.exit(1 if queries else 0)
             launcher.AddVolume(testFolderReadOnly.wstring(), "/test-volume-ro", true);
             launcher.AddNamedVolume(guestVolumeName, "/test-guest-volume", false);
             launcher.AddTmpfs("/mnt/wslc-tmpfs-inspect", "");
+            launcher.AddTmpfs("/mnt/wslc-tmpfs-ro", "ro");
+            launcher.AddTmpfs("/mnt/wslc-tmpfs-size-ro", "size=64k,ro");
+            launcher.AddTmpfs("/mnt/wslc-tmpfs-rw", "rw");
+            launcher.AddTmpfs("/mnt/wslc-tmpfs-ro-rw", "ro,rw");
+            launcher.AddTmpfs("/mnt/wslc-tmpfs-rw-ro", "rw,ro");
 
             auto container = launcher.Launch(*m_defaultSession);
 
@@ -13520,7 +13525,12 @@ sys.exit(1 if queries else 0)
                  {"/test-file", "bind", testFile, true},
                  {"/test-volume-ro", "bind", testFolderReadOnly, false},
                  {"/test-guest-volume", "volume", std::filesystem::path{guestVolumeName}, true},
-                 {"/mnt/wslc-tmpfs-inspect", "tmpfs", std::nullopt, true}});
+                 {"/mnt/wslc-tmpfs-inspect", "tmpfs", std::nullopt, true},
+                 {"/mnt/wslc-tmpfs-ro", "tmpfs", std::nullopt, false},
+                 {"/mnt/wslc-tmpfs-size-ro", "tmpfs", std::nullopt, false},
+                 {"/mnt/wslc-tmpfs-rw", "tmpfs", std::nullopt, true},
+                 {"/mnt/wslc-tmpfs-ro-rw", "tmpfs", std::nullopt, true},
+                 {"/mnt/wslc-tmpfs-rw-ro", "tmpfs", std::nullopt, false}});
 
             VERIFY_SUCCEEDED(container.Get().Stop(WSLCSignalSIGKILL, 0));
             VERIFY_SUCCEEDED(container.Get().Delete(WSLCDeleteFlagsNone));
