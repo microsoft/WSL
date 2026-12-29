@@ -57,8 +57,45 @@ struct HostNetworkService
         const auto result = HcnDeleteNetwork(id, &error);
         THROW_IF_FAILED_MSG(result, "HcnDeleteNetwork %ls", error.get());
     }
+};
 
-    static void ReportPartialFailure(std::size_t removed) noexcept
+}
+
+HRESULT ResetMirroredNetworks(_Out_ ULONG& removed) noexcept
+try
+{
+    HostNetworkService host;
+    return RemoveIdleNetworks(host, removed) ? S_OK : HRESULT_FROM_WIN32(ERROR_BUSY);
+}
+CATCH_RETURN()
+
+int RepairMirroredNetwork(std::wstring_view options)
+{
+    const bool apply = helpers::ParseArgument(options) == WSL_REPAIR_NETWORK_OPTION_APPLY;
+    if (apply)
+    {
+        options = helpers::ConsumeArgument(options, WSL_REPAIR_NETWORK_OPTION_APPLY);
+        THROW_HR_WITH_USER_ERROR_IF(
+            HRESULT_FROM_WIN32(ERROR_CANCELLED), Localization::MessageNetworkRepairConfirmationRequired(), options.empty());
+        THROW_HR_IF(WSL_E_INVALID_USAGE, helpers::ParseArgument(options) != WSL_REPAIR_NETWORK_OPTION_ALLOW_DISRUPTION);
+        options = helpers::ConsumeArgument(options, WSL_REPAIR_NETWORK_OPTION_ALLOW_DISRUPTION);
+    }
+
+    THROW_HR_IF(WSL_E_INVALID_USAGE, !options.empty());
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ELEVATION_REQUIRED), !security::IsTokenElevated(wil::open_current_access_token().get()));
+
+    if (!apply)
+    {
+        const auto count = HostNetworkService::GetTargets().size();
+        wslutil::PrintMessage(Localization::MessageNetworkRepairPreview(count));
+        return 0;
+    }
+
+    ULONG removed{};
+    const auto result = SvcComm{}.ResetMirroredNetworks(removed);
+    THROW_HR_WITH_USER_ERROR_IF(
+        result, Localization::MessageNetworkRepairBusy(removed), result == HRESULT_FROM_WIN32(ERROR_BUSY));
+    if (FAILED(result) && removed != 0)
     {
         try
         {
@@ -66,29 +103,16 @@ struct HostNetworkService
         }
         CATCH_LOG()
     }
-};
 
-}
+    THROW_IF_FAILED(result);
 
-int RepairMirroredNetwork(bool apply)
-{
-    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_ELEVATION_REQUIRED), !security::IsTokenElevated(wil::open_current_access_token().get()));
-
-    HostNetworkService host;
-    const auto result = Repair(host, apply);
-    switch (result.Status)
+    if (removed == 0)
     {
-    case Outcome::NothingToDo:
         wslutil::PrintMessage(Localization::MessageNetworkRepairEmpty());
-        break;
-    case Outcome::Preview:
-        wslutil::PrintMessage(Localization::MessageNetworkRepairPreview(result.Count));
-        break;
-    case Outcome::Busy:
-        THROW_HR_WITH_USER_ERROR(HRESULT_FROM_WIN32(ERROR_BUSY), Localization::MessageNetworkRepairBusy(result.Count));
-    case Outcome::Removed:
-        wslutil::PrintMessage(Localization::MessageNetworkRepairRemoved(result.Count));
-        break;
+    }
+    else
+    {
+        wslutil::PrintMessage(Localization::MessageNetworkRepairRemoved(removed));
     }
 
     return 0;

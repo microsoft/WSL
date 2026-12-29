@@ -91,6 +91,7 @@ Abstract:
 #define WSL_PARENT_CONSOLE_ARG L"--parent-console"
 #define WSL_REPAIR_NETWORK_ARG L"--repair-network"
 #define WSL_REPAIR_NETWORK_OPTION_APPLY L"--apply"
+#define WSL_REPAIR_NETWORK_OPTION_ALLOW_DISRUPTION L"--allow-disruption"
 #define WSL_SET_DEFAULT_DISTRO_ARG L"-s"
 #define WSL_SET_DEFAULT_DISTRO_ARG_LEGACY L"--setdefault"
 #define WSL_SET_DEFAULT_DISTRO_ARG_LONG L"--set-default"

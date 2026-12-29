@@ -17,7 +17,9 @@ Abstract:
 #include "LxssUserSession.h"
 #include "LxssInstance.h"
 #include "LxssSecurity.h"
+#include "MirroredNetworkRepair.h"
 #include "notifications.h"
+#include "ServiceBusyToken.h"
 #include "WslInstall.h"
 #include "WslCoreInstance.h"
 #include "resource.h"
@@ -515,6 +517,27 @@ try
     RETURN_HR_IF(RPC_E_DISCONNECTED, !session);
 
     return session->SetVersion(DistroGuid, Version, StdErrHandle);
+}
+CATCH_RETURN()
+
+HRESULT STDMETHODCALLTYPE LxssUserSession::ResetMirroredNetworks(_Out_ ULONG* Removed, _Out_ HRESULT* OperationResult)
+try
+{
+    RETURN_HR_IF(E_POINTER, !Removed || !OperationResult);
+    *Removed = 0;
+    *OperationResult = E_UNEXPECTED;
+    const auto session = m_session.lock();
+    RETURN_HR_IF(RPC_E_DISCONNECTED, !session);
+
+    const auto token = wsl::windows::common::security::GetUserToken(TokenImpersonation);
+    RETURN_HR_IF(
+        E_ACCESSDENIED,
+        !wsl::windows::common::security::IsTokenElevated(token.get()) || !Security::IsTokenLocalAdministrator(token.get()));
+
+    const ServiceBusyToken maintenance{ServiceActivity::Access::Exclusive};
+    const auto runAsUser = wil::impersonate_token(token.get());
+    *OperationResult = wsl::windows::common::networkrepair::ResetMirroredNetworks(*Removed);
+    return S_OK;
 }
 CATCH_RETURN()
 

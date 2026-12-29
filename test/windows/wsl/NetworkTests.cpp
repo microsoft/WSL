@@ -20,6 +20,7 @@ Abstract:
 #include "hns_schema.h"
 #include "MirroredNetworkRepair.h"
 #include "NatNetworking.h"
+#include "ServiceBusyToken.h"
 #include "WslCoreNetworkEndpointSettings.h"
 #include "WslCoreNetworkingSupport.h"
 #include "WslCoreTcpIpStateTracking.h"
@@ -324,8 +325,9 @@ class NetworkTests
 
     TEST_METHOD(MirroredRepairPreflight)
     {
-        using wsl::windows::common::networkrepair::Outcome;
-        using wsl::windows::common::networkrepair::Repair;
+        using wsl::windows::common::networkrepair::RemoveIdleNetworks;
+        using wsl::windows::service::ServiceActivity;
+        using Access = ServiceActivity::Access;
 
         struct TestHost
         {
@@ -336,7 +338,8 @@ class NetworkTests
             bool StartAfterFirstRemoval = false;
             int FailRemovalId = 0;
             bool FailRecheck = false;
-            std::optional<std::size_t> PartialCount;
+            ServiceActivity* Activity = nullptr;
+            bool AdmittedDuringRemoval = false;
 
             std::vector<int> GetTargets() const
             {
@@ -360,6 +363,11 @@ class NetworkTests
 
             void Remove(int id)
             {
+                if (Activity)
+                {
+                    AdmittedDuringRemoval |= Activity->TryAcquire(Access::Shared);
+                }
+
                 if (id == FailRemovalId)
                 {
                     throw std::logic_error("Removal failed");
@@ -368,51 +376,75 @@ class NetworkTests
                 Removed.push_back(id);
                 Active = StartAfterFirstRemoval;
             }
-
-            void ReportPartialFailure(std::size_t removed) noexcept
-            {
-                PartialCount = removed;
-            }
         };
 
+        ULONG removed{};
         TestHost host;
-        VERIFY_IS_TRUE(Repair(host, false).Status == Outcome::Preview);
-        VERIFY_IS_TRUE(host.Removed.empty());
         host.Active = true;
-        VERIFY_IS_TRUE(Repair(host, true).Status == Outcome::Busy);
+        VERIFY_IS_FALSE(RemoveIdleNetworks(host, removed));
         host.Active = false;
         host.BusyId = 2;
-        VERIFY_IS_TRUE(Repair(host, true).Status == Outcome::Busy);
-        VERIFY_IS_TRUE(host.Removed.empty());
+        VERIFY_IS_FALSE(RemoveIdleNetworks(host, removed));
+        VERIFY_IS_TRUE(host.Removed.empty() && removed == 0);
 
         host.BusyId = 0;
         host.StartAfterFirstRemoval = true;
-        const auto interrupted = Repair(host, true);
-        VERIFY_IS_TRUE(interrupted.Status == Outcome::Busy && interrupted.Count == 1);
-        VERIFY_IS_TRUE(host.Removed == std::vector<int>{1});
-        VERIFY_IS_FALSE(host.PartialCount.has_value());
+        VERIFY_IS_FALSE(RemoveIdleNetworks(host, removed));
+        VERIFY_IS_TRUE(host.Removed == std::vector<int>{1} && removed == 1);
 
         TestHost failure;
         failure.FailRemovalId = 1;
-        VERIFY_THROWS(Repair(failure, true), std::logic_error);
-        VERIFY_IS_FALSE(failure.PartialCount.has_value());
+        VERIFY_THROWS(RemoveIdleNetworks(failure, removed), std::logic_error);
+        VERIFY_IS_TRUE(removed == 0);
 
         failure.Targets = {1, 2, 3};
         failure.FailRemovalId = 3;
-        VERIFY_THROWS(Repair(failure, true), std::logic_error);
-        VERIFY_IS_TRUE(failure.PartialCount == 2u);
+        VERIFY_THROWS(RemoveIdleNetworks(failure, removed), std::logic_error);
+        VERIFY_IS_TRUE(removed == 2);
 
         TestHost recheck;
         recheck.FailRecheck = true;
-        VERIFY_THROWS(Repair(recheck, true), std::runtime_error);
-        VERIFY_IS_TRUE(recheck.PartialCount == 1u);
-        VERIFY_IS_TRUE(recheck.Removed == std::vector<int>{1});
+        VERIFY_THROWS(RemoveIdleNetworks(recheck, removed), std::runtime_error);
+        VERIFY_IS_TRUE(recheck.Removed == std::vector<int>{1} && removed == 1);
 
+        ServiceActivity activity;
+        VERIFY_IS_TRUE(activity.TryAcquire(Access::Exclusive));
         TestHost idle;
-        VERIFY_IS_TRUE(Repair(idle, true).Status == Outcome::Removed);
-        VERIFY_IS_TRUE(idle.Removed == idle.Targets);
+        idle.Activity = &activity;
+        VERIFY_IS_TRUE(RemoveIdleNetworks(idle, removed));
+        VERIFY_IS_TRUE(idle.Removed == idle.Targets && removed == 2);
+        VERIFY_IS_FALSE(idle.AdmittedDuringRemoval);
+        activity.Release();
+        VERIFY_IS_TRUE(activity.TryAcquire(Access::Shared));
+        activity.Release();
+
         idle.Targets.clear();
-        VERIFY_IS_TRUE(Repair(idle, true).Status == Outcome::NothingToDo);
+        VERIFY_IS_TRUE(RemoveIdleNetworks(idle, removed));
+        VERIFY_IS_TRUE(removed == 0);
+    }
+
+    TEST_METHOD(MirroredRepairAdmission)
+    {
+        using wsl::windows::service::ServiceActivity;
+        using Access = ServiceActivity::Access;
+
+        ServiceActivity activity;
+        VERIFY_IS_TRUE(activity.TryAcquire(Access::Shared));
+        VERIFY_IS_TRUE(activity.TryAcquire(Access::Shared));
+        VERIFY_IS_FALSE(activity.TryAcquire(Access::Exclusive));
+        activity.Release();
+        VERIFY_IS_FALSE(activity.TryAcquire(Access::Exclusive));
+        activity.Release();
+        VERIFY_IS_FALSE(activity.IsBusy());
+
+        VERIFY_IS_TRUE(activity.TryAcquire(Access::Exclusive));
+        VERIFY_IS_TRUE(activity.IsBusy());
+        VERIFY_IS_FALSE(activity.TryAcquire(Access::Shared));
+        VERIFY_IS_FALSE(activity.TryAcquire(Access::Exclusive));
+        activity.Release();
+        VERIFY_IS_FALSE(activity.IsBusy());
+        VERIFY_IS_TRUE(activity.TryAcquire(Access::Shared));
+        activity.Release();
     }
 
     TEST_METHOD(DefaultRouteClassification)

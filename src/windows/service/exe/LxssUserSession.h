@@ -66,7 +66,12 @@ enum class ShutdownBehavior
 /// </summary>
 
 class DECLSPEC_UUID("a9b7a1b9-0671-405c-95f1-e0612cb4ce7e") LxssUserSession
-    : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, ILxssUserSession, IWslSupport, IFastRundown>
+    : public Microsoft::WRL::RuntimeClass<
+          Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+          ILxssUserSession,
+          IWslSupport,
+          IFastRundown,
+          IWslNetworkMaintenance>
 {
 public:
     LxssUserSession(_In_ const std::weak_ptr<LxssUserSessionImpl>& Session);
@@ -194,6 +199,8 @@ public:
     /// Compacts the virtual disk of a distribution.
     /// </summary>
     IFACEMETHOD(CompactDistribution)(_In_ LPCGUID DistroGuid, _Out_ LXSS_ERROR_INFO* Error) override;
+
+    IFACEMETHOD(ResetMirroredNetworks)(_Out_ ULONG* Removed, _Out_ HRESULT* OperationResult) override;
 
     /// <summary>
     /// Sets the default distribution.

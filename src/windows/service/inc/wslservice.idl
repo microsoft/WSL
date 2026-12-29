@@ -353,6 +353,17 @@ interface ILxssUserSession : IUnknown
         [in, out] LXSS_ERROR_INFO* Error);
 };
 
+[
+    uuid(7FDFF4AE-5CED-4D1D-A3BC-B335E2CBD6CB),
+    pointer_default(unique),
+    object
+]
+interface IWslNetworkMaintenance : IUnknown
+{
+    HRESULT ResetMirroredNetworks(
+        [out] ULONG* Removed,
+        [out] HRESULT* OperationResult);
+};
 
 cpp_quote("// LXSS specific errors")
 cpp_quote("#define WSL_E_BASE (0x0300)")

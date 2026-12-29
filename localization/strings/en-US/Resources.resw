@@ -522,10 +522,11 @@ Arguments for managing Windows Subsystem for Linux:
             --partition &lt;Index&gt;
                 Index of the partition to mount, if not specified defaults to the whole disk.
 
-    --repair-network [--apply]
+    --repair-network [--apply --allow-disruption]
         Previews a host-wide reset of temporary mirrored networks. Requires administrator privileges.
-        With --apply, removes the networks only when no compute systems or attached endpoints are found.
-        Stop Docker Desktop and run wsl.exe --shutdown first. WSL recreates the networks on next use.
+        To reset, quit Docker Desktop, stop other workloads and run wsl.exe --shutdown first.
+        With both options, removes matching networks for recreation at the next mirrored startup.
+        Other programs connecting during the reset may lose network access.
 
     --set-default-version &lt;Version&gt;
         Changes the default install version for new distributions.
@@ -626,7 +627,7 @@ Arguments for managing distributions in Windows Subsystem for Linux:
 "}{Locked="--manage "}{Locked="--move "}{Locked="--set-sparse,"}{Locked="--set-default-user "}{Locked="--resize "}{Locked="--compact
 "}{Locked="--mount "}{Locked="--vhd
 "}{Locked="--bare
-"}{Locked="--name "}{Locked="--type "}{Locked="--options "}{Locked="--partition "}{Locked="--repair-network"}{Locked="--apply"}{Locked="wsl.exe --shutdown"}{Locked="--set-default-version "}{Locked="--shutdown
+"}{Locked="--name "}{Locked="--type "}{Locked="--options "}{Locked="--partition "}{Locked="--repair-network"}{Locked="--apply"}{Locked="--allow-disruption"}{Locked="wsl.exe --shutdown"}{Locked="--set-default-version "}{Locked="--shutdown
 "}{Locked="--force
 "}{Locked="--status
 "}{Locked="--unmount "}{Locked="--uninstall
@@ -938,11 +939,15 @@ For more information on Admin Protection, please visit https://aka.ms/apdevguide
     <value>No supported temporary mirrored networks were found. No changes were made.</value>
   </data>
   <data name="MessageNetworkRepairPreview" xml:space="preserve">
-    <value>Temporary mirrored networks on this host: {}. No changes were made. To reset them, stop Docker Desktop and other compute workloads, run wsl.exe --shutdown, then run wsl.exe --repair-network --apply.</value>
-    <comment>{FixedPlaceholder="{}"}Number of networks. {Locked="wsl.exe --shutdown"}{Locked="wsl.exe --repair-network --apply"}</comment>
+    <value>Temporary mirrored networks on this host: {}. No changes were made. A reset can disconnect other workloads. Stop them, run wsl.exe --shutdown, then run wsl.exe --repair-network --apply --allow-disruption to reset.</value>
+    <comment>{FixedPlaceholder="{}"}Number of networks. {Locked="wsl.exe --shutdown"}{Locked="wsl.exe --repair-network --apply --allow-disruption"}</comment>
+  </data>
+  <data name="MessageNetworkRepairConfirmationRequired" xml:space="preserve">
+    <value>Resetting host networks can disconnect other workloads. Stop them first, then add --allow-disruption to confirm.</value>
+    <comment>{Locked="--allow-disruption"}Command line option.</comment>
   </data>
   <data name="MessageNetworkRepairBusy" xml:space="preserve">
-    <value>Network repair stopped because a compute system or endpoint is present or a network changed. Networks removed: {}. Stop other compute workloads and run wsl.exe --shutdown before retrying.</value>
+    <value>Network repair stopped because a workload, another repair or an endpoint is present, or a network changed. Networks removed: {}. Stop other workloads and run wsl.exe --shutdown before retrying.</value>
     <comment>{FixedPlaceholder="{}"}Number of networks removed. {Locked="wsl.exe --shutdown"}</comment>
   </data>
   <data name="MessageNetworkRepairPartialFailure" xml:space="preserve">

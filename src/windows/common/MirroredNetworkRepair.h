@@ -3,7 +3,7 @@
 #pragma once
 
 #include <algorithm>
-#include <cstddef>
+#include <string_view>
 
 namespace wsl::shared::hns {
 struct HNSNetwork;
@@ -11,66 +11,37 @@ struct HNSNetwork;
 
 namespace wsl::windows::common::networkrepair {
 
-enum class Outcome
-{
-    NothingToDo,
-    Preview,
-    Busy,
-    Removed
-};
-
-struct Result
-{
-    Outcome Status;
-    std::size_t Count;
-};
-
 template <typename Host>
-Result Repair(Host& host, bool apply)
+bool RemoveIdleNetworks(Host& host, ULONG& removed)
 {
+    removed = 0;
     const auto networks = host.GetTargets();
     if (networks.empty())
     {
-        return {Outcome::NothingToDo, 0};
-    }
-
-    if (!apply)
-    {
-        return {Outcome::Preview, networks.size()};
+        return true;
     }
 
     if (host.HasComputeSystems() || !std::ranges::all_of(networks, [&](const auto& id) { return host.IsIdleTarget(id); }))
     {
-        return {Outcome::Busy, 0};
+        return false;
     }
 
-    std::size_t removed = 0;
-    try
+    for (const auto& id : networks)
     {
-        for (const auto& id : networks)
+        if (host.HasComputeSystems() || !host.IsIdleTarget(id))
         {
-            if (host.HasComputeSystems() || !host.IsIdleTarget(id))
-            {
-                return {Outcome::Busy, removed};
-            }
+            return false;
+        }
 
-            host.Remove(id);
-            ++removed;
-        }
-    }
-    catch (...)
-    {
-        if (removed != 0)
-        {
-            host.ReportPartialFailure(removed);
-        }
-        throw;
+        host.Remove(id);
+        ++removed;
     }
 
-    return {Outcome::Removed, removed};
+    return true;
 }
 
 bool IsRepairTarget(const wsl::shared::hns::HNSNetwork& network);
-int RepairMirroredNetwork(bool apply);
+HRESULT ResetMirroredNetworks(_Out_ ULONG& removed) noexcept;
+int RepairMirroredNetwork(std::wstring_view options);
 
 }
