@@ -165,7 +165,7 @@ wil::unique_fd CreateDistroCgroupNamespace(const std::string& CgroupPath);
 
 int DetachScsiDisk(unsigned int Lun);
 
-int EjectScsi(unsigned int Lun);
+int EjectScsi(unsigned int Lun, bool RequireExclusiveAccess);
 
 int EnableInterface(int Socket, const char* Name);
 
@@ -571,7 +571,7 @@ try
 }
 CATCH_RETURN_ERRNO()
 
-int EjectScsi(unsigned int Lun)
+int EjectScsi(unsigned int Lun, bool RequireExclusiveAccess)
 
 /*++
 
@@ -583,19 +583,33 @@ Arguments:
 
     Lun - Supplies the LUN of the SCSI device to eject.
 
+    RequireExclusiveAccess - Refuse to eject a disk still mounted elsewhere in the VM.
+
 Return Value:
 
-    0 on success, -1 on failure.
+    0 on success, DeviceBusy if the disk is in use, -1 on other failures.
 
 --*/
 
 try
 {
-    //
-    // Perform a sync to ensure all writes are flushed.
-    //
+    // Hold the claim through removal to prevent a concurrent mount.
+    wil::unique_fd device;
+    if (RequireExclusiveAccess)
+    {
+        device.reset(open(GetLunDevicePath(Lun).c_str(), O_RDONLY | O_EXCL | O_CLOEXEC));
+        if (!device && errno == EBUSY)
+        {
+            return EJECT_VHD_MESSAGE::DeviceBusy;
+        }
 
-    sync();
+        THROW_LAST_ERROR_IF(!device);
+        THROW_LAST_ERROR_IF(fsync(device.get()) < 0);
+    }
+    else
+    {
+        sync();
+    }
 
     //
     // Write "1" to /sys/bus/scsi/devices/0:0:<controller>:<lun>/delete to eject the SCSI device.
@@ -3153,7 +3167,7 @@ try
             return -1;
         }
 
-        Transaction.SendResultMessage(EjectScsi(EjectMessage->Lun));
+        Transaction.SendResultMessage(EjectScsi(EjectMessage->Lun, EjectMessage->RequireExclusiveAccess != 0));
         return 0;
     }
 

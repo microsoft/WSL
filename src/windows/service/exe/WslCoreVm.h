@@ -91,7 +91,13 @@ public:
         LX_MINI_MOUNT_STEP Step;
     };
 
-    void EjectVhd(_In_ PCWSTR VhdPath);
+    enum class EjectMode
+    {
+        BestEffort,
+        IfUnused
+    };
+
+    void EjectVhd(_In_ PCWSTR VhdPath, _In_ EjectMode Mode = EjectMode::BestEffort);
 
     const wsl::core::Config& GetConfig() const noexcept;
 
@@ -175,7 +181,7 @@ private:
         _Out_opt_ ULONG* ConnectPort = nullptr);
 
     _Requires_lock_held_(m_lock)
-    void EjectVhdLockHeld(_In_ PCWSTR VhdPath);
+    void EjectVhdLockHeld(_In_ PCWSTR VhdPath, _In_ EjectMode Mode);
 
     _Requires_lock_held_(m_guestDeviceLock)
     std::optional<VmFileSystemShare> FindVirtioFsShare(_In_ PCWSTR Tag, _In_ std::optional<bool> Admin = {}) const;

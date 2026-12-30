@@ -1613,11 +1613,13 @@ struct EJECT_VHD_MESSAGE
 {
     static inline auto Type = LxMiniInitMessageEjectVhd;
     using TResponse = RESULT_MESSAGE<int32_t>;
+    static constexpr int32_t DeviceBusy = 1;
 
     MESSAGE_HEADER Header;
     uint32_t Lun;
+    uint32_t RequireExclusiveAccess;
 
-    PRETTY_PRINT(FIELD(Header), FIELD(Lun));
+    PRETTY_PRINT(FIELD(Header), FIELD(Lun), FIELD(RequireExclusiveAccess));
 };
 
 typedef enum _LX_MINI_CREATE_INSTANCE_STEP

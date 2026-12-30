@@ -1353,26 +1353,42 @@ std::pair<int, LX_MINI_MOUNT_STEP> WslCoreVm::DetachDisk(_In_opt_ PCWSTR Disk)
     return std::make_pair(0, LxMiniInitMountStepNone);
 }
 
-void WslCoreVm::EjectVhd(_In_ PCWSTR VhdPath)
+void WslCoreVm::EjectVhd(_In_ PCWSTR VhdPath, _In_ EjectMode Mode)
 {
     auto lock = m_lock.lock_exclusive();
-    return EjectVhdLockHeld(VhdPath);
+    return EjectVhdLockHeld(VhdPath, Mode);
 }
 
 _Requires_lock_held_(m_lock)
-void WslCoreVm::EjectVhdLockHeld(_In_ PCWSTR VhdPath)
+void WslCoreVm::EjectVhdLockHeld(_In_ PCWSTR VhdPath, _In_ EjectMode Mode)
 {
     const auto disks = m_backend->GetAttachedDisks();
-    const auto disk = std::find_if(disks.begin(), disks.end(), [VhdPath](const VmDiskAttachment& entry) {
-        return !entry.PassThrough && wsl::windows::common::string::IsPathComponentEqual(entry.Path, VhdPath);
+    const bool requireUnused = Mode == EjectMode::IfUnused;
+    const auto disk = std::find_if(disks.begin(), disks.end(), [VhdPath, requireUnused](const VmDiskAttachment& entry) {
+        // Match the --mount --vhd prefix only to reject user attachments.
+        constexpr std::wstring_view prefix = L"\\\\?\\";
+        const std::wstring_view path = entry.Path;
+        const bool userAlias = requireUnused && entry.UserDisk && path.starts_with(prefix) &&
+                               IsPathComponentEqual(path.substr(prefix.size()), VhdPath);
+        return !entry.PassThrough && (IsPathComponentEqual(path, VhdPath) || userAlias);
     });
     if (disk != disks.end())
     {
-        EJECT_VHD_MESSAGE message;
+        // A --bare attachment has no guest mount to prevent ejection.
+        if (requireUnused && (disk->UserDisk || disk->ReadOnly || IsPathComponentEqual(disk->Path, m_vmConfig.SwapFilePath.native())))
+        {
+            THROW_HR_WITH_USER_ERROR(HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION), Localization::MessageVhdInUse());
+        }
+
+        EJECT_VHD_MESSAGE message{};
         message.Header.MessageSize = sizeof(message);
         message.Header.MessageType = LxMiniInitMessageEjectVhd;
         message.Lun = disk->GuestAddress.Lun;
+        message.RequireExclusiveAccess = requireUnused;
         const auto& result = m_miniInitChannel.Transaction(message);
+        THROW_HR_WITH_USER_ERROR_IF(
+            HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION), Localization::MessageVhdInUse(), requireUnused && result.Result == EJECT_VHD_MESSAGE::DeviceBusy);
+        THROW_HR_IF_MSG(E_UNEXPECTED, requireUnused && result.Result != 0, "VHD eject failed: %u", result.Result);
         LOG_HR_IF_MSG(E_UNEXPECTED, result.Result != 0, "VHD eject failed: %u", result.Result);
 
         m_backend->DetachDisk(disk->Id);
