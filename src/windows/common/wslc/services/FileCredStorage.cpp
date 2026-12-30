@@ -252,4 +252,23 @@ std::vector<std::wstring> FileCredStorage::List()
     return result;
 }
 
+std::map<std::string, std::pair<std::string, std::string>> FileCredStorage::GetAll()
+{
+    auto file = RetryOpenFileOnSharingViolation(OpenFileShared);
+    if (!file)
+    {
+        return {};
+    }
+
+    auto data = ReadCredentialFile(file.get());
+
+    std::map<std::string, std::pair<std::string, std::string>> result;
+    for (auto& [key, value] : data.Credentials)
+    {
+        result.emplace(key, std::pair{std::move(value.UserName), Unprotect(value.Secret)});
+    }
+
+    return result;
+}
+
 } // namespace wsl::windows::wslc::services

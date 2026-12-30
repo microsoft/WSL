@@ -106,6 +106,50 @@ class WSLCE2ERegistryTests
         }
     }
 
+    WSLC_TEST_METHOD(WSLCE2E_Registry_Login_BuildPullsPrivateBaseImage)
+    {
+        const auto& testImage = AlpineTestImage();
+        TestImageRegistry::Instance().EnsureLoaded(testImage);
+
+        auto session = OpenDefaultElevatedSession();
+
+        auto [registryContainer, registryAddress] = StartLocalRegistry(*session, c_username, c_password, 15014);
+        auto registryAddressW = string::MultiByteToWide(registryAddress);
+
+        auto contextDir = std::filesystem::current_path() / "wslc-build-private-base";
+        auto removeContextDir = SetupTestDirectory(contextDir);
+
+        constexpr auto builtImage = L"wslc-build-private-base:latest";
+        auto registryImageName = TagImageForRegistry(testImage.NameAndTag(), registryAddressW);
+
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+            RunWslc(std::format(L"image delete --force {}", builtImage));
+            RunWslc(std::format(L"image delete --force {}", registryImageName));
+            RunWslc(std::format(L"logout {}", registryAddressW));
+        });
+
+        auto result = RunWslc(std::format(
+            L"login -u {} -p {} {}", string::MultiByteToWide(c_username), string::MultiByteToWide(c_password), registryAddressW));
+        result.Verify({.Stdout = Localization::WSLCCLI_LoginSucceeded() + L"\r\n", .Stderr = L"", .ExitCode = 0});
+
+        RunWslcAndVerify(std::format(L"push {}", registryImageName), {.ExitCode = 0});
+        RunWslcAndVerify(std::format(L"image delete --force {}", registryImageName), {.ExitCode = 0});
+
+        // The base image only exists in the authenticated registry, so the build must use the saved login to pull it.
+        WriteTestFileContent(contextDir / "Dockerfile", std::format("FROM {}\nRUN echo built\n", string::WideToMultiByte(registryImageName)));
+
+        RunWslcAndVerify(std::format(L"build -t {} \"{}\"", builtImage, contextDir.wstring()), {.ExitCode = 0});
+
+        // Without the saved login, the same build is rejected by the registry.
+        VerifyLogoutSucceeds(registryAddressW);
+        RunWslcAndVerify(std::format(L"image delete --force {}", builtImage), {.ExitCode = 0});
+
+        result = RunWslc(std::format(L"build --no-cache -t {} \"{}\"", builtImage, contextDir.wstring()));
+        VERIFY_ARE_NOT_EQUAL(0u, result.ExitCode.value_or(0));
+        VERIFY_IS_TRUE(result.Stderr.has_value());
+        VERIFY_IS_TRUE(result.Stderr->find(L"401 Unauthorized") != std::wstring::npos);
+    }
+
     WSLC_TEST_METHOD(WSLCE2E_Registry_Login_HelpCommand)
     {
         auto result = RunWslc(L"registry login --help");

@@ -2565,6 +2565,37 @@ class WSLCTests
         VERIFY_ARE_EQUAL(E_INVALIDARG, m_defaultSession->BuildImage(&options, nullptr, nullptr));
     }
 
+    WSLC_TEST_METHOD(BuildImageInvalidRegistryAuthConfigs)
+    {
+        auto dummyDockerfile = wil::create_new_file(
+            (std::filesystem::current_path() / "Dockerfile").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, FILE_FLAG_DELETE_ON_CLOSE);
+
+        auto contextDir = std::filesystem::current_path();
+
+        // Malformed JSON ending inside the secret, and a schema mismatch that carries the secret.
+        const std::vector<std::string> authConfigs{
+            "{\"auths\": {\"registry\": {\"password\": \"wslc-test-secret",
+            "{\"auths\": {\"registry\": [\"wslc-test-secret\"]}}",
+        };
+
+        for (const auto& authConfig : authConfigs)
+        {
+            WSLCBuildImageOptions options{
+                .ContextPath = contextDir.c_str(),
+                .DockerfileHandle = ToCOMInputHandle(dummyDockerfile.get()),
+                .RegistryAuthConfigs = authConfig.c_str()};
+
+            VERIFY_ARE_EQUAL(E_INVALIDARG, m_defaultSession->BuildImage(&options, nullptr, nullptr));
+
+            auto comError = wsl::windows::common::wslutil::GetCOMErrorInfo();
+            if (comError.has_value() && comError->Message)
+            {
+                const std::wstring message = comError->Message.get();
+                VERIFY_ARE_EQUAL(std::wstring::npos, message.find(L"wslc-test-secret"));
+            }
+        }
+    }
+
     WSLC_TEST_METHOD(AnonymousVolumes)
     {
         auto contextDir = std::filesystem::current_path() / "build-context";

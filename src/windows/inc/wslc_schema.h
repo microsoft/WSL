@@ -414,4 +414,24 @@ struct Event
     NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(Event, Type, Action, Actor, timeNano);
 };
 
+// A registry login, as an "auths" entry of the config.json that buildx reads credentials from: either a username and
+// password, or an identity token.
+struct RegistryAuthConfig
+{
+    std::optional<std::string> username;
+    std::optional<std::string> password;
+    std::optional<std::string> identitytoken;
+
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(RegistryAuthConfig, username, password, identitytoken);
+};
+
+// The registry logins carried from the CLI to the session for "build", keyed by registry server address.
+// Written as-is as the config.json that buildx reads credentials from.
+struct RegistryAuthConfigs
+{
+    std::map<std::string, RegistryAuthConfig> auths;
+
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(RegistryAuthConfigs, auths);
+};
+
 } // namespace wsl::windows::common::wslc_schema

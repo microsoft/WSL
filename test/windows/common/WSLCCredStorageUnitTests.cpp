@@ -123,6 +123,37 @@ class WSLCCLICredStorageUnitTests
         TestListContainsStoredServers(m_winCredStorage);
     }
 
+    static void TestGetAllReturnsStoredCredentials(ICredentialStorage& storage)
+    {
+        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
+            storage.Erase("wslc-test-getall1");
+            storage.Erase("wslc-test-getall2");
+        });
+        storage.Store("wslc-test-getall1", "user1", "cred1");
+        storage.Store("wslc-test-getall2", "user2", "cred2");
+
+        auto credentials = storage.GetAll();
+
+        auto entry = credentials.find("wslc-test-getall1");
+        VERIFY_IS_TRUE(entry != credentials.end());
+        VERIFY_ARE_EQUAL(std::string("user1"), entry->second.first);
+        VERIFY_ARE_EQUAL(std::string("cred1"), entry->second.second);
+
+        entry = credentials.find("wslc-test-getall2");
+        VERIFY_IS_TRUE(entry != credentials.end());
+        VERIFY_ARE_EQUAL(std::string("user2"), entry->second.first);
+        VERIFY_ARE_EQUAL(std::string("cred2"), entry->second.second);
+    }
+
+    WSLC_TEST_METHOD(FileCred_GetAll_ReturnsStoredCredentials)
+    {
+        TestGetAllReturnsStoredCredentials(m_fileStorage);
+    }
+    WSLC_TEST_METHOD(WinCred_GetAll_ReturnsStoredCredentials)
+    {
+        TestGetAllReturnsStoredCredentials(m_winCredStorage);
+    }
+
     static void TestEraseRemovesCredential(ICredentialStorage& storage)
     {
         storage.Store("wslc-test-erase", "user", "cred");

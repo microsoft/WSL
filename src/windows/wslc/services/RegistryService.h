@@ -27,6 +27,11 @@ public:
     static std::string Get(const std::string& serverAddress);
     static void Erase(const std::string& serverAddress);
     static std::vector<std::wstring> List();
+
+    // Returns every saved credential as a JSON object mapping server address to auth config, or an
+    // empty string when there are no saved credentials.
+    static std::string GetAllAuthConfigs();
+
     static std::pair<std::string, std::string> Authenticate(
         wsl::windows::wslc::models::Session& session, const std::string& serverAddress, const std::string& username, const std::string& password);
 

@@ -155,7 +155,7 @@ configuration:
     - if:
       - payloadType: Issue_Comment
       - commentContains:
-          pattern: '\/logs?'
+          pattern: '(^|\s)\/logs?(\s|$)'
           isRegex: True
       - or:
         - activitySenderHasPermission:
@@ -200,7 +200,7 @@ configuration:
     - if:
       - payloadType: Issue_Comment
       - commentContains:
-          pattern: '\/dump?'
+          pattern: '(^|\s)\/dump?(\s|$)'
           isRegex: True
       - or:
         - activitySenderHasPermission:
