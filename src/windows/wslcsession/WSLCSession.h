@@ -420,6 +420,7 @@ private:
         std::function<void()>&& ExitCallback,
         const std::vector<std::string>& ExtraEnvironment = {});
     void InstallTrustedRootCertificates();
+    void WriteDockerdConfig();
     void StartContainerd();
     void StartDockerd();
     int StopProcess(ServiceRunningProcess& Process, DWORD TerminateTimeoutMs, DWORD KillTimeoutMs);
@@ -471,6 +472,7 @@ private:
     std::optional<std::wstring> m_settingsStoragePath;
     std::optional<std::string> m_settingsRootVhdTypeOverride;
     std::optional<std::string> m_settingsHostLoopback;
+    std::optional<std::string> m_settingsDockerDaemonConfig;
     std::unique_ptr<HttpProxyStateTracker> m_httpProxyStateTracker;
     std::vector<BYTE> m_userSid;
 

@@ -567,6 +567,7 @@ typedef struct _WSLCSessionSettings {
     WSLCHandle DmesgOutput;
     WSLCSessionStorageFlags StorageFlags;
     ULONG IdleTimeoutSec;
+    [unique] LPCSTR DockerDaemonConfig;
 
     // Below options are used for debugging purposes only.
     [unique] LPCWSTR RootVhdOverride;
@@ -729,6 +730,7 @@ typedef struct _WSLCSessionInitSettings
     [unique] LPCSTR RootVhdTypeOverride;
     ULONG IdleTimeoutSec;
     [unique] LPCSTR HostLoopback;
+    [unique] LPCSTR DockerDaemonConfig;
 } WSLCSessionInitSettings;
 
 [
