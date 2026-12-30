@@ -162,10 +162,21 @@ void wsl::core::Config::ParseConfigFile(_In_opt_ LPCWSTR ConfigFilePath, _In_opt
     wil::unique_file ConfigFile;
     if (ConfigFilePath != nullptr)
     {
-        ConfigFile.reset(_wfopen(ConfigFilePath, L"rt,ccs=UTF-8"));
+        unsigned long error = 0;
+        {
+            // The config file path is user-controlled, so open it as the user rather than as the service.
+            wil::unique_token_reverter runAsUser;
+            if (UserToken != nullptr)
+            {
+                runAsUser = wil::impersonate_token(UserToken);
+            }
+
+            ConfigFile.reset(_wfopen(ConfigFilePath, L"rt,ccs=UTF-8"));
+            error = _doserrno;
+        }
+
         if (!ConfigFile)
         {
-            const auto error = _doserrno;
             LOG_WIN32_MSG(error, "opening config file failed");
             if (error != ERROR_FILE_NOT_FOUND)
             {
