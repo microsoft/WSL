@@ -63,7 +63,7 @@ private:
 class DockerExecProcessControl : public WSLCProcessControl
 {
 public:
-    DockerExecProcessControl(WSLCContainerImpl& Container, const std::string& Id, DockerHTTPClient& DockerClient, DockerEventTracker& EventTracker);
+    DockerExecProcessControl(WSLCContainerImpl& Container, const std::string& Id, DockerHTTPClient& DockerClient, DockerEventTracker& EventTracker, WSLCVirtualMachine& VirtualMachine);
     void Signal(int Signal) override;
     void ResizeTty(ULONG Rows, ULONG Columns) override;
     int GetPid() const override;
@@ -79,6 +79,7 @@ private:
     std::string m_id;
     std::optional<int> m_pid{};
     DockerHTTPClient& m_client;
+    WSLCVirtualMachine& m_virtualMachine;
     WSLCContainerImpl* m_container{};
     DockerEventTracker::EventTrackingReference m_eventTrackingReference;
 };

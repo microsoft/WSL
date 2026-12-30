@@ -105,6 +105,26 @@ class WSLCE2EContainerAttachTests
         session.VerifyNoErrors();
     }
 
+    WSLC_TEST_METHOD(WSLCE2E_Container_Attach_CtrlBreakIsForwardedAsSigint)
+    {
+        VerifyContainerIsNotListed(WslcContainerName);
+
+        // The container exits with 41 once it receives SIGINT, so the exit code shows the signal was forwarded.
+        auto result = RunWslc(std::format(
+            L"container run -d --name {} {} bash -c \"trap 'exit 41' INT; while true; do echo ready; sleep 1 & wait; done\"",
+            WslcContainerName,
+            DebianImage.NameAndTag()));
+        result.Verify({.Stderr = L"", .ExitCode = 0});
+        auto containerId = result.GetStdoutOneLine();
+
+        auto session = RunWslcInteractive(
+            std::format(L"container attach {}", containerId), ElevationType::Elevated, std::nullopt, ProcessGroup::Create);
+        session.ExpectStdout("ready\n");
+
+        session.SendCtrlBreak();
+        VERIFY_ARE_EQUAL(41, session.Wait());
+    }
+
     WSLC_TEST_METHOD(WSLCE2E_Container_Attach_MissingContainerId)
     {
         auto result = RunWslc(L"container attach");

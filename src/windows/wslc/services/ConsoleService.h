@@ -32,5 +32,16 @@ public:
         wsl::windows::common::io::HandleWrapper&& Stdin,
         wsl::windows::common::io::HandleWrapper&& Stdout,
         wsl::windows::common::io::HandleWrapper&& Stderr);
+
+    // Forwards Ctrl+C and Ctrl+Break to the process as SIGINT for the lifetime of this object, like docker's --sig-proxy.
+    class InterruptForwarder
+    {
+    public:
+        NON_COPYABLE(InterruptForwarder);
+        NON_MOVABLE(InterruptForwarder);
+
+        InterruptForwarder(IWSLCProcess& process);
+        ~InterruptForwarder();
+    };
 };
 } // namespace wsl::windows::wslc::services
