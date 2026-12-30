@@ -44,6 +44,16 @@ using namespace std::chrono_literals;
 
 namespace WSLCSDK = winrt::Microsoft::WSL::Containers;
 
+namespace winrt::Microsoft::WSL::Containers::implementation {
+struct ProcessExitWaitTestAccess
+{
+    static bool CloseInProgress(Process& process)
+    {
+        return !process.m_exitCloseLock.try_lock_exclusive();
+    }
+};
+} // namespace winrt::Microsoft::WSL::Containers::implementation
+
 extern std::wstring g_testDataPath;
 extern bool g_fastTestRun;
 
@@ -2713,6 +2723,129 @@ class WslcSdkWinRtTests
         Sleep(200);
         VERIFY_ARE_EQUAL(callbackCount.load(), countAtRelease);
         VERIFY_IS_FALSE(exitFired.load());
+    }
+
+    WSLC_TEST_METHOD(ProcessExitWaitClose)
+    {
+        constexpr DWORD c_completionTimeoutMs = 2 * 60 * 1000;
+        for (const auto mode : {WSLCSDK::ProcessOutputMode::Stream, WSLCSDK::ProcessOutputMode::Discard})
+        {
+            const std::wstring_view commandLine[] = {L"/bin/sh", L"-c", L"read line; exit 17"};
+            auto settings = WSLCSDK::ContainerSettings(L"debian:latest");
+            settings.InitProcess(MakeProcessSettings(commandLine, true));
+
+            auto container = m_defaultSession.CreateContainer(settings);
+            auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+            container.Start();
+
+            auto closed = m_defaultSession.OpenContainer(container.Id(), mode).InitProcess();
+            auto unexpectedExit = std::make_shared<std::atomic<bool>>(false);
+            closed.Exited([unexpectedExit](int32_t) { *unexpectedExit = true; });
+            closed.Close();
+
+            auto process = m_defaultSession.OpenContainer(container.Id(), mode).InitProcess();
+            struct HandlerState
+            {
+                wil::unique_event entered{wil::EventOptions::ManualReset};
+                wil::unique_event resume{wil::EventOptions::ManualReset};
+                std::promise<int32_t> result;
+            };
+
+            auto state = std::make_shared<HandlerState>();
+            auto result = state->result.get_future();
+            process.Exited([state](int32_t code) {
+                state->entered.SetEvent();
+                state->result.set_value(state->resume.wait(c_completionTimeoutMs) ? code : -1);
+            });
+            auto resumeOnExit = wil::scope_exit([&]() { state->resume.SetEvent(); });
+            WriteToProcessStdin(container.InitProcess(), L"go\n");
+            VERIFY_IS_TRUE(state->entered.wait(c_completionTimeoutMs));
+            process.Close();
+            VERIFY_THROWS_HR(std::ignore = process.ExitCode(), E_ILLEGAL_METHOD_CALL);
+            state->resume.SetEvent();
+            VERIFY_ARE_EQUAL(result.wait_for(2min), std::future_status::ready);
+            VERIFY_ARE_EQUAL(result.get(), 17);
+            VERIFY_IS_FALSE(unexpectedExit->load());
+        }
+    }
+
+    WSLC_TEST_METHOD(ProcessExitWaitCloseDuringRead)
+    {
+        struct GatedProcess : Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IWSLCCompatProcess>
+        {
+            wil::unique_event reading{wil::EventOptions::ManualReset};
+            wil::unique_event resume{wil::EventOptions::ManualReset};
+            std::atomic<bool> readFinished{};
+            std::atomic<bool> releasedAfterRead{};
+
+            ULONG STDMETHODCALLTYPE Release() noexcept override
+            {
+                releasedAfterRead = readFinished.load();
+                return RuntimeClass::Release();
+            }
+
+            HRESULT STDMETHODCALLTYPE GetState(WSLCProcessState* state, int* code) noexcept override
+            {
+                reading.SetEvent();
+                RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_TIMEOUT), !resume.wait(2 * 60 * 1000));
+                *state = WslcProcessStateExited;
+                *code = 17;
+                readFinished = true;
+                return S_OK;
+            }
+
+            HRESULT STDMETHODCALLTYPE Signal(int) noexcept override
+            {
+                return E_NOTIMPL;
+            }
+            HRESULT STDMETHODCALLTYPE GetExitEvent(HANDLE*) noexcept override
+            {
+                return E_NOTIMPL;
+            }
+            HRESULT STDMETHODCALLTYPE GetStdHandle(WSLCFD, WSLCCompatHandle*) noexcept override
+            {
+                return E_NOTIMPL;
+            }
+            HRESULT STDMETHODCALLTYPE GetPid(int*) noexcept override
+            {
+                return E_NOTIMPL;
+            }
+        };
+
+        for (const auto mode : {WSLCSDK::ProcessOutputMode::Stream, WSLCSDK::ProcessOutputMode::Discard})
+        {
+            const std::wstring_view commandLine[] = {L"/bin/sh", L"-c", L"read line; exit 17"};
+            auto settings = WSLCSDK::ContainerSettings(L"debian:latest");
+            settings.InitProcess(MakeProcessSettings(commandLine, true));
+            auto container = m_defaultSession.CreateContainer(settings);
+            auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+            container.Start();
+
+            auto opened = m_defaultSession.OpenContainer(container.Id(), mode);
+            auto process = opened.InitProcess();
+            auto source = Microsoft::WRL::Make<GatedProcess>();
+            // The exit wait is armed, but the process cannot exit until its stdin is supplied.
+            reinterpret_cast<WslcProcessImpl*>(WSLCSDK::implementation::GetHandle(process))->process = source.Get();
+            WriteToProcessStdin(container.InitProcess(), L"go\n");
+            VERIFY_IS_TRUE(source->reading.wait(2 * 60 * 1000));
+
+            auto close = std::async(std::launch::async, [&]() {
+                process.Close();
+                return source->releasedAfterRead.load();
+            });
+            auto resumeOnExit = wil::scope_exit([&]() { source->resume.SetEvent(); });
+            const auto deadline = std::chrono::steady_clock::now() + 2min;
+            auto& implementation = *WSLCSDK::implementation::GetImplementation(process);
+            while (!WSLCSDK::implementation::ProcessExitWaitTestAccess::CloseInProgress(implementation) &&
+                   close.wait_for(1ms) != std::future_status::ready && std::chrono::steady_clock::now() < deadline)
+            {
+            }
+            VERIFY_IS_TRUE(WSLCSDK::implementation::ProcessExitWaitTestAccess::CloseInProgress(implementation));
+            VERIFY_ARE_EQUAL(close.wait_for(0s), std::future_status::timeout);
+            source->resume.SetEvent();
+            VERIFY_ARE_EQUAL(close.wait_for(2min), std::future_status::ready);
+            VERIFY_IS_TRUE(close.get());
+        }
     }
 
     WSLC_TEST_METHOD(ProcessIoEventsCloseFromCallbackFails)

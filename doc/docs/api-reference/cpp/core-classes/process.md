@@ -24,6 +24,7 @@
 - `GetInputStream()` requires `ProcessSettings::EnableStandardInput(true)`.
 - `OutputReceived` and `ErrorReceived` require `ProcessOutputMode::Event`.
 - `Exited` is raised by the exit callback in event mode, and by waiting on the process exit event in stream/discard mode.
+- In stream/discard mode, `Close()` cancels a pending exit notification. Once the waiter has captured the exit code, `Exited` handlers may run after `Close()` returns and may call `Close()` themselves.
 - For processes returned by `Container::CreateProcess()`, `Close()` waits for native IO callback rundown.
 - Processes returned by `Container::InitProcess()` share container-owned IO callbacks. Their `Close()` does not guarantee callback rundown; call the owning `Container::Close()` before releasing callback state.
 - Calling `Close()` from the process's own IO callback fails and leaves the process open. See [Shutdown and DLL lifetime](../index.md#shutdown-and-dll-lifetime).
