@@ -713,6 +713,16 @@ wsl::windows::common::SvcComm::MountResult wsl::windows::common::SvcComm::MountD
     return Result;
 }
 
+HRESULT wsl::windows::common::SvcComm::ResetMirroredNetworks(_Out_ ULONG& Removed) const
+{
+    Removed = 0;
+    auto maintenance = m_userSession.query<IWslNetworkMaintenance>();
+    security::ConfigureForCOMImpersonation(maintenance.get());
+    HRESULT result = E_UNEXPECTED;
+    RETURN_IF_FAILED(maintenance->ResetMirroredNetworks(&Removed, &result));
+    return result;
+}
+
 void wsl::windows::common::SvcComm::Shutdown(_In_ bool Force) const
 {
     THROW_IF_FAILED(m_userSession->Shutdown(Force));

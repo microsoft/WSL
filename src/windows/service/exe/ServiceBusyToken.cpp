@@ -48,7 +48,7 @@ void ServiceBusyToken::CreateEventIfNeeded()
     THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr));
 
     SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor.get(), FALSE};
-    auto flags = CREATE_EVENT_MANUAL_RESET | (s_count > 0 ? CREATE_EVENT_INITIAL_SET : 0);
+    auto flags = CREATE_EVENT_MANUAL_RESET | (s_activity.IsBusy() ? CREATE_EVENT_INITIAL_SET : 0);
     auto access = SYNCHRONIZE | READ_CONTROL | EVENT_MODIFY_STATE;
     wil::unique_event event;
     event.reset(CreateEventExW(&attributes, wsl::windows::common::install::c_serviceBusyEventName, flags, access));
@@ -67,7 +67,7 @@ void ServiceBusyToken::UpdateEventStateForCurrentCount()
 {
     CreateEventIfNeeded();
 
-    if (s_count > 0)
+    if (s_activity.IsBusy())
     {
         s_busyEvent.SetEvent();
     }
@@ -96,12 +96,13 @@ try
 CATCH_LOG()
 #endif
 
-ServiceBusyToken::ServiceBusyToken() noexcept
+ServiceBusyToken::ServiceBusyToken(ServiceActivity::Access access)
 {
+    auto lock = s_lock.lock_exclusive();
+    THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_BUSY), !s_activity.TryAcquire(access));
+
     try
     {
-        auto lock = s_lock.lock_exclusive();
-        ++s_count;
         UpdateEventStateForCurrentCount();
     }
     CATCH_LOG()
@@ -112,7 +113,7 @@ ServiceBusyToken::~ServiceBusyToken()
     try
     {
         auto lock = s_lock.lock_exclusive();
-        --s_count;
+        s_activity.Release();
         UpdateEventStateForCurrentCount();
     }
     CATCH_LOG()

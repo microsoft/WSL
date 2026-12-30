@@ -37,6 +37,7 @@ set(SOURCES
     LxssMessagePort.cpp
     LxssSecurity.cpp
     LxssServerPort.cpp
+    MirroredNetworkRepair.cpp
     MountSpecParsing.cpp
     NatNetworking.cpp
     notifications.cpp
@@ -145,6 +146,7 @@ set(HEADERS
     LxssPort.h
     LxssSecurity.h
     LxssServerPort.h
+    MirroredNetworkRepair.h
     MountSpecParsing.h
     NatNetworking.h
     notifications.h

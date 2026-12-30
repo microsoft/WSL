@@ -15,10 +15,13 @@ Abstract:
 #include "precomp.h"
 #include "computenetwork.h"
 #include "Common.h"
+#include "InstallGuard.h"
 #include "LxssHttpProxy.h"
 #include "wslpolicies.h"
 #include "hns_schema.h"
+#include "MirroredNetworkRepair.h"
 #include "NatNetworking.h"
+#include "ServiceBusyToken.h"
 #include "WslCoreNetworkEndpointSettings.h"
 #include "WslCoreNetworkingSupport.h"
 #include "WslCoreTcpIpStateTracking.h"
@@ -26,7 +29,9 @@ Abstract:
 #include "SocketChannel.h"
 #include "message.h"
 
+#include <map>
 #include <mstcpip.h>
+#include <stdexcept>
 #include <winhttp.h>
 #include <winsock2.h>
 #include <netlistmgr.h>
@@ -87,6 +92,28 @@ static const std::wstring c_dnsTunnelingDefaultIp = L"10.255.255.254";
 static constexpr bool ManualConnectivityValidation = false;
 
 namespace {
+
+wil::com_ptr<IWslNetworkMaintenance> OpenNetworkMaintenance()
+{
+    auto session = wil::CoCreateInstance<LxssUserSession, ILxssUserSession>(CLSCTX_LOCAL_SERVER);
+    auto maintenance = session.query<IWslNetworkMaintenance>();
+    wsl::windows::common::security::ConfigureForCOMImpersonation(maintenance.get());
+    return maintenance;
+}
+
+auto GetNetworkInventory()
+{
+    using wsl::windows::common::helpers::GuidLess;
+    std::map<GUID, std::vector<GUID>, GuidLess> inventory;
+    for (const auto& id : wsl::core::networking::EnumerateNetworks())
+    {
+        auto endpoints = wsl::core::networking::EnumerateEndpointsByNetworkId(id);
+        std::ranges::sort(endpoints, GuidLess{});
+        inventory.emplace(id, std::move(endpoints));
+    }
+
+    return inventory;
+}
 
 bool DefaultSwitchExists()
 {
@@ -289,6 +316,174 @@ class NetworkTests
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"ln -f -s /init /gns"), (DWORD)0);
 
         return true;
+    }
+
+    WSL2_TEST_METHOD(MirroredRepairRejectsUnelevatedCaller)
+    {
+        WslKeepAlive workload(nullptr, LXSS_DISTRO_NAME_TEST_L);
+        VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
+        const auto maintenance = OpenNetworkMaintenance();
+        const auto token = GetNonElevatedToken(TokenImpersonation);
+        VERIFY_IS_FALSE(wsl::windows::common::security::IsTokenElevated(token.get()));
+
+        ULONG removed = 1;
+        HRESULT operationResult = E_UNEXPECTED;
+        const auto impersonate = wil::impersonate_token(token.get());
+        VERIFY_ARE_EQUAL(E_ACCESSDENIED, maintenance->ResetMirroredNetworks(&removed, &operationResult));
+        VERIFY_ARE_EQUAL(0UL, removed);
+    }
+
+    TEST_METHOD(MirroredRepairTargetSelection)
+    {
+        using wsl::shared::hns::NetworkFlags;
+        using wsl::windows::common::networkrepair::IsRepairTarget;
+
+        wsl::shared::hns::HNSNetwork network{};
+        network.Name = L"FSE Switch (Ethernet)";
+        network.Type = L"Mirrored";
+        network.Flags = NetworkFlags::EnableFlowSteering | NetworkFlags::EnableNonPersistent;
+        VERIFY_IS_FALSE(IsRepairTarget(network));
+        network.InterfaceConstraint.InterfaceGuid.Data1 = 1;
+        VERIFY_IS_TRUE(IsRepairTarget(network));
+        network.Flags |= NetworkFlags::EnableFirewall;
+        VERIFY_IS_TRUE(IsRepairTarget(network));
+
+        network.Type = L"ICS";
+        VERIFY_IS_FALSE(IsRepairTarget(network));
+        network.Type = L"NAT";
+        VERIFY_IS_FALSE(IsRepairTarget(network));
+        network.Type = L"Mirrored";
+        network.Name = L"Custom network";
+        VERIFY_IS_FALSE(IsRepairTarget(network));
+        network.Name = L"FSE Switch (Ethernet)";
+        network.Flags |= NetworkFlags::EnablePersistent;
+        VERIFY_IS_FALSE(IsRepairTarget(network));
+        network.Flags = NetworkFlags::EnableNonPersistent;
+        VERIFY_IS_FALSE(IsRepairTarget(network));
+    }
+
+    TEST_METHOD(MirroredRepairPreflight)
+    {
+        using wsl::windows::common::networkrepair::RemoveIdleNetworks;
+        using wsl::windows::service::ServiceActivity;
+        using Access = ServiceActivity::Access;
+
+        struct TestHost
+        {
+            std::vector<int> Targets{1, 2};
+            std::vector<int> Removed;
+            bool Active = false;
+            int BusyId = 0;
+            bool StartAfterFirstRemoval = false;
+            int FailRemovalId = 0;
+            bool FailRecheck = false;
+            ServiceActivity* Activity = nullptr;
+            bool AdmittedDuringRemoval = false;
+
+            std::vector<int> GetTargets() const
+            {
+                return Targets;
+            }
+
+            bool HasComputeSystems() const
+            {
+                return Active;
+            }
+
+            bool IsIdleTarget(int id) const
+            {
+                if (FailRecheck && !Removed.empty())
+                {
+                    throw std::runtime_error("Idle check failed");
+                }
+
+                return id != BusyId;
+            }
+
+            void Remove(int id)
+            {
+                if (Activity)
+                {
+                    AdmittedDuringRemoval |= Activity->TryAcquire(Access::Shared);
+                }
+
+                if (id == FailRemovalId)
+                {
+                    throw std::logic_error("Removal failed");
+                }
+
+                Removed.push_back(id);
+                Active = StartAfterFirstRemoval;
+            }
+        };
+
+        ULONG removed{};
+        TestHost host;
+        host.Active = true;
+        VERIFY_IS_FALSE(RemoveIdleNetworks(host, removed));
+        host.Active = false;
+        host.BusyId = 2;
+        VERIFY_IS_FALSE(RemoveIdleNetworks(host, removed));
+        VERIFY_IS_TRUE(host.Removed.empty() && removed == 0);
+
+        host.BusyId = 0;
+        host.StartAfterFirstRemoval = true;
+        VERIFY_IS_FALSE(RemoveIdleNetworks(host, removed));
+        VERIFY_IS_TRUE(host.Removed == std::vector<int>{1} && removed == 1);
+
+        TestHost failure;
+        failure.FailRemovalId = 1;
+        VERIFY_THROWS(RemoveIdleNetworks(failure, removed), std::logic_error);
+        VERIFY_IS_TRUE(removed == 0);
+
+        failure.Targets = {1, 2, 3};
+        failure.FailRemovalId = 3;
+        VERIFY_THROWS(RemoveIdleNetworks(failure, removed), std::logic_error);
+        VERIFY_IS_TRUE(removed == 2);
+
+        TestHost recheck;
+        recheck.FailRecheck = true;
+        VERIFY_THROWS(RemoveIdleNetworks(recheck, removed), std::runtime_error);
+        VERIFY_IS_TRUE(recheck.Removed == std::vector<int>{1} && removed == 1);
+
+        ServiceActivity activity;
+        VERIFY_IS_TRUE(activity.TryAcquire(Access::Exclusive));
+        TestHost idle;
+        idle.Activity = &activity;
+        VERIFY_IS_TRUE(RemoveIdleNetworks(idle, removed));
+        VERIFY_IS_TRUE(idle.Removed == idle.Targets && removed == 2);
+        VERIFY_IS_FALSE(idle.AdmittedDuringRemoval);
+        activity.Release();
+        VERIFY_IS_TRUE(activity.TryAcquire(Access::Shared));
+        activity.Release();
+
+        idle.Targets.clear();
+        VERIFY_IS_TRUE(RemoveIdleNetworks(idle, removed));
+        VERIFY_IS_TRUE(removed == 0);
+    }
+
+    TEST_METHOD(MirroredRepairAdmission)
+    {
+        using wsl::windows::service::ServiceActivity;
+        using Access = ServiceActivity::Access;
+
+        ServiceActivity activity;
+        VERIFY_IS_TRUE(activity.TryAcquire(Access::Shared));
+        VERIFY_IS_TRUE(activity.TryAcquire(Access::Shared));
+        VERIFY_IS_FALSE(activity.TryAcquire(Access::Exclusive));
+        activity.Release();
+        VERIFY_IS_FALSE(activity.TryAcquire(Access::Exclusive));
+        activity.Release();
+        VERIFY_IS_FALSE(activity.IsBusy());
+
+        VERIFY_IS_TRUE(activity.TryAcquire(Access::Exclusive));
+        VERIFY_IS_TRUE(activity.IsBusy());
+        VERIFY_IS_FALSE(activity.TryAcquire(Access::Shared));
+        VERIFY_IS_FALSE(activity.TryAcquire(Access::Exclusive));
+        activity.Release();
+        VERIFY_IS_FALSE(activity.IsBusy());
+        VERIFY_IS_TRUE(activity.TryAcquire(Access::Shared));
+        activity.Release();
     }
 
     TEST_METHOD(DefaultRouteClassification)
@@ -4630,6 +4825,31 @@ class MirroredTests
         VERIFY_NO_THROW(LxsstuUninitialize(false));
 
         return true;
+    }
+
+    WSL2_TEST_METHOD(MirroredRepairRejectsActiveWsl2)
+    {
+        MIRRORED_NETWORKING_TEST_ONLY();
+        m_config->Update(LxssGenerateTestConfig({.networkingMode = wsl::core::NetworkingMode::Mirrored}));
+        WslKeepAlive workload(nullptr, LXSS_DISTRO_NAME_TEST_L);
+        WaitForMirroredStateInLinux();
+        VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
+
+        const auto maintenance = OpenNetworkMaintenance();
+        const auto before = GetNetworkInventory();
+        VERIFY_IS_TRUE(std::ranges::any_of(before, [](const auto& entry) {
+            const auto& [id, endpoints] = entry;
+            const auto network = wsl::core::networking::OpenNetwork(id);
+            const auto properties = wsl::core::networking::QueryNetworkProperties(network.get());
+            return !endpoints.empty() && wsl::windows::common::networkrepair::IsRepairTarget(properties.first);
+        }));
+
+        ULONG removed = 1;
+        HRESULT operationResult = E_UNEXPECTED;
+        VERIFY_ARE_EQUAL(HRESULT_FROM_WIN32(ERROR_BUSY), maintenance->ResetMirroredNetworks(&removed, &operationResult));
+        VERIFY_ARE_EQUAL(0UL, removed);
+        VERIFY_IS_TRUE(before == GetNetworkInventory());
+        VERIFY_IS_TRUE(wsl::windows::common::install::IsServiceBusy());
     }
 
     WSL2_TEST_METHOD(DnsTunneling)

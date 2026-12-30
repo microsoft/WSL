@@ -107,6 +107,8 @@ public:
 
     void Shutdown(_In_ bool Force) const;
 
+    HRESULT ResetMirroredNetworks(_Out_ ULONG& Removed) const;
+
     void TerminateInstance(_In_opt_ LPCGUID DistroGuid = nullptr) const;
 
     void UnregisterDistribution(_In_ LPCGUID DistroGuid) const;

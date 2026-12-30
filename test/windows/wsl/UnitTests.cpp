@@ -1937,6 +1937,24 @@ class UnitTests
         VerifyOutput(L"--help \t ", ExpectedUsageMessage(), -1);
     }
 
+    TEST_METHOD(RepairNetworkInvalidUsage)
+    {
+        VerifyInvalidUsage(L"--repair-network --force");
+        VerifyInvalidUsage(L"--repair-network --allow-disruption");
+        VerifyInvalidUsage(L"--repair-network --apply extra");
+        VerifyInvalidUsage(L"--repair-network --apply --apply");
+        VerifyInvalidUsage(L"--repair-network --apply --allow-disruption extra");
+        VerifyInvalidUsage(L"--repair-network --apply --allow-disruption --allow-disruption");
+    }
+
+    TEST_METHOD(RepairNetworkRequiresDisruptionAcknowledgement)
+    {
+        ValidateErrorMessage(
+            L"--repair-network --apply",
+            L"Resetting host networks can disconnect other workloads. Stop them first, then add --allow-disruption to confirm.",
+            L"Wsl/ERROR_CANCELLED");
+    }
+
     TEST_METHOD(ManageInvalidUsage)
     {
         VerifyInvalidUsage(L"--manage " LXSS_DISTRO_NAME_TEST_L L" --compact --resize 10GB");
@@ -2072,6 +2090,12 @@ Arguments for managing Windows Subsystem for Linux:
 
             --partition <Index>
                 Index of the partition to mount, if not specified defaults to the whole disk.
+
+    --repair-network [--apply --allow-disruption]
+        Previews a host-wide reset of temporary mirrored networks. Requires administrator privileges.
+        To reset, quit Docker Desktop, stop other workloads and run wsl.exe --shutdown first.
+        With both options, removes matching networks for recreation at the next mirrored startup.
+        Other programs connecting during the reset may lose network access.
 
     --set-default-version <Version>
         Changes the default install version for new distributions.

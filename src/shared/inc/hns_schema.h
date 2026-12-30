@@ -417,6 +417,7 @@ struct HNSNetwork
 {
     std::wstring ID;
     std::wstring Name;
+    std::wstring Type;
     std::wstring SourceMac;
     std::wstring DNSSuffix;
     std::wstring DNSServerList;
@@ -425,7 +426,8 @@ struct HNSNetwork
     NetworkFlags Flags{};
     InterfaceConstraint InterfaceConstraint{};
 
-    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(HNSNetwork, ID, Name, SourceMac, DNSSuffix, DNSServerList, DNSDomain, Subnets, Flags, InterfaceConstraint);
+    NLOHMANN_DEFINE_TYPE_INTRUSIVE_WITH_DEFAULT(
+        HNSNetwork, ID, Name, Type, SourceMac, DNSSuffix, DNSServerList, DNSDomain, Subnets, Flags, InterfaceConstraint);
 };
 
 enum class NetworkMode

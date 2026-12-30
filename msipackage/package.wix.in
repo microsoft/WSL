@@ -165,6 +165,13 @@
                     </RegistryKey>
                 </RegistryKey>
 
+                <RegistryKey Root="HKCR" Key="Interface\{7FDFF4AE-5CED-4D1D-A3BC-B335E2CBD6CB}">
+                    <RegistryValue Value="IWslNetworkMaintenance" Type="string" />
+                    <RegistryKey Key="ProxyStubClsid32">
+                        <RegistryValue Value="{4EA0C6DD-E9FF-48E7-994E-13A31D10DC60}" Type="string" />
+                    </RegistryKey>
+                </RegistryKey>
+
                 <!-- WSLServiceProxyStub. -->
                 <RegistryKey Root="HKCR" Key="CLSID\{4EA0C6DD-E9FF-48E7-994E-13A31D10DC60}">
                     <RegistryValue Value="PSFactoryBuffer" Type="string" />

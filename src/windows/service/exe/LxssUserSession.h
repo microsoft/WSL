@@ -66,7 +66,12 @@ enum class ShutdownBehavior
 /// </summary>
 
 class DECLSPEC_UUID("a9b7a1b9-0671-405c-95f1-e0612cb4ce7e") LxssUserSession
-    : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, ILxssUserSession, IWslSupport, IFastRundown>
+    : public Microsoft::WRL::RuntimeClass<
+          Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+          ILxssUserSession,
+          IWslSupport,
+          IFastRundown,
+          IWslNetworkMaintenance>
 {
 public:
     LxssUserSession(_In_ const std::weak_ptr<LxssUserSessionImpl>& Session);
@@ -195,6 +200,19 @@ public:
     /// </summary>
     IFACEMETHOD(CompactDistribution)(_In_ LPCGUID DistroGuid, _Out_ LXSS_ERROR_INFO* Error) override;
 
+    IFACEMETHOD(ResetMirroredNetworks)(_Out_ ULONG* Removed, _Out_ HRESULT* OperationResult) override;
+
+#ifndef WSL_OFFICIAL_BUILD
+    IFACEMETHOD(ResetMirroredNetworksForTest)
+    (_In_ HANDLE Enumerating,
+     _In_ HANDLE ContinueEnumeration,
+     _In_ HANDLE Removing,
+     _In_ HANDLE ContinueRemoval,
+     _In_ BOOL FailRemoval,
+     _Out_ ULONG* Removed,
+     _Out_ HRESULT* OperationResult) override;
+#endif
+
     /// <summary>
     /// Sets the default distribution.
     /// </summary>
@@ -307,6 +325,9 @@ public:
     HRESULT CreateInstance(_In_ LPCWSTR DistributionName, _In_ ULONG Flags) override;
 
 private:
+    template <typename Operation>
+    HRESULT RunNetworkMaintenance(_Out_ ULONG* Removed, _Out_ HRESULT* OperationResult, const Operation& Reset);
+
     std::weak_ptr<LxssUserSessionImpl> m_session;
 };
 
