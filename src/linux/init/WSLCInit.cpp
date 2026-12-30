@@ -489,6 +489,8 @@ void HandleMessageImpl(
     try
     {
         socket = UtilConnectUnix(path);
+        THROW_LAST_ERROR_IF(!socket);
+
         result = 0;
     }
     catch (...)
@@ -496,12 +498,11 @@ void HandleMessageImpl(
         result = wil::ResultFromCaughtException();
     }
 
+    sendResult.reset();
     if (result != 0)
     {
         return;
     }
-
-    sendResult.reset();
 
     // Relay data between the two sockets.
     pollfd pollDescriptors[2];

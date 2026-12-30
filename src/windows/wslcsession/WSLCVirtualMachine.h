@@ -204,7 +204,7 @@ public:
     // HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE) if it is larger than MaxSize.
     std::string ReadGuestFile(_In_ const std::string& Path, _In_ size_t MaxSize);
 
-    wil::unique_socket ConnectUnixSocket(_In_ const char* Path);
+    static wil::unique_socket ConnectUnixSocket(wsl::shared::SocketChannel& Channel, _In_ const char* Path);
     std::tuple<int32_t, int32_t, wsl::shared::SocketChannel> Fork(enum WSLC_FORK::ForkType Type);
 
     // Returns an event that is signaled when the VM is being terminated.
