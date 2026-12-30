@@ -443,9 +443,31 @@ void wsl::core::networking::WslMirroredNetworkManager::ProcessDNSChange()
     }
     else
     {
-        m_dnsInfo = wsl::core::networking::HostDnsInfo::GetDnsSettings(
-            wsl::core::networking::DnsSettingsFlags::IncludeVpn | wsl::core::networking::DnsSettingsFlags::IncludeIpv6Servers |
-            wsl::core::networking::DnsSettingsFlags::IncludeAllSuffixes);
+        std::map<NET_IFINDEX, GUID> interfaceGuidsByHostIndex;
+        for (const auto& endpoint : m_networkEndpoints)
+        {
+            if (endpoint.Network->IsConnected && m_hostConnectedInterfaces.contains(endpoint.InterfaceGuid))
+            {
+                interfaceGuidsByHostIndex.emplace(endpoint.Network->InterfaceIndex, endpoint.InterfaceGuid);
+            }
+        }
+
+        auto dnsInfo = HostDnsInfo::GetDnsSettings(
+            DnsSettingsFlags::IncludeVpn | DnsSettingsFlags::IncludeIpv6Servers | DnsSettingsFlags::IncludeAllSuffixes |
+                DnsSettingsFlags::AppendIpv6LinkLocalScopeId,
+            [&](NET_IFINDEX ifIndex) { return ifIndex != NET_IFINDEX_UNSPECIFIED && interfaceGuidsByHostIndex.contains(ifIndex); });
+
+        // Replace the Windows scope index with the mirrored adapter GUID so Linux can look up its own interface index.
+        for (auto& server : dnsInfo.Servers)
+        {
+            if (const auto zone = server.find('%'); zone != std::string::npos)
+            {
+                const auto ifIndex = std::stoul(server.substr(zone + 1));
+                server.replace(zone + 1, std::string::npos, wsl::shared::string::GuidToString<char>(interfaceGuidsByHostIndex.at(ifIndex)));
+            }
+        }
+
+        m_dnsInfo = std::move(dnsInfo);
     }
 
     if (initialDnsInfo != m_dnsInfo)
@@ -1481,7 +1503,7 @@ _Check_return_ bool wsl::core::networking::WslMirroredNetworkManager::SyncIpStat
     }
 
     // Fifth: update Linux with updated DNS information
-    if (m_dnsInfo != m_trackedDnsInfo)
+    if (m_dnsInfo != m_trackedDnsInfo || m_dnsRefreshPending)
     {
         if (FAILED(SendDnsRequestToGns(endpoint, m_dnsInfo, hns::ModifyRequestType::Update)))
         {
@@ -1490,6 +1512,7 @@ _Check_return_ bool wsl::core::networking::WslMirroredNetworkManager::SyncIpStat
         else
         {
             m_trackedDnsInfo = m_dnsInfo;
+            m_dnsRefreshPending = false;
         }
     }
 
@@ -2039,10 +2062,18 @@ void wsl::core::networking::WslMirroredNetworkManager::AddEndpointImpl(EndpointT
         endpointTrackingObject.m_networkEndpoint.StateTracking.emplace(m_vmConfig.FirewallConfig.VmCreatorId);
         endpointTrackingObject.m_networkEndpoint.StateTracking->SeedInitialState(*endpointTrackingObject.m_networkEndpoint.Network);
 
+        const auto dnsScope = '%' + wsl::shared::string::GuidToString<char>(endpointTrackingObject.m_networkEndpoint.InterfaceGuid);
         m_networkEndpoints.emplace_back(std::move(endpointTrackingObject.m_networkEndpoint));
 
         // successfully tracked the added endpoint - release the scope guards
         removeEndpointOnError.release();
+
+        // A recreated mirrored endpoint can reuse its interface GUID but get a different Linux interface index.
+        // Refresh DNS settings scoped to that GUID so /etc/resolv.conf uses the current index.
+        if (std::ranges::any_of(m_trackedDnsInfo.Servers, [&](const auto& server) { return server.ends_with(dnsScope); }))
+        {
+            m_dnsRefreshPending = true;
+        }
 
         // after added, we must determine what is the preferred interface to indicate to bond to connect
         UpdateAllEndpointsImpl(UpdateEndpointFlag::Default, "AddEndpoint");
