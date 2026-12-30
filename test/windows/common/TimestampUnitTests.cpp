@@ -87,6 +87,17 @@ class WSLCCLIRelativeTimeUnitTests
         VERIFY_IS_LESS_THAN(limit.second, 1000000000LL);
     }
 
+    TEST_METHOD(TryParseDuration_RejectsInt64OverflowBoundary)
+    {
+        VERIFY_IS_FALSE(TryParseDuration("9223372036854775808ns").has_value());
+        VERIFY_IS_FALSE(TryParseDuration("9223372036.854775808s").has_value());
+        VERIFY_THROWS(ParseTimestamp("9223372036854775808ns"), std::exception);
+
+        const auto minDuration = TryParseDuration("-9223372036854775808ns");
+        VERIFY_IS_TRUE(minDuration.has_value());
+        VERIFY_ARE_EQUAL(std::numeric_limits<std::int64_t>::min(), minDuration->count());
+    }
+
     TEST_METHOD(RelativeTime_ZeroTimestamp_ReturnsEmpty)
     {
         VERIFY_ARE_EQUAL(std::wstring{}, FormatRelativeTime(0));

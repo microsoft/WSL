@@ -159,7 +159,7 @@ class WSLCCLIResourceLimitsParserUnitTests
     TEST_METHOD(Duration_Invalid)
     {
         const std::vector<std::wstring> invalid = {
-            L"", L"-1", L"s", L"abc", L"30", L"30sec", L"30x", L"-30s", L"30 s", L"s", L"1.2.3s", L"9223372036854775808s"};
+            L"", L"-1", L"s", L"abc", L"30", L"30sec", L"30x", L"-30s", L"30 s", L"s", L"1.2.3s", L"9223372036854775808s", L"9223372036854775808ns", L"9223372036.854775808s"};
 
         for (const auto& input : invalid)
         {
