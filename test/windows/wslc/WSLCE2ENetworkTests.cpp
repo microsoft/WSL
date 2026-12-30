@@ -47,6 +47,37 @@ class WSLCE2ENetworkTests
         return true;
     }
 
+    WSLC_TEST_METHOD(WSLCE2E_Network_DefaultBridgeMtuMatchesGuest)
+    {
+        // A new session exercises the ordering of the GNS MTU notification and dockerd startup.
+        RunWslc(L"system session terminate").Verify({.ExitCode = 0});
+
+        const auto guestMtu = RunWslc(L"system session run cat /sys/class/net/eth0/mtu");
+        guestMtu.Verify({.Stderr = L"", .ExitCode = 0});
+
+        const auto container =
+            RunWslc(std::format(L"container run -d --name {} {} sleep infinity", WslcContainerName, DebianImage.NameAndTag()));
+        container.Verify({.Stderr = L"", .ExitCode = 0});
+        auto cleanup = wil::scope_exit([&]() { EnsureContainerDoesNotExist(WslcContainerName); });
+
+        const auto bridgeMtu = RunWslc(L"system session run cat /sys/class/net/docker0/mtu");
+        bridgeMtu.Verify({.Stderr = L"", .ExitCode = 0});
+
+        const auto containerMtu = RunWslc(std::format(L"container exec {} cat /sys/class/net/eth0/mtu", WslcContainerName));
+        containerMtu.Verify({.Stderr = L"", .ExitCode = 0});
+
+        const auto daemonConfig = RunWslc(L"system session run cat /etc/docker/daemon.json");
+        daemonConfig.Verify({.Stderr = L"", .ExitCode = 0});
+
+        const auto mtu = static_cast<unsigned int>(std::stoul(guestMtu.Stdout.value()));
+        VERIFY_ARE_EQUAL(mtu, static_cast<unsigned int>(std::stoul(bridgeMtu.Stdout.value())));
+        VERIFY_ARE_EQUAL(mtu, static_cast<unsigned int>(std::stoul(containerMtu.Stdout.value())));
+
+        const auto config = nlohmann::json::parse(string::WideToMultiByte(daemonConfig.Stdout.value()));
+        VERIFY_ARE_EQUAL(mtu, config.at("mtu").get<unsigned int>());
+        VERIFY_IS_TRUE(config.at("features").at("cdi").get<bool>());
+    }
+
     WSLC_TEST_METHOD(WSLCE2E_Network_HelpCommand)
     {
         auto result = RunWslc(L"network --help");

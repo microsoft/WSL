@@ -459,7 +459,7 @@ void WSLCVirtualMachine::ConfigureNetworking()
 
     // Because the file descriptor numbers aren't known in advance, the command line needs to be generated after the
     // file descriptors are allocated.
-    std::vector<const char*> cmd{"/gns", LX_INIT_GNS_SOCKET_ARG};
+    std::vector<const char*> cmd{"/gns", LX_INIT_GNS_WSLC_ARG, LX_INIT_GNS_SOCKET_ARG};
     std::string gnsSocketFdArg;
     std::string dnsSocketFdArg;
     int gnsChannelFd = -1;
