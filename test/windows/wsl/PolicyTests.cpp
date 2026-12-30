@@ -586,10 +586,8 @@ class PolicyTest
         }
 
         const auto contextDir = std::filesystem::temp_directory_path() / folder;
-        std::error_code ec;
-        std::filesystem::remove_all(contextDir, ec);
+        TemporaryFolder context(contextDir);
         std::filesystem::create_directories(contextDir);
-        auto cleanup = wil::scope_exit([&] { std::filesystem::remove_all(contextDir, ec); });
         {
             std::ofstream df(contextDir / L"Dockerfile");
             VERIFY_IS_TRUE(df.is_open());

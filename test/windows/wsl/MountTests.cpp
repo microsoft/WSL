@@ -103,6 +103,8 @@ class MountTests
 {
     std::wstring DiskDevice;
     std::wstring VhdDevice;
+    std::optional<TemporaryFile> m_mountDisk;
+    std::optional<TemporaryFile> m_mountVhd;
     wil::unique_tokeninfo_ptr<TOKEN_USER> User = wil::get_token_information<TOKEN_USER>();
     std::unique_ptr<wsl::windows::common::security::privilege_context> PrivilegeState;
     DWORD DiskNumber = 0;
@@ -136,7 +138,7 @@ class MountTests
         PrivilegeState = wsl::windows::common::security::AcquirePrivilege(SE_DEBUG_NAME);
 
         // Create a 20MB vhd for testing mounting passthrough disks
-        DeleteFileW(TEST_MOUNT_DISK);
+        m_mountDisk.emplace(TEST_MOUNT_DISK);
 
         try
         {
@@ -155,7 +157,7 @@ class MountTests
         LogInfo("Mounted the passthrough test vhd as %ls", DiskDevice.c_str());
 
         // Create a 20MB vhd for testing mount --vhd
-        DeleteFileW(TEST_MOUNT_VHD);
+        m_mountVhd.emplace(TEST_MOUNT_VHD);
 
         LxsstuLaunchPowershellAndCaptureOutput(std::format(L"New-Vhd -Path " TEST_MOUNT_VHD " -SizeBytes {}", c_testDiskSize));
 
@@ -181,8 +183,8 @@ class MountTests
             }
             CATCH_LOG()
 
-            DeleteFileW(TEST_MOUNT_DISK);
-            DeleteFileW(TEST_MOUNT_VHD);
+            m_mountDisk.reset();
+            m_mountVhd.reset();
         }
 
         VERIFY_NO_THROW(LxsstuUninitialize(false));
@@ -509,14 +511,12 @@ class MountTests
         SKIP_UNSUPPORTED_ARM64_MOUNT_TEST();
 
         const auto symlink = std::filesystem::absolute(L"TestVhdSymlink.vhd");
-        DeleteFileW(symlink.c_str());
+        TemporaryFile link(symlink);
 
         const auto absoluteTarget = std::filesystem::absolute(TEST_MOUNT_VHD);
 
         // Create a file symbolic link pointing at the real VHD.
         VERIFY_IS_TRUE(CreateSymbolicLinkW(symlink.c_str(), absoluteTarget.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE));
-
-        auto cleanup = wil::scope_exit([&]() { DeleteFileW(symlink.c_str()); });
 
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--mount " + symlink.wstring() + L" --vhd --bare"), (DWORD)0);
 
@@ -534,13 +534,11 @@ class MountTests
         SKIP_UNSUPPORTED_ARM64_MOUNT_TEST();
 
         const auto symlink = std::filesystem::absolute(L"TestVhdSymlinkRestore.vhd");
-        DeleteFileW(symlink.c_str());
+        TemporaryFile link(symlink);
 
         const auto absoluteTarget = std::filesystem::absolute(TEST_MOUNT_VHD);
 
         VERIFY_IS_TRUE(CreateSymbolicLinkW(symlink.c_str(), absoluteTarget.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE));
-
-        auto cleanup = wil::scope_exit([&]() { DeleteFileW(symlink.c_str()); });
 
         WslKeepAlive keepAlive;
 
@@ -1015,16 +1013,10 @@ class MountTests
     WSL2_TEST_METHOD(VhdWithSpaces)
     {
         SKIP_UNSUPPORTED_ARM64_MOUNT_TEST();
+        TemporaryFile vhd(L"vhd with spaces.vhdx");
         LxsstuLaunchPowershellAndCaptureOutput(std::format(L"New-Vhd -Path 'vhd with spaces.vhdx' -SizeBytes {}", c_testDiskSize));
 
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() {
-            WslShutdown();
-
-            if (!DeleteFile(L"vhd with spaces.vhdx"))
-            {
-                LogInfo("Failed to delete vhd, %i", GetLastError());
-            };
-        });
+        auto shutdown = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, []() { WslShutdown(); });
 
         WslKeepAlive keepAlive;
 

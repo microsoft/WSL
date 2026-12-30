@@ -17,6 +17,7 @@ Abstract:
 #include <WexTestClass.h>
 #include <LogController.h>
 #include <future>
+#include <list>
 #include <vector>
 #include <string>
 #include <thread>
@@ -202,6 +203,50 @@ public:
 
 private:
     std::optional<std::wstring> m_originalContent;
+};
+
+class TemporaryFile
+{
+public:
+    explicit TemporaryFile(const std::filesystem::path& Path);
+    ~TemporaryFile();
+
+    NON_COPYABLE(TemporaryFile);
+    NON_MOVABLE(TemporaryFile);
+
+private:
+    std::filesystem::path m_path;
+};
+
+class TemporaryFolder
+{
+public:
+    explicit TemporaryFolder(const std::filesystem::path& Path);
+    ~TemporaryFolder();
+
+    NON_COPYABLE(TemporaryFolder);
+    NON_MOVABLE(TemporaryFolder);
+
+private:
+    std::filesystem::path m_path;
+};
+
+class TemporaryDistro
+{
+public:
+    explicit TemporaryDistro(std::wstring Name, std::initializer_list<std::filesystem::path> Folders = {});
+    ~TemporaryDistro();
+
+    NON_COPYABLE(TemporaryDistro);
+    NON_MOVABLE(TemporaryDistro);
+
+    void Unregister() const;
+
+private:
+    void UnregisterIfPresent() const;
+
+    std::wstring m_name;
+    std::list<TemporaryFolder> m_folders;
 };
 
 //

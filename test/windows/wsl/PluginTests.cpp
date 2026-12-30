@@ -176,11 +176,9 @@ class PluginTests
     WSL2_TEST_METHOD(MountFolderAccess)
     {
         const auto testFolder = std::filesystem::current_path() / "deny-write";
-        std::filesystem::remove_all(testFolder);
+        TemporaryFolder folder(testFolder);
         VERIFY_IS_TRUE(std::filesystem::create_directory(testFolder));
         VERIFY_IS_TRUE(std::filesystem::create_directory(testFolder / "allowed"));
-
-        auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() { std::filesystem::remove_all(testFolder); });
 
         const auto user = wil::get_token_information<TOKEN_USER>();
         EXPLICIT_ACCESSW access{};
@@ -558,10 +556,13 @@ class PluginTests
 
     WSL2_TEST_METHOD(RegisterSuccess)
     {
-        ConfigurePlugin(PluginTestType::Success);
+        {
+            TemporaryDistro distro(L"plugin-test-distro");
+            ConfigurePlugin(PluginTestType::Success);
 
-        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--import plugin-test-distro . \"" + g_testDistroPath + L"\" --version 2"), 0L);
-        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--unregister plugin-test-distro"), 0L);
+            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--import plugin-test-distro . \"" + g_testDistroPath + L"\" --version 2"), 0L);
+            distro.Unregister();
+        }
 
         constexpr auto ExpectedOutput =
             LR"(Plugin loaded. TestMode=1
@@ -577,14 +578,19 @@ class PluginTests
 
     WSL2_TEST_METHOD(ImportInplaceSuccess)
     {
-        ConfigurePlugin(PluginTestType::Success);
+        {
+            TemporaryDistro distro(L"plugin-test-distro");
+            TemporaryFile vhd(L"plugin-test-distro.vhdx");
+            TemporaryDistro importedDistro(L"plugin-test-distro-vhd");
+            ConfigurePlugin(PluginTestType::Success);
 
-        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--import plugin-test-distro . \"" + g_testDistroPath + L"\" --version 2"), 0L);
-        WslShutdown();
-        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--export plugin-test-distro plugin-test-distro.vhdx --format vhd"), 0L);
-        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--unregister plugin-test-distro"), 0L);
-        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--import-in-place plugin-test-distro-vhd plugin-test-distro.vhdx"), 0L);
-        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--unregister plugin-test-distro-vhd"), 0L);
+            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--import plugin-test-distro . \"" + g_testDistroPath + L"\" --version 2"), 0L);
+            WslShutdown();
+            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--export plugin-test-distro plugin-test-distro.vhdx --format vhd"), 0L);
+            distro.Unregister();
+            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--import-in-place plugin-test-distro-vhd plugin-test-distro.vhdx"), 0L);
+            importedDistro.Unregister();
+        }
 
         constexpr auto ExpectedOutput =
             LR"(Plugin loaded. TestMode=1
@@ -606,10 +612,13 @@ class PluginTests
 
     WSL2_TEST_METHOD(RegisterUnregisterFail)
     {
-        ConfigurePlugin(PluginTestType::FailToRegisterUnregisterDistro);
+        {
+            TemporaryDistro distro(L"plugin-test-distro");
+            ConfigurePlugin(PluginTestType::FailToRegisterUnregisterDistro);
 
-        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--import plugin-test-distro . \"" + g_testDistroPath + L"\" --version 2"), 0L);
-        VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--unregister plugin-test-distro"), 0L);
+            VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"--import plugin-test-distro . \"" + g_testDistroPath + L"\" --version 2"), 0L);
+            distro.Unregister();
+        }
 
         constexpr auto ExpectedOutput =
             LR"(Plugin loaded. TestMode=15
@@ -947,13 +956,8 @@ class PluginTests
         // Idle termination only tears down storage-backed sessions (tmpfs state is unrecoverable), so
         // this restart lifecycle test needs a dedicated persistent storage directory.
         const auto storageDir = std::filesystem::current_path() / "test-storage-wslc-vm-restart";
-        std::error_code storageError;
-        std::filesystem::remove_all(storageDir, storageError);
+        TemporaryFolder storage(storageDir);
         std::filesystem::create_directories(storageDir);
-        auto storageCleanup = wil::scope_exit([&]() {
-            std::error_code ec;
-            std::filesystem::remove_all(storageDir, ec);
-        });
 
         {
             auto session = CreateWslcSession(L"plugin-wslc-vm-restart", WSLCNetworkingModeNone, storageDir.c_str());
@@ -1009,13 +1013,8 @@ class PluginTests
 
         // Idle termination only tears down storage-backed sessions (see WslcVmRestart).
         const auto storageDir = std::filesystem::current_path() / "test-storage-wslc-vm-stop-committed";
-        std::error_code storageError;
-        std::filesystem::remove_all(storageDir, storageError);
+        TemporaryFolder storage(storageDir);
         std::filesystem::create_directories(storageDir);
-        auto storageCleanup = wil::scope_exit([&]() {
-            std::error_code ec;
-            std::filesystem::remove_all(storageDir, ec);
-        });
 
         {
             auto session = CreateWslcSession(L"plugin-wslc-vm-stop-committed", WSLCNetworkingModeNone, storageDir.c_str());
@@ -1218,13 +1217,13 @@ class PluginTests
         StopWslService();
 
         const auto secondPlugin = std::filesystem::path(pluginDll).parent_path() / L"testplugin-isolation.dll";
+        TemporaryFile pluginFile(secondPlugin);
         std::filesystem::copy_file(pluginDll, secondPlugin, std::filesystem::copy_options::overwrite_existing);
         const auto key =
             CreateKey(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Lxss\\Plugins", KEY_SET_VALUE, nullptr, 0);
         auto cleanup = wil::scope_exit_log(WI_DIAGNOSTICS_INFO, [&]() {
             StopWslService();
             DeleteValue(key.get(), L"TestPlugin-Isolated");
-            std::filesystem::remove(secondPlugin);
         });
         WriteString(key.get(), nullptr, L"TestPlugin-Isolated", secondPlugin.c_str());
 
