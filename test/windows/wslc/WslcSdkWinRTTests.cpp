@@ -2289,6 +2289,52 @@ class WslcSdkWinRtTests
         container.Delete(WSLCSDK::DeleteContainerOption::Force);
     }
 
+    WSLC_TEST_METHOD(ProcessUser)
+    {
+        // Functional: the init process runs as the configured user.
+        {
+            auto procSettings = WSLCSDK::ProcessSettings();
+            procSettings.CommandLine(
+                winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"test \"$(id -un)\" = nobody"}));
+            procSettings.User(L"nobody");
+            VERIFY_ARE_EQUAL(procSettings.User(), L"nobody");
+
+            auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+            containerSettings.InitProcess(procSettings);
+
+            auto container = m_defaultSession.CreateContainer(containerSettings);
+            StartContainerAndWaitForInitProcessExit(container);
+            VERIFY_ARE_EQUAL(container.InitProcess().ExitCode(), 0);
+            container.Delete(WSLCSDK::DeleteContainerOption::Force);
+
+            // Negative: the settings can't change after they've been applied.
+            VERIFY_THROWS_HR(procSettings.User(L"root"), E_ILLEGAL_STATE_CHANGE);
+        }
+
+        // Functional: an exec'd process runs as its own uid:gid.
+        {
+            auto initProcSettings = WSLCSDK::ProcessSettings();
+            initProcSettings.CommandLine(winrt::single_threaded_vector<winrt::hstring>({L"/bin/sleep", L"99"}));
+
+            auto containerSettings = WSLCSDK::ContainerSettings(L"debian:latest");
+            containerSettings.InitProcess(initProcSettings);
+
+            auto container = m_defaultSession.CreateContainer(containerSettings);
+            container.Start();
+
+            auto cleanup = DELETE_CONTAINER_ON_SCOPE_EXIT(container);
+
+            auto execSettings = WSLCSDK::ProcessSettings();
+            execSettings.CommandLine(
+                winrt::single_threaded_vector<winrt::hstring>({L"/bin/sh", L"-c", L"test \"$(id -u):$(id -g)\" = 1234:5678"}));
+            execSettings.User(L"1234:5678");
+
+            auto execProcess = container.CreateProcess(execSettings);
+            StartProcessAndWaitForExit(execProcess);
+            VERIFY_ARE_EQUAL(execProcess.ExitCode(), 0);
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Service tests
     // -----------------------------------------------------------------------

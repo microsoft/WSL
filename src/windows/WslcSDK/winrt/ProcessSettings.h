@@ -36,6 +36,8 @@ struct ProcessSettings : ProcessSettingsT<ProcessSettings>
 
     hstring WorkingDirectory();
     void WorkingDirectory(hstring const& value);
+    hstring User();
+    void User(hstring const& value);
     winrt::Windows::Foundation::Collections::IVector<hstring> CommandLine();
     void CommandLine(winrt::Windows::Foundation::Collections::IVector<hstring> const& value);
     winrt::Windows::Foundation::Collections::IMap<hstring, hstring> EnvironmentVariables();
@@ -49,6 +51,7 @@ struct ProcessSettings : ProcessSettingsT<ProcessSettings>
 
 private:
     std::string m_workingDirectory;
+    std::string m_user;
     winrt::Windows::Foundation::Collections::IVector<hstring> m_commandLine{winrt::single_threaded_vector<hstring>()};
     winrt::Windows::Foundation::Collections::IMap<hstring, hstring> m_environmentVariables{winrt::single_threaded_map<hstring, hstring>()};
     winrt::Microsoft::WSL::Containers::ProcessOutputMode m_outputMode{winrt::Microsoft::WSL::Containers::ProcessOutputMode::Discard};

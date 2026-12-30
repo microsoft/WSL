@@ -246,6 +246,7 @@ namespace Microsoft.WSL.Containers
         ProcessSettings();
 
         String WorkingDirectory;
+        String User;
         IVector<String> CommandLine;
         IMap<String, String> EnvironmentVariables;
         ProcessOutputMode OutputMode;

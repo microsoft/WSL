@@ -61,6 +61,7 @@ typedef struct WslcContainerProcessOptionsInternal
     WslcProcessFlags flags;
     PCSTR workingDirectory;
     WslcContainerProcessIOCallbackOptions ioCallbacks;
+    PCSTR user;
 } WslcContainerProcessOptionsInternal;
 
 static_assert(

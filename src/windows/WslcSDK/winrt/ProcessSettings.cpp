@@ -51,6 +51,21 @@ void ProcessSettings::WorkingDirectory(hstring const& value)
     m_workingDirectory = winrt::to_string(value);
 }
 
+hstring ProcessSettings::User()
+{
+    return winrt::to_hstring(m_user);
+}
+
+void ProcessSettings::User(hstring const& value)
+{
+    if (m_processSettings)
+    {
+        throw hresult_illegal_state_change(L"Cannot change value after options have been applied");
+    }
+
+    m_user = winrt::to_string(value);
+}
+
 winrt::Windows::Foundation::Collections::IVector<hstring> ProcessSettings::CommandLine()
 {
     return m_commandLine;
@@ -134,6 +149,11 @@ WslcProcessSettings* ProcessSettings::ToStructPointer()
     if (!m_workingDirectory.empty())
     {
         winrt::check_hresult(WslcSetProcessSettingsWorkingDirectory(m_processSettings.get(), m_workingDirectory.c_str()));
+    }
+
+    if (!m_user.empty())
+    {
+        winrt::check_hresult(WslcSetProcessSettingsUser(m_processSettings.get(), m_user.c_str()));
     }
 
     if (m_commandLine && m_commandLine.Size() > 0)

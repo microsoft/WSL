@@ -6,6 +6,7 @@ Configures a process before start.
 public sealed class ProcessSettings
 {
     public string WorkingDirectory { get; set; }
+    public string User { get; set; }
     public IList<string> CommandLine { get; set; }
     public IDictionary<string, string> EnvironmentVariables { get; set; }
     public ProcessOutputMode OutputMode { get; set; }
@@ -20,6 +21,7 @@ Notes:
 - `OutputMode.Event` enables `OutputReceived` / `ErrorReceived`.
 - `OutputMode.Stream` enables `GetOutputStream(...)`.
 - `EnableStandardInput` defaults to `false`. Must be set before `Process.Start()` or `Session.CreateContainer()` to have effect.
+- `User` takes `user`, `user:group`, `uid` or `uid:gid`. Empty (the default) uses the image's default user. For `Container.CreateProcess()`, empty uses the init process's user.
 
 Example:
 

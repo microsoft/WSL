@@ -329,11 +329,11 @@ bool CopyProcessSettingsToRuntime(WSLCCompatProcessOptions& runtimeOptions, cons
         runtimeOptions.Environment.Values = initProcessOptions->environment;
         runtimeOptions.Environment.Count = initProcessOptions->environmentCount;
         runtimeOptions.Flags = ConvertFlags(initProcessOptions->flags);
+        runtimeOptions.User = initProcessOptions->user;
 
         // TODO: No user access
         // containerOptions.InitProcessOptions.TtyRows;
         // containerOptions.InitProcessOptions.TtyColumns;
-        // containerOptions.InitProcessOptions.User;
 
         return true;
     }
@@ -1766,6 +1766,17 @@ try
 
     internalType->environment = key_value;
     internalType->environmentCount = static_cast<uint32_t>(argc);
+
+    return S_OK;
+}
+CATCH_RETURN();
+
+STDAPI WslcSetProcessSettingsUser(_In_ WslcProcessSettings* processSettings, _In_opt_z_ PCSTR user)
+try
+{
+    auto internalType = CheckAndGetInternalType(processSettings);
+
+    internalType->user = user;
 
     return S_OK;
 }
