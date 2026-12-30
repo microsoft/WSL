@@ -388,13 +388,13 @@ Gebruik:
         /running - Alleen distributies weergeven die momenteel worden uitgevoerd.
 
     /s, /setdefault &lt;DistributionName&gt;
-        Hiermee stelt u de distributie als standaard in.
+        Hiermee stel je de distributie als standaard in.
 
     /t, /terminate &lt;DistributionName&gt;
-        Hiermee wordt de distributie beëindigd.
+        Stopt de distributie.
 
     /u, /unregister &lt;DistributionName&gt;
-        Hiermee maakt u de registratie van de distributie ongedaan en wordt het hoofdbestandssysteem verwijderd.</value>
+        Verwijdert de distributie en verwijdert alle bijbehorende bestanden definitief.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
@@ -505,7 +505,7 @@ Argumenten voor het beheren van het Windows-subsysteem voor Linux:
 
         Opties:
             --vhd
-                Hiermee geeft u aan dat &lt;Disk&gt; naar een virtuele harde schijf verwijst.
+                Hiermee geef je aan dat &lt;Disk&gt; naar een virtuele harde schijf verwijst.
 
             --bare
                 De schijf toevoegen aan WSL2, maar niet koppelen.
@@ -523,10 +523,10 @@ Argumenten voor het beheren van het Windows-subsysteem voor Linux:
                 De index van de partitie die moet worden gekoppeld wordt, indien niet opgegeven, standaard ingesteld op de hele schijf.
 
     --set-default-version &lt;Versie&gt;
-        Hiermee wijzigt u de standaardinstallatieversie voor nieuwe distributies.
+        Hiermee wijzig je de standaardinstallatieversie voor nieuwe distributies.
 
     --shutdown
-        Hiermee beëindigt u onmiddellijk alle actieve distributies en de WSL 2
+        Hiermee beëindig je onmiddellijk alle actieve distributies en de WSL 2
         lichtgewicht virtuele machine voor hulpprogramma's.
 
         Opties:
@@ -541,7 +541,7 @@ Argumenten voor het beheren van het Windows-subsysteem voor Linux:
         Hiermee worden alle schijven ontkoppeld en losgemaakt als deze zonder argument worden aangeroepen.
 
     --uninstall
-        Hiermee verwijdert u het Windows-subsysteem voor Linux-pakket van deze computer.
+        Hiermee verwijder je het Windows-subsysteem voor Linux-pakket van deze computer.
 
     --update
         Het Windows-subsysteem voor Linux-pakket bijwerken.
@@ -556,7 +556,7 @@ Argumenten voor het beheren van het Windows-subsysteem voor Linux:
 Argumenten voor het beheren van distributies in het Windows-subsysteem voor Linux:
 
     --export &lt;Distro&gt; &lt;FileName&gt; [Options]
-        Hiermee exporteert u de distributie naar een TAR-bestand.
+        Hiermee exporteer je de distributie naar een TAR-bestand.
         De bestandsnaam kan - zijn voor stdout.
 
         Opties:
@@ -564,12 +564,12 @@ Argumenten voor het beheren van distributies in het Windows-subsysteem voor Linu
                 Specificeert de exportindeling. Ondersteunde waarden: tar, tar.gz, tar.xz, vhd.
 
     --import &lt;Distro&gt; &lt;InstallLocation&gt; &lt;FileName&gt; [Opties]
-        Hiermee importeert u het opgegeven TAR-bestand als een nieuwe distributie.
+        Hiermee importeer je het opgegeven TAR-bestand als een nieuwe distributie.
         De bestandsnaam kan - zijn voor stdin.
 
         Opties:
             --version &lt;Versie&gt;
-                Hiermee geeft u de versie op die moet worden gebruikt voor de nieuwe distributie.
+                Hiermee geef je de versie op die moet worden gebruikt voor de nieuwe distributie.
 
             --vhd
                 Hiermee geef je op dat het opgegeven bestand een VHD- of VHDX-bestand is en geen TAR-bestand.
@@ -600,16 +600,16 @@ Argumenten voor het beheren van distributies in het Windows-subsysteem voor Linu
                 Geeft een lijst weer met beschikbare distributies voor installatie met 'wsl.exe --install'.
 
     --set-default, -s &lt;Distro&gt;
-        Hiermee stelt u de distributie als standaard in.
+        Hiermee stel je de distributie als standaard in.
 
     --set-version &lt;Distro&gt; &lt;Versie&gt;
-        Hiermee wijzigt u de versie van de opgegeven distributie.
+        Hiermee wijzig je de versie van de opgegeven distributie.
 
     --terminate, -t &lt;Distro&gt;
-        Hiermee wordt de opgegeven distributie beëindigd.
+        Stopt de opgegeven distributie.
 
     --unregister &lt;Distro&gt;
-        De registratie van de distributie ongedaan maken en het hoofdbestandssysteem verwijderen.</value>
+        Verwijdert de distributie en verwijdert alle bijbehorende bestanden definitief.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell

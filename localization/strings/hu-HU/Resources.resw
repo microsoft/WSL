@@ -391,10 +391,10 @@ Használat:
         Az adott disztribúció beállítása alapértelmezettként.
 
     /t, /terminate &lt;DistributionName&gt;
-        Megszakítja a disztribúciót.
+        A disztribúció leállítása.
 
     /u, /unregister &lt;DistributionName&gt;
-        A disztribúció regisztrációjának megszüntetése és a gyökérszintű fájlrendszer törlése.</value>
+        A disztribúció eltávolítása és az összes fájljának végleges törlése.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
@@ -606,10 +606,10 @@ A Linuxos Windows-alrendszer-beli disztribúciók kezelésére szolgáló argume
         A megadott disztribúció verziójának módosítása.
 
     --terminate, -t &lt;Distro&gt;
-        Leállítja a megadott disztribúciót.
+        A megadott disztribúció leállítása.
 
     --unregister &lt;Distro&gt;
-        A disztribúció regisztrációjának megszüntetése és a gyökérszintű fájlrendszer törlése.</value>
+        A disztribúció eltávolítása és az összes fájljának végleges törlése.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell
