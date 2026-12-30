@@ -19,6 +19,7 @@ Abstract:
 #include "ContainerModel.h"
 #include "InspectModel.h"
 #include "MountSpecParsing.h"
+#include "RegistryAuthFile.h"
 #include "SpecParsing.h"
 
 #include <cstdint>
@@ -51,6 +52,7 @@ using UlimitValue = std::tuple<std::string, int64_t, int64_t>;
 using KeyValuePair = std::pair<std::string, std::string>;
 using BuildOutput = wsl::windows::wslc::services::BuildOutput;
 using BuildSecret = wsl::windows::wslc::services::BuildSecret;
+using RegistryAuthFile = wsl::windows::wslc::services::RegistryAuthFile;
 using ParsedMount = mount::Spec;
 
 // Generate the ArgType -> converted type mapping from the X-macro. Every ArgType gets a

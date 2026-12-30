@@ -12,6 +12,7 @@ Abstract:
 
 --*/
 
+#include "precomp.h"
 #include "ImageCommand.h"
 #include "CLIExecutionContext.h"
 #include "ImageTasks.h"
@@ -28,6 +29,7 @@ std::vector<Argument> ImagePullCommand::GetArguments() const
 {
     return {
         Argument::Create(ArgType::ImageId, {.Required = true}),
+        Argument::Create(ArgType::AuthFile),
         Argument::Create(ArgType::AllTags, {.Desc = Localization::WSLCCLI_PullAllTagsArgDescription()}),
         Argument::Create(ArgType::Quiet, {.Desc = Localization::WSLCCLI_PullQuietArgDescription()}),
         // Argument::Create(ArgType::Scheme),

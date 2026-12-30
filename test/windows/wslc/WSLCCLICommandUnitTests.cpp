@@ -496,6 +496,24 @@ class WSLCCLICommandUnitTests
         verifyQuietArgument(ContainerCpCommand(L"container"));
     }
 
+    TEST_METHOD(ImageCommands_RegisterOperationScopedAuthFile)
+    {
+        const auto verify = [](const Command& command) {
+            const auto arguments = command.GetArguments();
+            const auto found =
+                std::ranges::find_if(arguments, [](const auto& argument) { return argument.Type() == ArgType::AuthFile; });
+            VERIFY_IS_TRUE(found != arguments.end());
+            VERIFY_ARE_EQUAL(std::wstring{L"authfile"}, found->Name());
+            VERIFY_ARE_EQUAL(Kind::Value, found->Kind());
+            VERIFY_IS_TRUE(found->IsSingle());
+            VERIFY_IS_FALSE(found->Required());
+        };
+
+        verify(ImagePullCommand(L"image"));
+        verify(ImageBuildCommand(L"image"));
+        verify(ImagePushCommand(L"image"));
+    }
+
     // --all-tags is exposed with the -a short alias.
     TEST_METHOD(ImagePullCommand_HasAllTagsArgumentWithAlias)
     {

@@ -11,6 +11,7 @@ Abstract:
     Implementation of image command related execution logic.
 
 --*/
+#include "precomp.h"
 #include "Argument.h"
 #include "ArgumentConvertedTypes.h"
 #include "BuildImageCallback.h"
@@ -42,6 +43,11 @@ using namespace wsl::windows::wslc::cli;
 using namespace wsl::windows::cli::table;
 
 namespace {
+
+    const RegistryAuthFile* GetAuthFile(CLIExecutionContext& context)
+    {
+        return context.Args.Contains(ArgType::AuthFile) ? &context.Args.GetValue<ArgType::AuthFile>() : nullptr;
+    }
 
     class DECLSPEC_UUID("91EF98A7-99A8-41C2-893C-43CDFB7DB69F") WSLCImageLoadCallback
         : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IImageLoadCallback, IFastRundown>
@@ -175,7 +181,7 @@ void BuildImage(CLIExecutionContext& context)
     auto cancelEvent = context.CreateCancelEvent();
     BuildImageCallback callback(context.Terminal, cancelEvent, context.Args.GetValue<ArgType::Verbose>(), progressMode);
     services::ImageService::Build(
-        session, contextPath, tags, buildArgs, labels, secrets, dockerfilePath, target, output, iidFilePath, flags, &callback, cancelEvent);
+        session, contextPath, tags, buildArgs, labels, secrets, dockerfilePath, target, output, iidFilePath, flags, &callback, cancelEvent, GetAuthFile(context));
 }
 
 void GetImages(CLIExecutionContext& context)
@@ -312,7 +318,7 @@ void PullImage(CLIExecutionContext& context)
     }
 
     IProgressCallback* progress = callback ? &*callback : nullptr;
-    services::ImageService::Pull(context.Terminal, session, image, progress, allTags);
+    services::ImageService::Pull(context.Terminal, session, image, progress, allTags, GetAuthFile(context));
 
     const auto resolved = allTags ? reference.Repository.GetCanonical() : reference.GetCanonical();
     context.Terminal.Output(L"{}\n", MultiByteToWide(resolved));
@@ -350,7 +356,7 @@ void PushImage(CLIExecutionContext& context)
     }
 
     IProgressCallback* progress = callback ? &*callback : nullptr;
-    services::ImageService::Push(context.Terminal, session, image, progress, allTags);
+    services::ImageService::Push(context.Terminal, session, image, progress, allTags, GetAuthFile(context));
 
     if (quiet)
     {

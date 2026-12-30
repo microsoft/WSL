@@ -3038,6 +3038,20 @@ Example: tar -cf - files | wslc container cp - CONTAINER:/path</value>
     <value>Not logged in to {}</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
+  <data name="WSLCCLI_AuthFileArgDescription" xml:space="preserve">
+    <value>Use registry credentials from this JSON file for this operation only; do not use saved logins.</value>
+    <comment>{Locked="JSON"}Acronym should not be translated</comment>
+  </data>
+  <data name="WSLCCLI_AuthFileInvalid" xml:space="preserve">
+    <value>Invalid registry authentication file. Use a Docker/Podman JSON auths object with base64 username:password credentials or an identitytoken, up to 1 MiB. Credential helpers, registry tokens, and repository-scoped entries are not supported.</value>
+    <comment>{Locked="Docker"}{Locked="Podman"}{Locked="JSON"}{Locked="auths"}{Locked="base64"}{Locked="username:password"}{Locked="identitytoken"}{Locked="MiB"}Product names, JSON keys, encoding names and units should not be translated</comment>
+  </data>
+  <data name="WSLCCLI_BuildAuthDirectoryFailed" xml:space="preserve">
+    <value>Failed to create a private directory for this build's registry credentials.</value>
+  </data>
+  <data name="WSLCCLI_BuildAuthCleanupFailed" xml:space="preserve">
+    <value>Failed to remove this build's temporary registry credentials.</value>
+  </data>
   <data name="WSLCCLI_CredentialFileCorrupt" xml:space="preserve">
     <value>Failed to parse credentials file '{}': the file may be corrupted.</value>
     <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>

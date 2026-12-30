@@ -12,6 +12,7 @@ Abstract:
 
 --*/
 
+#include "precomp.h"
 #include "ImageCommand.h"
 #include "CLIExecutionContext.h"
 #include "ImageTasks.h"
@@ -28,6 +29,7 @@ std::vector<Argument> ImageBuildCommand::GetArguments() const
 {
     return {
         Argument::Create(ArgType::Path, {.Required = true}),
+        Argument::Create(ArgType::AuthFile),
         Argument::Create(ArgType::BuildArg, {.Limit = Limit::Unlimited}),
         Argument::Create(ArgType::BuildPull),
         Argument::Create(ArgType::BuildTarget),

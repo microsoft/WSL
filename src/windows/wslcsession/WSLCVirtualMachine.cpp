@@ -704,14 +704,14 @@ std::vector<std::string> WSLCVirtualMachine::ListDirectory(const std::string& Pa
     return wsl::shared::string::ArrayFromSpan(responseSpan, response.EntriesIndex);
 }
 
-void WSLCVirtualMachine::WriteGuestFile(const std::string& Path, std::string_view Content, unsigned int Flags)
+void WSLCVirtualMachine::WriteGuestFile(const std::string& Path, std::string_view Content, unsigned int Flags, int Permissions)
 {
     wsl::shared::MessageWriter<WSLC_WRITE_FILE> message;
     message.WriteString(message->PathIndex, Path);
     message->ContentLength = gsl::narrow<unsigned int>(Content.size());
     gsl::copy(gsl::as_bytes(gsl::make_span(Content.data(), Content.size())), message.InsertBuffer(message->ContentIndex, Content.size()));
     message->OpenFlags = c_lxOWriteOnly | c_lxOCreate | c_lxOTruncate | c_lxOCloseOnExec | c_lxONoFollow;
-    message->Permissions = 0644;
+    message->Permissions = Permissions;
     message->Flags = Flags;
 
     std::lock_guard lock{m_lock};

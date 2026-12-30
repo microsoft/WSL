@@ -82,6 +82,12 @@ void Argument::Validate(ArgMap& execArgs) const
 
     switch (m_argType)
     {
+    case ArgType::AuthFile:
+        CacheConverted<ArgType::AuthFile>(execArgs, m_name, [](const std::wstring& value, const std::wstring&) {
+            return services::RegistryAuthFile::Load(value);
+        });
+        break;
+
     case ArgType::BuildLabel:
         for (const auto& value : RawArgMapAccess::GetAll<ArgType::BuildLabel>(execArgs))
         {
