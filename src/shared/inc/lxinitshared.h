@@ -1317,6 +1317,8 @@ typedef struct _LX_MINI_INIT_MESSAGE
 
 using PCLX_MINI_INIT_MESSAGE = const LX_MINI_INIT_MESSAGE*;
 
+constexpr uint16_t c_defaultMemoryReclaimCpuThresholdPerMille = 5;
+
 typedef enum _LX_MINI_INIT_MEMORY_RECLAIM_MODE
 {
     LxMiniInitMemoryReclaimModeDisabled,
@@ -1341,6 +1343,7 @@ typedef struct _LX_MINI_INIT_EARLY_CONFIG_MESSAGE
     bool EnableSafeMode;
     bool DefaultKernel;
     bool IsolateDistroCgroup;
+    uint16_t MemoryReclaimCpuThresholdPerMille;
     unsigned int KernelModulesDeviceId;
     unsigned int HostnameOffset;
     unsigned int KernelModulesListOffset;
@@ -1358,6 +1361,7 @@ typedef struct _LX_MINI_INIT_EARLY_CONFIG_MESSAGE
         FIELD(EnableSafeMode),
         FIELD(DefaultKernel),
         FIELD(IsolateDistroCgroup),
+        FIELD(MemoryReclaimCpuThresholdPerMille),
         FIELD(KernelModulesDeviceId),
         STRING_FIELD(HostnameOffset),
         STRING_FIELD(KernelModulesListOffset));

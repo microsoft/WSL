@@ -3594,6 +3594,10 @@ namespace {
 class CpuIdleTracker
 {
 public:
+    explicit CpuIdleTracker(uint16_t BusyThresholdPerMille) : m_busyThresholdPerMille(BusyThresholdPerMille)
+    {
+    }
+
     struct State
     {
         bool IntervalIdle;
@@ -3631,13 +3635,13 @@ public:
     }
 
 private:
-    static bool IsIdle(unsigned long long Busy, unsigned long long Total)
+    bool IsIdle(unsigned long long Busy, unsigned long long Total) const
     {
-        return Total == 0 || Busy * 1000 <= Total * c_busyThresholdPerMille;
+        return Total == 0 || Busy * 1000 <= Total * m_busyThresholdPerMille;
     }
 
-    static constexpr size_t c_windowIntervals = 12;                  // 2 minutes
-    static constexpr unsigned long long c_busyThresholdPerMille = 5; // 0.5%
+    static constexpr size_t c_windowIntervals = 12; // 2 minutes
+    const uint16_t m_busyThresholdPerMille;
 
     std::array<unsigned long long, c_windowIntervals> m_busyWindow{};
     std::array<unsigned long long, c_windowIntervals> m_totalWindow{};
@@ -3838,7 +3842,7 @@ Return Value:
     return false;
 }
 
-void RunMemoryReduction(LX_MINI_INIT_MEMORY_RECLAIM_MODE Mode)
+void RunMemoryReduction(LX_MINI_INIT_MEMORY_RECLAIM_MODE Mode, uint16_t CpuThresholdPerMille)
 
 /*++
 
@@ -3855,6 +3859,8 @@ Routine Description:
 Arguments:
 
     Mode - Supplies the memory reclaim mode.
+
+    CpuThresholdPerMille - Maximum aggregate CPU usage in parts per thousand for the VM to be considered idle.
 
 Return Value:
 
@@ -3915,7 +3921,7 @@ try
     unsigned long long previousIdle = 0;
     bool havePreviousSample = false;
 
-    CpuIdleTracker idleTracker;
+    CpuIdleTracker idleTracker(CpuThresholdPerMille);
 
     bool droppedThisIdlePeriod = false;
     bool compactedThisIdlePeriod = false;
