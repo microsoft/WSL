@@ -15,6 +15,10 @@ constexpr const char* c_NobodyGroupName = "nobody";
 class ShareList final : public IShareList
 {
 public:
+    explicit ShareList(IFileIo& fileIo) : m_FileIo{fileIo}
+    {
+    }
+
     void Add(const std::string& name, int rootFd);
     void Remove(const std::string& name);
     std::shared_ptr<const Share> Get(std::string_view name);
@@ -22,6 +26,7 @@ public:
     Expected<std::shared_ptr<const IRoot>> MakeRoot(std::string_view aname, LX_UID_T uid) override;
 
 private:
+    IFileIo& m_FileIo;
     std::mutex m_ShareLock;
     std::map<std::string, std::shared_ptr<Share>, std::less<>> m_Shares;
 };
@@ -114,7 +119,7 @@ Expected<std::shared_ptr<const IRoot>> ShareList::MakeRoot(std::string_view anam
         return LxError{LX_EPERM};
     }
 
-    std::shared_ptr<const IRoot> root = std::make_shared<const Root>(share, share->RootFd.get(), uid, gid);
+    std::shared_ptr<const IRoot> root = std::make_shared<const Root>(share, share->RootFd.get(), m_FileIo, uid, gid);
     return root;
 }
 
@@ -126,11 +131,6 @@ public:
     // N.B. The file system class takes ownership of the socket.
     FileSystem(int socket)
     {
-        if (!g_Watcher)
-        {
-            g_Watcher.Run();
-        }
-
         m_Server.Reset(socket);
         THROW_LAST_ERROR_IF(listen(socket, 1) < 0);
     }
@@ -205,11 +205,17 @@ private:
     AsyncTask m_RunTask;
     CancelToken m_CancelToken;
     WaitGroup m_WaitGroup;
-    ShareList m_ShareList;
+    std::unique_ptr<IFileIo> m_FileIo{CreateFileIo()};
+    ShareList m_ShareList{*m_FileIo};
 };
 
 std::unique_ptr<IPlan9FileSystem> CreateFileSystem(int socket)
 {
+    if (!g_Watcher)
+    {
+        g_Watcher.Run();
+    }
+
     return std::make_unique<FileSystem>(socket);
 }
 

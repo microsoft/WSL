@@ -749,5 +749,62 @@ class Plan9ProtocolTests
         SendMessageAndExpectResponse(socket, MakePlan9Message(Plan9MessageType::Tremove, std::move(payload)), Plan9MessageType::Rremove);
         VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"-u root test ! -L /tmp/plan9-delete-symlink/link"), 0u);
     }
+
+    WSL2_TEST_METHOD(ConcurrentFileReadWrite)
+    {
+        auto server = ConnectToAttachedServer();
+        const auto socket = server.client.get();
+        constexpr DWORD c_timeoutMs = 5000;
+        for (const auto option : {SO_SNDTIMEO, SO_RCVTIMEO})
+        {
+            VERIFY_ARE_EQUAL(0, setsockopt(socket, SOL_SOCKET, option, reinterpret_cast<const char*>(&c_timeoutMs), sizeof(c_timeoutMs)));
+        }
+
+        constexpr uint32_t c_fid = 1;
+        std::vector<uint8_t> create;
+        AppendU32(create, c_fid);
+        AppendString(create, "plan9-concurrent-io");
+        AppendU32(create, static_cast<uint32_t>(::p9fs::OpenFlags::ReadWrite | ::p9fs::OpenFlags::Exclusive));
+        AppendU32(create, 0600);
+        AppendU32(create, 0);
+        SendMessageAndExpectResponse(socket, MakePlan9Message(Plan9MessageType::Tlcreate, std::move(create)), Plan9MessageType::Rlcreate);
+        auto cleanup = wil::scope_exit_log(
+            WI_DIAGNOSTICS_INFO, []() { VERIFY_ARE_EQUAL(LxsstuLaunchWsl(L"-u root rm -f /plan9-concurrent-io"), 0u); });
+
+        constexpr uint16_t c_requestCount = 16;
+        constexpr uint32_t c_blockSize = 4096;
+        for (const auto type : {Plan9MessageType::Twrite, Plan9MessageType::Tread})
+        {
+            const bool write = type == Plan9MessageType::Twrite;
+            std::vector<uint8_t> requests;
+            std::vector<std::vector<uint8_t>> expected;
+            for (uint16_t tag = 1; tag <= c_requestCount; ++tag)
+            {
+                const uint32_t count = c_blockSize - tag;
+                std::vector<uint8_t> request;
+                AppendU32(request, c_fid);
+                AppendU64(request, tag * c_blockSize);
+                AppendU32(request, count);
+
+                std::vector<uint8_t> response;
+                AppendU32(response, count);
+                auto& data = write ? request : response;
+                data.insert(data.end(), count, static_cast<uint8_t>(tag));
+
+                const auto message = MakePlan9Message(type, std::move(request), tag);
+                requests.insert(requests.end(), message.begin(), message.end());
+                expected.push_back(MakePlan9Message(write ? Plan9MessageType::Rwrite : Plan9MessageType::Rread, std::move(response), tag));
+            }
+
+            const auto deadline = GetTickCount64() + c_timeoutMs;
+            SendAll(socket, requests);
+            for (uint16_t index = 0; index < c_requestCount; ++index)
+            {
+                const auto response = ReceivePlan9Message(socket);
+                VERIFY_IS_LESS_THAN(GetTickCount64(), deadline);
+                VERIFY_ARE_EQUAL(1u, std::erase(expected, response));
+            }
+        }
+    }
 };
 } // namespace Plan9ProtocolTests
