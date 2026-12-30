@@ -586,12 +586,10 @@ void HandleMessageImpl(
 
     wsl::shared::SocketChannel TerminalControlChannel({Message.TtyControl}, "TerminalControl");
 
+    int stdinSocket = Message.Socket;
     pollfd pollDescriptors[3];
-
-    pollDescriptors[0].fd = Message.Socket;
     pollDescriptors[0].events = POLLIN;
     pollDescriptors[1].fd = Message.TtyMaster;
-    pollDescriptors[1].events = POLLIN;
     pollDescriptors[2].fd = Message.TtyControl;
     pollDescriptors[2].events = POLLIN;
 
@@ -603,15 +601,36 @@ void HandleMessageImpl(
     while (true)
     {
         ssize_t bytesWritten = 0;
+
+        // Queued socket input would wake poll immediately while the terminal is full.
+        // Keep reading terminal output and control messages until stdin can make progress.
+        pollDescriptors[0].fd = pendingStdin.empty() ? stdinSocket : -1;
+        pollDescriptors[1].events = POLLIN | (pendingStdin.empty() ? 0 : POLLOUT);
+
+        // POLLOUT is not guaranteed to wake poll when the terminal becomes writable, so use a timeout while stdin is pending.
         auto result = poll(pollDescriptors, COUNT_OF(pollDescriptors), pendingStdin.empty() ? -1 : 100);
-        if (!pendingStdin.empty())
+        if (result < 0)
         {
-            bytesWritten = write(Message.TtyMaster, pendingStdin.data(), pendingStdin.size());
+            LOG_ERROR("poll failed {}", errno);
+            break;
+        }
+
+        // Retry on every wakeup, since steady terminal output can keep the timeout from expiring.
+        if (!pendingStdin.empty() && !(pollDescriptors[1].revents & (POLLHUP | POLLERR)))
+        {
+            bytesWritten = TEMP_FAILURE_RETRY(write(Message.TtyMaster, pendingStdin.data(), pendingStdin.size()));
             if (bytesWritten < 0)
             {
-                if (errno != EAGAIN && errno != EWOULDBLOCK)
+                if (errno == EIO)
+                {
+                    // The slave may have closed after poll. Drain any remaining terminal output.
+                    pendingStdin.clear();
+                    stdinSocket = -1;
+                }
+                else if (errno != EAGAIN && errno != EWOULDBLOCK)
                 {
                     LOG_ERROR("delayed stdin write failed {}", errno);
+                    break;
                 }
             }
             else
@@ -622,14 +641,8 @@ void HandleMessageImpl(
             }
         }
 
-        if (result < 0)
-        {
-            LOG_ERROR("poll failed {}", errno);
-            break;
-        }
-
         // Relay stdin.
-        if (pollDescriptors[0].revents & (POLLIN | POLLHUP | POLLERR) && pendingStdin.empty())
+        if (pollDescriptors[0].revents & (POLLIN | POLLHUP | POLLERR))
         {
             auto bytesRead = UtilReadBuffer(pollDescriptors[0].fd, buffer);
             if (bytesRead < 0)
@@ -639,13 +652,12 @@ void HandleMessageImpl(
             }
             else if (bytesRead == 0)
             { // Stdin has been closed.
-                pollDescriptors[0].fd = -1;
-
                 CLOSE(Message.TtyMaster);
+                break;
             }
             else
             {
-                bytesWritten = write(Message.TtyMaster, buffer.data(), bytesRead);
+                bytesWritten = TEMP_FAILURE_RETRY(write(Message.TtyMaster, buffer.data(), bytesRead));
                 if (bytesWritten < 0)
                 {
                     //
@@ -658,6 +670,10 @@ void HandleMessageImpl(
                     {
                         assert(pendingStdin.empty());
                         pendingStdin.assign(buffer.begin(), buffer.begin() + bytesRead);
+                    }
+                    else if (errno == EIO)
+                    {
+                        stdinSocket = -1;
                     }
                     else
                     {
@@ -686,7 +702,6 @@ void HandleMessageImpl(
 
                 // The tty has been closed, stop relaying.
                 CLOSE(pollDescriptors[1].fd);
-                pollDescriptors[1].fd = -1;
                 break;
             }
 
@@ -695,7 +710,7 @@ void HandleMessageImpl(
             {
                 LOG_ERROR("write failed {}", errno);
                 CLOSE(pollDescriptors[1].fd);
-                pollDescriptors[1].fd = -1;
+                break;
             }
         }
 
