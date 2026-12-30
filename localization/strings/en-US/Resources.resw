@@ -329,9 +329,20 @@ For information please visit https://aka.ms/enablevirtualization</value>
     <value>VHD already mounted via wsl.exe --mount, please unmount the disk before launching.</value>
     <comment>{Locked="--mount,"}Command line arguments, file names and string inserts should not be translated. {Locked="VHD"}"VHD" (Virtual Hard Disk) is a technical format name and should not be translated. "mount" is a technical term meaning to make a disk/filesystem accessible. Use the standard technical term in your locale, or keep "mount" if commonly used.</comment>
   </data>
-  <data name="MessageWsl1NotSupported" xml:space="preserve">
-    <value>WSL1 is not supported with your current machine configuration.
-Please enable the "Windows Subsystem for Linux" optional component to use WSL1.</value>
+  <data name="MessageWsl1Unavailable" xml:space="preserve">
+    <value>WSL1 is unavailable on this system. Use WSL2 instead.</value>
+  </data>
+  <data name="MessageWsl1CompressedExportUnavailable" xml:space="preserve">
+    <value>Compressed export is unavailable for this WSL1 distribution.
+Export an uncompressed tar archive instead:
+wsl.exe --export "{}" "distribution.tar"</value>
+    <comment>{FixedPlaceholder="{}"}{Locked="--export "}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
+  <data name="MessageWsl1LegacyRecovery" xml:space="preserve">
+    <value>This legacy distribution cannot be converted in place. Export it, then import the archive as a new WSL2 distribution using a new distribution name and installation directory. For example:
+wsl.exe --export "{}" "distribution.tar"
+wsl.exe --import "RecoveredDistro" ".\RecoveredDistro" "distribution.tar" --version 2</value>
+    <comment>{FixedPlaceholder="{}"}{Locked="--export "}{Locked="--import "}{Locked="--version "}Command line arguments, file names and string inserts should not be translated. The import distribution name and directory are examples; choose unused values.</comment>
   </data>
   <data name="MessageWsl2Needed" xml:space="preserve">
     <value>This operation is only supported by WSL2.</value>

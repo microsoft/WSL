@@ -71,7 +71,13 @@ LxssInstance::LxssInstance(
     m_redirectorConnectionTargets{m_configuration.Name}
 {
     // Running a WSL1 distro is not possible if the lxcore driver is not present.
-    THROW_HR_IF(WSL_E_WSL1_NOT_SUPPORTED, !g_lxcoreInitialized);
+    if (!g_lxcoreInitialized)
+    {
+        const auto recovery = m_configuration.Version == LXSS_DISTRO_VERSION_LEGACY
+                                  ? wsl::shared::Localization::MessageWsl1LegacyRecovery(m_configuration.Name)
+                                  : wsl::shared::Localization::MessageUpgradeToWSL2(std::format(L"\"{}\"", m_configuration.Name));
+        THROW_HR_WITH_USER_ERROR(WSL_E_WSL1_NOT_SUPPORTED, wsl::shared::Localization::MessageWsl1Unavailable() + L"\n" + recovery);
+    }
 
     // Copy immutable distribution data into the info structure.
     m_distributionInfo.Id = m_configuration.DistroId;

@@ -879,7 +879,7 @@ std::wstring wsl::windows::common::wslutil::GetErrorString(HRESULT result)
         return Localization::MessageWsl2Needed();
 
     case WSL_E_WSL1_NOT_SUPPORTED:
-        return Localization::MessageWsl1NotSupported();
+        return Localization::MessageWsl1Unavailable();
 
     case WSL_E_DISTRO_ONLY_AVAILABLE_FROM_STORE:
         return Localization::MessageDistroOnlyAvailableFromStore();
