@@ -19,6 +19,14 @@ Abstract:
 
 namespace winrt::Microsoft::WSL::Containers::implementation {
 
+namespace {
+
+    void CALLBACK DiscardOutput(WslcProcessIOHandle, const BYTE*, uint32_t, PVOID) noexcept
+    {
+    }
+
+} // namespace
+
 Process::Process(winrt::Microsoft::WSL::Containers::Container const& container, winrt::Microsoft::WSL::Containers::ProcessSettings const& settings) :
     Process(settings)
 {
@@ -115,6 +123,14 @@ void Process::Start()
     {
         auto callbacks = GetEventCallbacks();
         winrt::check_hresult(WslcSetProcessSettingsCallbacks(&settings, &callbacks, this));
+    }
+    else if (m_outputMode == ProcessOutputMode::Discard)
+    {
+        // Drain both output pipes without delivering output events. Exit still uses the process exit wait.
+        WslcProcessCallbacks callbacks{};
+        callbacks.onStdOut = DiscardOutput;
+        callbacks.onStdErr = DiscardOutput;
+        winrt::check_hresult(WslcSetProcessSettingsCallbacks(&settings, &callbacks, nullptr));
     }
 
     wil::unique_cotaskmem_string errorMessage;
