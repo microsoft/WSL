@@ -21,7 +21,7 @@ For deterministic shutdown:
 
 A `Process` returned by `Container::InitProcess()` shares container-owned IO callbacks. Closing that process handle does not guarantee callback rundown; call the owning `Container::Close()` before releasing init-process callback state.
 
-Calling `Close()` from the object's own IO callback fails and leaves the object open. Arrange for another thread to close it after the callback returns.
+Closing a process or container with active IO callbacks from any SDK IO callback fails and leaves the object open. Close it from a non-callback thread.
 
 Releasing the last object reference inside an IO callback defers cleanup until the callback can return. The SDK retains a temporary DLL loader reference while that cleanup runs. `DllCanUnloadNow` reports `S_FALSE` during deferred cleanup, including COM apartment teardown. Do not wait for unload readiness inside the callback that cleanup is waiting for.
 

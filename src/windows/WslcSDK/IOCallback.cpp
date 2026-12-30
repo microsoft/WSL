@@ -14,6 +14,10 @@ Abstract:
 #include "precomp.h"
 #include "WslcsdkPrivate.h"
 
+namespace {
+thread_local bool g_isIOCallbackThread = false;
+}
+
 IOCallback::IOCallback(IWSLCCompatProcess* process, const WslcContainerProcessIOCallbackOptions& options) :
     m_process(process), m_callbackOptions(std::make_unique<WslcContainerProcessIOCallbackOptions>(options))
 {
@@ -48,6 +52,7 @@ IOCallback::IOCallback(IWSLCCompatProcess* process, const WslcContainerProcessIO
     m_io.AddHandle(std::make_unique<EventHandle>(m_cancelEvent.get()), MultiHandleWait::CancelOnCompleted | MultiHandleWait::NeedNotComplete);
 
     m_thread = std::thread([this]() {
+        g_isIOCallbackThread = true;
         try
         {
             HANDLE events[] = {m_activateEvent.get(), m_cancelEvent.get()};
@@ -108,7 +113,7 @@ void IOCallback::Complete()
     std::call_once(m_join, [this]() {
         if (m_thread.joinable())
         {
-            THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE), IsOnIOCallbackThread());
+            THROW_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE), m_thread.get_id() == std::this_thread::get_id());
 
             // A callback that was never activated has no IO to drain and would otherwise wait forever.
             if (!IsActivated())
@@ -126,9 +131,9 @@ bool IOCallback::IsActivated() const noexcept
     return m_activateEvent.is_signaled();
 }
 
-bool IOCallback::IsOnIOCallbackThread() const noexcept
+bool IOCallback::IsOnIOCallbackThread() noexcept
 {
-    return m_thread.get_id() == std::this_thread::get_id();
+    return g_isIOCallbackThread;
 }
 
 bool IOCallback::HasIOCallback(const WslcContainerProcessOptionsInternal* options)

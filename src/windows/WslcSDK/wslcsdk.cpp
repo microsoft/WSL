@@ -988,11 +988,11 @@ CATCH_RETURN();
 STDAPI WslcReleaseContainer(_In_ WslcContainer container)
 try
 {
-    // Reject release attempts originating from the container's own IO thread.
+    // Joining another IO worker from a callback can form a reciprocal wait.
     {
         auto* peek = CheckAndGetInternalType(container);
         auto ioCallback = peek->ioCallbacks.load();
-        RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE), ioCallback && ioCallback->IsOnIOCallbackThread());
+        RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE), ioCallback && IOCallback::IsOnIOCallbackThread());
     }
 
     auto internalType = CheckAndGetInternalTypeUniquePointer(container);
@@ -1031,13 +1031,9 @@ CATCH_RETURN();
 STDAPI WslcReleaseProcess(_In_ WslcProcess process)
 try
 {
-    // Reject release attempts originating from the process's own IO thread.
     {
         auto* peek = CheckAndGetInternalType(process);
-        if (peek->ioCallbacks && peek->ioCallbacks->IsOnIOCallbackThread())
-        {
-            RETURN_HR(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
-        }
+        RETURN_HR_IF(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE), peek->ioCallbacks && IOCallback::IsOnIOCallbackThread());
     }
 
     auto internalType = CheckAndGetInternalTypeUniquePointer(process);

@@ -30,7 +30,7 @@ struct IOCallback
     void Complete();
 
     bool IsActivated() const noexcept;
-    bool IsOnIOCallbackThread() const noexcept;
+    static bool IsOnIOCallbackThread() noexcept;
 
     static bool HasIOCallback(const WslcContainerProcessOptionsInternal* options);
     static bool HasIOCallback(const WslcContainerProcessIOCallbackOptions& options);
