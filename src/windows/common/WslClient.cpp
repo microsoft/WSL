@@ -326,12 +326,16 @@ int ImportDistribution(_In_ std::wstring_view commandLine)
     std::filesystem::path filePath;
     ULONG flags = LXSS_IMPORT_DISTRO_FLAGS_NO_OOBE;
     DWORD version = LXSS_WSL_VERSION_DEFAULT;
+    std::optional<std::wstring> fsType;
+    std::optional<std::wstring> fsMountOptions;
 
     parser.AddPositionalArgument(name, 0);
     parser.AddPositionalArgument(AbsolutePath(installPath), 1);
     parser.AddPositionalArgument(filePath, 2);
     parser.AddArgument(WslVersion(version), WSL_IMPORT_ARG_VERSION);
     parser.AddArgument(SetFlag<LXSS_IMPORT_DISTRO_FLAGS_VHD, ULONG>{flags}, WSL_IMPORT_ARG_VHD);
+    parser.AddArgument(fsType, WSL_IMPORT_ARG_FS_TYPE);
+    parser.AddArgument(fsMountOptions, WSL_IMPORT_ARG_FS_MOUNT_OPTIONS);
 
     parser.Parse();
 
@@ -392,7 +396,15 @@ int ImportDistribution(_In_ std::wstring_view commandLine)
     {
         wsl::windows::common::HandleConsoleProgressBar progressBar(fileHandle, Localization::MessageImportProgress());
         wsl::windows::common::SvcComm service;
-        service.RegisterDistribution(name, version, fileHandle, installPath->c_str(), flags);
+        service.RegisterDistribution(
+            name,
+            version,
+            fileHandle,
+            installPath->c_str(),
+            flags,
+            std::nullopt,
+            fsType.has_value() ? fsType->c_str() : nullptr,
+            fsMountOptions.has_value() ? fsMountOptions->c_str() : nullptr);
     }
 
     directory_cleanup.release();
@@ -402,18 +414,28 @@ int ImportDistribution(_In_ std::wstring_view commandLine)
 
 int ImportDistributionInplace(_In_ std::wstring_view commandLine)
 {
-    // Parse the command line.
-    int argc = 0;
-    const wil::unique_hlocal_ptr<LPWSTR[]> argv{CommandLineToArgvW(std::wstring(commandLine).c_str(), &argc)};
-    THROW_LAST_ERROR_IF(!argv);
+    ArgumentParser parser(std::wstring{commandLine}, WSL_BINARY_NAME);
+    LPCWSTR name{};
+    std::filesystem::path vhdPath;
+    std::optional<std::wstring> fsType;
+    std::optional<std::wstring> fsMountOptions;
 
-    THROW_HR_IF(WSL_E_INVALID_USAGE, argc != 2);
+    parser.AddPositionalArgument(name, 0);
+    parser.AddPositionalArgument(vhdPath, 1);
+    parser.AddArgument(fsType, WSL_IMPORT_INPLACE_ARG_FS_TYPE);
+    parser.AddArgument(fsMountOptions, WSL_IMPORT_INPLACE_ARG_FS_MOUNT_OPTIONS);
+    parser.Parse();
 
-    const auto name(argv[0]);
-    const auto filePath = wsl::windows::common::filesystem::GetFullPath(argv[1]);
+    THROW_HR_IF(WSL_E_INVALID_USAGE, name == nullptr || vhdPath.empty());
+
+    const auto filePath = wsl::windows::common::filesystem::GetFullPath(vhdPath.c_str());
 
     wsl::windows::common::SvcComm service;
-    service.ImportDistributionInplace(name, filePath.c_str());
+    service.ImportDistributionInplace(
+        name,
+        filePath.c_str(),
+        fsType.has_value() ? fsType->c_str() : nullptr,
+        fsMountOptions.has_value() ? fsMountOptions->c_str() : nullptr);
     wsl::windows::common::wslutil::PrintSystemError(ERROR_SUCCESS);
     return 0;
 }
@@ -434,6 +456,8 @@ int Install(_In_ std::wstring_view commandLine)
     bool noDistribution = false;
     bool legacy = false;
     bool webDownload = IsWindowsServer();
+    std::optional<std::wstring> fsType;
+    std::optional<std::wstring> fsMountOptions;
 
     ArgumentParser parser(std::wstring{commandLine}, WSL_BINARY_NAME);
     parser.AddPositionalArgument(distroArgument, 0);
@@ -451,6 +475,8 @@ int Install(_In_ std::wstring_view commandLine)
     parser.AddArgument(g_promptBeforeExit, WSL_INSTALL_ARG_PROMPT_BEFORE_EXIT_OPTION);
     parser.AddArgument(SizeString(vhdSize), WSL_INSTALL_ARG_VHD_SIZE);
     parser.AddArgument(fixedVhd, WSL_INSTALL_ARG_FIXED_VHD);
+    parser.AddArgument(fsType, WSL_INSTALL_ARG_FS_TYPE);
+    parser.AddArgument(fsMountOptions, WSL_INSTALL_ARG_FS_MOUNT_OPTIONS);
 
     parser.Parse();
 
@@ -507,7 +533,9 @@ int Install(_In_ std::wstring_view commandLine)
             file,
             location.has_value() ? location->c_str() : nullptr,
             fixedVhd ? LXSS_IMPORT_DISTRO_FLAGS_FIXED_VHD : 0,
-            vhdSize);
+            vhdSize,
+            fsType.has_value() ? fsType->c_str() : nullptr,
+            fsMountOptions.has_value() ? fsMountOptions->c_str() : nullptr);
 
         wsl::windows::common::wslutil::PrintMessage(Localization::MessageDistributionInstalled(installedName.get()), stdout);
 
@@ -533,7 +561,7 @@ int Install(_In_ std::wstring_view commandLine)
     if (!noDistribution && (legacy || !rebootRequired))
     {
         auto result = WslInstall::InstallDistribution(
-            installResult, distroArgument, version, !noLaunchAfterInstall, webDownload, legacy, fixedVhd, name, location, vhdSize);
+            installResult, distroArgument, version, !noLaunchAfterInstall, webDownload, legacy, fixedVhd, name, location, vhdSize, fsType, fsMountOptions);
 
         std::optional<std::wstring> flavor;
         if (installResult.Distribution.has_value())
@@ -874,6 +902,7 @@ int Manage(_In_ std::wstring_view commandLine)
     std::optional<std::wstring> defaultUser;
     std::optional<uint64_t> resize;
     bool compact = false;
+    std::optional<std::wstring> fsMountOptions;
     bool allowUnsafe = false;
 
     ArgumentParser parser(std::wstring{commandLine}, WSL_BINARY_NAME, 0);
@@ -883,6 +912,7 @@ int Manage(_In_ std::wstring_view commandLine)
     parser.AddArgument(defaultUser, WSL_MANAGE_ARG_SET_DEFAULT_USER_OPTION_LONG);
     parser.AddArgument(SizeString(resize), WSL_MANAGE_ARG_RESIZE_OPTION_LONG, WSL_MANAGE_ARG_RESIZE_OPTION);
     parser.AddArgument(compact, WSL_MANAGE_ARG_COMPACT_OPTION_LONG);
+    parser.AddArgument(fsMountOptions, WSL_MANAGE_ARG_SET_FS_MOUNT_OPTIONS_LONG);
     parser.AddArgument(allowUnsafe, WSL_MANAGE_ARG_ALLOW_UNSAFE);
     parser.Parse();
 
@@ -891,7 +921,7 @@ int Manage(_In_ std::wstring_view commandLine)
     wsl::windows::common::SvcComm service;
     auto distroGuid = service.GetDistributionId(distribution);
 
-    if (sparse.has_value() + move.has_value() + defaultUser.has_value() + resize.has_value() + compact != 1)
+    if (sparse.has_value() + move.has_value() + defaultUser.has_value() + resize.has_value() + compact + fsMountOptions.has_value() != 1)
     {
         THROW_HR(WSL_E_INVALID_USAGE);
     }
@@ -942,6 +972,10 @@ int Manage(_In_ std::wstring_view commandLine)
         const auto result = service.CompactDistribution(&distroGuid);
         progress.End();
         THROW_IF_FAILED(result);
+    }
+    else if (fsMountOptions)
+    {
+        service.SetFsMountOptions(&distroGuid, fsMountOptions->c_str());
     }
 
     wsl::windows::common::wslutil::PrintSystemError(ERROR_SUCCESS);
@@ -1670,7 +1704,6 @@ int WslMain(_In_ std::wstring_view commandLine)
         }
         else if (argument == WSL_IMPORT_INPLACE_ARG)
         {
-            commandLine = wsl::windows::common::helpers::ConsumeArgument(commandLine, argument);
             return ImportDistributionInplace(commandLine);
         }
         else if ((argument == WSL_LIST_ARG) || (argument == WSL_LIST_ARG_LONG))

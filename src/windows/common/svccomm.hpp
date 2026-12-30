@@ -73,7 +73,11 @@ public:
 
     GUID GetDistributionId(_In_ LPCWSTR Name, _In_ ULONG Flags = 0) const;
 
-    GUID ImportDistributionInplace(_In_ LPCWSTR Name, _In_ LPCWSTR VhdPath) const;
+    GUID ImportDistributionInplace(
+        _In_ LPCWSTR Name,
+        _In_ LPCWSTR VhdPath,
+        _In_opt_ LPCWSTR FsType = nullptr,
+        _In_opt_ LPCWSTR FsMountOptions = nullptr) const;
 
     MountResult MountDisk(_In_ LPCWSTR Disk, _In_ ULONG Flags, _In_ ULONG PartitionIndex, _In_opt_ LPCWSTR Name, _In_opt_ LPCWSTR Type, _In_opt_ LPCWSTR Options) const;
 
@@ -84,6 +88,8 @@ public:
         _In_ LPCWSTR TargetDirectory,
         _In_ ULONG Flags,
         _In_ std::optional<uint64_t> VhdSize = std::nullopt,
+        _In_opt_ LPCWSTR FsType = nullptr,
+        _In_opt_ LPCWSTR FsMountOptions = nullptr,
         _In_opt_ LPCWSTR PackageFamilyName = nullptr) const;
 
     HRESULT
@@ -96,6 +102,8 @@ public:
 
     HRESULT
     SetSparse(_In_ LPCGUID DistroGuid, _In_ BOOL Sparse, _In_ BOOL AllowUnsafe) const;
+
+    void SetFsMountOptions(_In_ LPCGUID DistroGuid, _In_ LPCWSTR FsMountOptions) const;
 
     HRESULT
     SetVersion(_In_ LPCGUID DistroGuid, _In_ ULONG Version) const;

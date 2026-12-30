@@ -1872,7 +1872,8 @@ Return Value:
     catch (...)
     {
         errno = wil::ResultFromCaughtException();
-        LOG_ERROR("mount({}, {}, {}, {:#x}, {}) failed {}", Source, Target, Type, MountFlags, Options, errno);
+        // The options string can include user-supplied values. Keep it out of diagnostics.
+        LOG_ERROR("mount({}, {}, {}, {:#x}) failed {}", Source, Target, Type, MountFlags, errno);
         return -errno;
     }
 
