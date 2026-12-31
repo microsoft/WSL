@@ -436,7 +436,7 @@ def read_tar(node, file, elf_magic: str):
                 return None
 
             content = tar.extractfile(real_path)
-            config = configparser.ConfigParser()
+            config = configparser.ConfigParser(interpolation=None)
             config.read_string(content.read().decode())
 
             keys = read_config_keys(config)
