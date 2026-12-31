@@ -202,6 +202,10 @@ Install using 'wsl.exe {} &lt;Distro&gt;'.
   <data name="MessageExportFailed" xml:space="preserve">
     <value>Exporting the distribution failed.</value>
   </data>
+  <data name="MessageExportPathIsDirectory" xml:space="preserve">
+    <value>Cannot export to '{}' because it is a directory.</value>
+    <comment>{FixedPlaceholder="{}"}Command line arguments, file names and string inserts should not be translated</comment>
+  </data>
   <data name="MessageFsUpgradeNeeded" xml:space="preserve">
     <value>Performing one-time upgrade of the Windows Subsystem for Linux file system for this distribution...</value>
   </data>
