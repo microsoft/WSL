@@ -480,7 +480,7 @@ def read_tar(node, file, elf_magic: str):
 
         if validate_mode('/etc/wsl.conf', [oct(0o664), oct(0o644)], 0, 0, optional=True, follow_symlink=True):
             config = validate_config('/etc/wsl.conf', WSL_CONF_KEYS)
-            if config.get('boot.systemd', False):
+            if config.get('boot.systemd', '').casefold() in ('1', 'true'):
                 validate_mode('/sbin/init', [oct(0o775), oct(0o755), oct(0o555)], 0, 0, magic=elf_magic, follow_symlink=True)
 
             if (default_user := config.get('user.default')) is not None:
