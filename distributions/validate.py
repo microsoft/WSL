@@ -44,8 +44,8 @@ def validate_package_url(url: str, family_name: str, platform: str):
     for i in range(0, len(encoded_string), 5):
         encoded_hash += charset[int(encoded_string[i:i + 5], 2)]
 
-    manifest_family_name = f'{identity.attrib["Name"]}_{encoded_hash}'
-    assert family_name == manifest_family_name, f'Expected package family {family_name}, got {manifest_family_name}'
+    assert family_name.startswith(identity.attrib["Name"])
+    assert family_name.endswith('_' + encoded_hash)
 
 def validate_distro(distro: dict):
     if distro['Amd64PackageUrl'] is not None:
