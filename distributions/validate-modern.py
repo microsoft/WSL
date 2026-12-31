@@ -202,7 +202,7 @@ def read_config_keys(config: configparser.ConfigParser) -> dict:
 
     for section in config.sections():
         for key in config[section].keys():
-            keys[f'{section}.{key.lower()}'] = config[section][key]
+            keys[f'{section}.{key}'.casefold()] = config[section][key]
 
     return keys
 
@@ -441,7 +441,7 @@ def read_tar(node, file, elf_magic: str):
 
             keys = read_config_keys(config)
 
-            unexpected_keys = [e for e in keys if e.casefold() not in valid_keys]
+            unexpected_keys = [key for key in keys if key not in valid_keys]
             if unexpected_keys:
                 error(node, f'Found unexpected_keys in "{path}": {unexpected_keys}')
             else:
