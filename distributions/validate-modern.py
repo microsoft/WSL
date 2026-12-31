@@ -10,7 +10,9 @@ import magic
 import os.path
 import git
 import re
+import shlex
 import sys
+from io import StringIO
 from github import Github
 
 
@@ -22,7 +24,7 @@ MAGIC = magic.Magic()
 X64_ELF_MAGIC = re.compile('^ELF 64-bit.* x86-64, version 1')
 ARM64_ELF_MAGIC = re.compile('^ELF 64-bit.* ARM aarch64, version 1')
 
-KNOWN_TAR_FORMATS = {'^XZ compressed data.*': True, '^gzip compressed data.*': True}
+KNOWN_TAR_FORMATS = {'^XZ compressed data.*': True, '^gzip compressed data.*': True, '^bzip2 compressed data.*': True}
 
 DISCOURAGED_SYSTEM_UNITS = ['systemd-resolved.service',
                             'systemd-networkd.service',
@@ -48,11 +50,15 @@ WSL_CONF_KEYS = ['automount.cgroups',
                  'automount.options',
                  'automount.root',
                  'boot.command',
+                 'boot.inittimeout',
                  'boot.protectbinfmt',
                  'boot.systemd',
                  'fileserver.enabled',
+                 'fileserver.logfile',
+                 'fileserver.loglevel',
+                 'fileserver.logtruncate',
                  'filesystem.umask',
-                 'general.hostname',
+                 'general.guiapplications',
                  'gpu.appendlibpath',
                  'gpu.enabled',
                  'interop.appendwindowspath',
@@ -191,13 +197,51 @@ def report_status_on_pr(manifest: str):
         escaped = format_list(text).replace('\n', '%0A')
         print(f'::warning file={manifest},line={line}::Warning: {escaped}')
 
+def config_lines(text: str):
+    source = StringIO(text, newline=None)
+    while True:
+        line = []
+        quoted = False
+        while char := source.read(1):
+            if char == '\n':
+                break
+            if char == '#' and not quoted:
+                source.readline()
+                break
+            if char == '"':
+                quoted = not quoted
+            elif char == '\\':
+                escape = source.read(1)
+                if escape == '\n':
+                    continue
+                char += escape
+            line.append(char)
+
+        if quoted:
+            raise ValueError('Unterminated double quote')
+        yield ''.join(line)
+        if not char:
+            return
+
+def decode_config_value(value: str) -> str:
+    escapes = {'\\': '\\', '"': '"', 'b': '\b', 'n': '\n', 't': '\t'}
+
+    def decode(match):
+        escape = match[1]
+        if escape is None:
+            return ''
+        if escape not in escapes:
+            raise ValueError(f'Invalid escape sequence: \\{escape}')
+        return escapes[escape]
+
+    return re.sub(r'\\(.?)|"', decode, value)
 
 def read_config_keys(config: configparser.ConfigParser) -> dict:
     keys = {}
 
     for section in config.sections():
         for key in config[section].keys():
-            keys[f'{section}.{key.lower()}'] = config[section][key]
+            keys[f'{section}.{key}'.casefold()] = decode_config_value(config[section][key])
 
     return keys
 
@@ -431,12 +475,15 @@ def read_tar(node, file, elf_magic: str):
                 return None
 
             content = tar.extractfile(real_path)
-            config = configparser.ConfigParser()
-            config.read_string(content.read().decode())
+            config = configparser.ConfigParser(interpolation=None)
+            try:
+                config.read_file(config_lines(content.read().decode()))
+                keys = read_config_keys(config)
+            except (configparser.Error, ValueError) as ex:
+                error(node, f'Invalid configuration in "{path}": {ex}')
+                return {}
 
-            keys = read_config_keys(config)
-
-            unexpected_keys = [e for e in keys if e.casefold() not in valid_keys]
+            unexpected_keys = [key for key in keys if key not in valid_keys]
             if unexpected_keys:
                 error(node, f'Found unexpected_keys in "{path}": {unexpected_keys}')
             else:
@@ -449,10 +496,18 @@ def read_tar(node, file, elf_magic: str):
             config = validate_config('/etc/wsl-distribution.conf', ['oobe.command', 'oobe.defaultuid', 'shortcut.icon', 'shortcut.enabled', 'oobe.defaultname', 'windowsterminal.profiletemplate', 'windowsterminal.enabled'])
 
             if oobe_command := config.get('oobe.command', None):
-                validate_mode(oobe_command, [oct(0o775), oct(0o755)], 0, 0)
+                try:
+                    args = shlex.split(oobe_command)
+                    if not args or not args[0]:
+                        raise ValueError('missing executable')
+                except ValueError as ex:
+                    error(node, f'Invalid oobe.command: {ex}')
+                else:
+                    executable = args[0]
+                    validate_mode(executable, [oct(0o775), oct(0o755)], 0, 0)
 
-                if not oobe_command.startswith(USR_LIB_WSL) and not oobe_command.startswith(USR_LIBEXEC_WSL):
-                    warning(node, f'value for oobe.command is not under {USR_LIB_WSL} or {USR_LIBEXEC_WSL}: "{oobe_command}"')
+                    if not executable.startswith((USR_LIB_WSL, USR_LIBEXEC_WSL)):
+                        warning(node, f'value for oobe.command is not under {USR_LIB_WSL} or {USR_LIBEXEC_WSL}: "{executable}"')
 
             if defaultUid := config.get('oobe.defaultuid', None):
                 if defaultUid != '1000':
@@ -476,7 +531,7 @@ def read_tar(node, file, elf_magic: str):
 
         if validate_mode('/etc/wsl.conf', [oct(0o664), oct(0o644)], 0, 0, optional=True, follow_symlink=True):
             config = validate_config('/etc/wsl.conf', WSL_CONF_KEYS)
-            if config.get('boot.systemd', False):
+            if config.get('boot.systemd', '').casefold() in ('1', 'true'):
                 validate_mode('/sbin/init', [oct(0o775), oct(0o755), oct(0o555)], 0, 0, magic=elf_magic, follow_symlink=True)
 
             if (default_user := config.get('user.default')) is not None:
