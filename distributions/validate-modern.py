@@ -10,6 +10,7 @@ import magic
 import os.path
 import git
 import re
+import shlex
 import sys
 from github import Github
 
@@ -453,10 +454,18 @@ def read_tar(node, file, elf_magic: str):
             config = validate_config('/etc/wsl-distribution.conf', ['oobe.command', 'oobe.defaultuid', 'shortcut.icon', 'shortcut.enabled', 'oobe.defaultname', 'windowsterminal.profiletemplate', 'windowsterminal.enabled'])
 
             if oobe_command := config.get('oobe.command', None):
-                validate_mode(oobe_command, [oct(0o775), oct(0o755)], 0, 0)
+                try:
+                    args = shlex.split(oobe_command)
+                    if not args or not args[0]:
+                        raise ValueError('missing executable')
+                except ValueError as ex:
+                    error(node, f'Invalid oobe.command: {ex}')
+                else:
+                    executable = args[0]
+                    validate_mode(executable, [oct(0o775), oct(0o755)], 0, 0)
 
-                if not oobe_command.startswith(USR_LIB_WSL) and not oobe_command.startswith(USR_LIBEXEC_WSL):
-                    warning(node, f'value for oobe.command is not under {USR_LIB_WSL} or {USR_LIBEXEC_WSL}: "{oobe_command}"')
+                    if not executable.startswith((USR_LIB_WSL, USR_LIBEXEC_WSL)):
+                        warning(node, f'value for oobe.command is not under {USR_LIB_WSL} or {USR_LIBEXEC_WSL}: "{executable}"')
 
             if defaultUid := config.get('oobe.defaultuid', None):
                 if defaultUid != '1000':
