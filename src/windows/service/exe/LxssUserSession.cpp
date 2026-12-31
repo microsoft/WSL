@@ -2966,7 +2966,7 @@ std::shared_ptr<LxssRunningInstance> LxssUserSessionImpl::_CreateInstance(_In_op
 
     // Determine the idle timeout for the instance. A value of less than zero indicates that the instance
     // should never be idle-terminated.
-    if (instance->GetIdleTimeout() >= 0)
+    if (const auto idleTimeout = instance->GetIdleTimeout(); idleTimeout >= 0)
     {
         // Register a client termination callback with the lifetime manager. If the
         // ignore client callback flag is specified and there are no other clients,
@@ -2978,8 +2978,12 @@ std::shared_ptr<LxssRunningInstance> LxssUserSessionImpl::_CreateInstance(_In_op
         }
 
         const auto clientKey = instance->GetLifetimeManagerId();
+        const auto initialMs = gsl::narrow_cast<DWORD>(idleTimeout);
         m_lifetimeManager.RegisterCallback(
-            clientKey, std::bind(s_TerminateInstance, this, registration.Id(), clientKey, true), currentProcess.get(), instance->GetIdleTimeout());
+            clientKey,
+            std::bind(s_TerminateInstance, this, registration.Id(), clientKey, true),
+            currentProcess.get(),
+            {.initialMs = initialMs, .retryMs = initialMs == 0 ? wsl::core::Config::c_defaultInstanceIdleTimeoutMs : initialMs});
     }
 
     // If the system distro flag was specified, return the system distro for the instance.
