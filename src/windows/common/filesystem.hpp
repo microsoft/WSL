@@ -48,6 +48,8 @@ struct TempFile
     wil::unique_hfile Handle;
     TempFileFlags Flags = TempFileFlags::None;
 
+    static TempFile CreateProtected(std::filesystem::path path);
+
     TempFile(
         _In_ DWORD DesiredAccess,
         _In_ DWORD ShareMode,
@@ -71,6 +73,11 @@ struct TempFile
         std::swap(Handle, other.Handle);
         std::swap(Flags, other.Flags);
         return *this;
+    }
+
+private:
+    TempFile(std::filesystem::path path, wil::unique_hfile handle) : Path(std::move(path)), Handle(std::move(handle))
+    {
     }
 };
 

@@ -9,7 +9,7 @@ Module Name:
 Abstract:
 
     This file contains unit tests for the helpers in src/windows/common/filesystem.cpp.
-    These tests only read from the local filesystem so they do not require an installed distribution.
+    These tests only use the local filesystem so they do not require an installed distribution.
 
 --*/
 
@@ -24,6 +24,7 @@ using wsl::windows::common::filesystem::MakeStagingDirectory;
 using wsl::windows::common::filesystem::PosixBaseName;
 using wsl::windows::common::filesystem::StagingDirectory;
 using wsl::windows::common::filesystem::StripTrailingSeparators;
+using wsl::windows::common::filesystem::TempFile;
 
 namespace {
 
@@ -203,6 +204,106 @@ namespace FilesystemUnitTests {
 class FilesystemUnitTests
 {
     WSL_TEST_CLASS(FilesystemUnitTests)
+
+    TEST_METHOD(CreateProtected_ReplacesExistingFile)
+    {
+        const StagingDirectory root(std::filesystem::temp_directory_path());
+
+        const auto path = root.Path() / L"existing.msix";
+        WriteFileContent(path, "original");
+
+        auto file = TempFile::CreateProtected(path);
+        VERIFY_IS_TRUE(WriteFile(file.Handle.get(), "new", 3, nullptr, nullptr));
+
+        wil::unique_hfile other(CreateFileW(
+            path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+
+        const auto error = GetLastError();
+        VERIFY_IS_FALSE(!!other);
+
+        VERIFY_ARE_EQUAL(ERROR_SHARING_VIOLATION, error);
+
+        file.Handle.reset();
+        VERIFY_ARE_EQUAL(std::string{"new"}, ReadFileContent(path));
+    }
+
+    TEST_METHOD(CreateProtected_RejectsInUseFile)
+    {
+        const StagingDirectory root(std::filesystem::temp_directory_path());
+        const auto path = root.Path() / L"inuse.msix";
+        auto file = TempFile::CreateProtected(path);
+
+        VERIFY_THROWS_SPECIFIC(TempFile::CreateProtected(path), wil::ResultException, [](const wil::ResultException& e) {
+            return e.GetErrorCode() == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION);
+        });
+    }
+
+    TEST_METHOD(CreateProtected_SetsPermissions)
+    {
+        const StagingDirectory root(std::filesystem::temp_directory_path());
+        const auto path = root.Path() / L"protected.msix";
+
+        auto file = TempFile::CreateProtected(path);
+        VERIFY_ARE_EQUAL(path.wstring(), file.Path.wstring());
+
+        wil::unique_hlocal_security_descriptor descriptor;
+        PSID owner{};
+        PACL acl{};
+        VERIFY_ARE_EQUAL(
+            ERROR_SUCCESS,
+            GetSecurityInfo(
+                file.Handle.get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr, &acl, nullptr, &descriptor));
+
+        const auto user = wil::get_token_information<TOKEN_USER>(GetCurrentThreadEffectiveToken());
+        VERIFY_IS_TRUE(EqualSid(owner, user->User.Sid));
+
+        SECURITY_DESCRIPTOR_CONTROL control{};
+        DWORD revision{};
+        VERIFY_IS_TRUE(GetSecurityDescriptorControl(descriptor.get(), &control, &revision));
+
+        VERIFY_IS_TRUE(WI_IsFlagSet(control, SE_DACL_PROTECTED));
+        VERIFY_IS_NOT_NULL(acl);
+        VERIFY_ARE_EQUAL(2u, acl->AceCount);
+
+        bool foundUser = false;
+        bool foundSystem = false;
+        for (DWORD index = 0; index < acl->AceCount; ++index)
+        {
+            void* entry{};
+            VERIFY_IS_TRUE(!!GetAce(acl, index, &entry));
+            const auto ace = static_cast<ACCESS_ALLOWED_ACE*>(entry);
+            VERIFY_ARE_EQUAL(ACCESS_ALLOWED_ACE_TYPE, ace->Header.AceType);
+            if (ace->Mask == FILE_ALL_ACCESS)
+            {
+                VERIFY_IS_TRUE(!!EqualSid(&ace->SidStart, user->User.Sid));
+                foundUser = true;
+            }
+            else
+            {
+                VERIFY_ARE_EQUAL(FILE_GENERIC_READ, ace->Mask);
+                VERIFY_IS_TRUE(!!IsWellKnownSid(&ace->SidStart, WinLocalSystemSid));
+                foundSystem = true;
+            }
+        }
+
+        VERIFY_IS_TRUE(foundUser && foundSystem);
+    }
+
+    TEST_METHOD(CreateProtected_RequiresExclusiveAccess)
+    {
+        const StagingDirectory root(std::filesystem::temp_directory_path());
+        const auto path = root.Path() / L"exclusive.msix";
+        auto file = TempFile::CreateProtected(path);
+
+        for (const auto access : std::array<DWORD, 3>{GENERIC_READ, GENERIC_WRITE, DELETE})
+        {
+            wil::unique_hfile other(CreateFileW(
+                path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
+            const auto error = GetLastError();
+            VERIFY_IS_FALSE(!!other);
+            VERIFY_ARE_EQUAL(ERROR_SHARING_VIOLATION, error);
+        }
+    }
 
     // A relative path naming a file that does not exist must still resolve to an absolute path.
     // std::filesystem::weakly_canonical cannot do this on its own: it builds its result from the

@@ -524,6 +524,37 @@ wsl::windows::common::filesystem::TempFile::TempFile(
     THROW_LAST_ERROR_IF(!Handle);
 }
 
+wsl::windows::common::filesystem::TempFile wsl::windows::common::filesystem::TempFile::CreateProtected(std::filesystem::path path)
+{
+    const auto tokenUser = wil::get_token_information<TOKEN_USER>(GetCurrentThreadEffectiveToken());
+
+    wil::unique_hlocal_string userSid;
+    THROW_IF_WIN32_BOOL_FALSE(ConvertSidToStringSidW(tokenUser->User.Sid, &userSid));
+
+    // Block inherited permissions, give the current user ownership and full control, and grant SYSTEM read access.
+    const auto sddl = std::format(L"O:{0}D:P(A;;FA;;;{0})(A;;FR;;;SY)", userSid.get());
+
+    wil::unique_hlocal_security_descriptor descriptor;
+    THROW_IF_WIN32_BOOL_FALSE(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr));
+
+    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor.get(), FALSE};
+    const auto create = [&]() {
+        return CreateFileW(path.c_str(), GENERIC_WRITE, 0, &attributes, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+    };
+
+    wil::unique_hfile handle(create());
+    if (!handle && GetLastError() == ERROR_FILE_EXISTS)
+    {
+        // Try again if the file already existed in case it was leaked by a previous install attempt.
+        THROW_LAST_ERROR_IF(!DeleteFileW(path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND);
+        handle.reset(create());
+    }
+
+    THROW_LAST_ERROR_IF(!handle);
+
+    return TempFile(std::move(path), std::move(handle));
+}
+
 wsl::windows::common::filesystem::TempFile::~TempFile()
 {
     // If the delete on close flag is not set, close the handle and delete the file.
