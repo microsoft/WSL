@@ -12,6 +12,7 @@ import git
 import re
 import shlex
 import sys
+from io import StringIO
 from github import Github
 
 
@@ -196,13 +197,51 @@ def report_status_on_pr(manifest: str):
         escaped = format_list(text).replace('\n', '%0A')
         print(f'::warning file={manifest},line={line}::Warning: {escaped}')
 
+def config_lines(text: str):
+    source = StringIO(text, newline=None)
+    while True:
+        line = []
+        quoted = False
+        while char := source.read(1):
+            if char == '\n':
+                break
+            if char == '#' and not quoted:
+                source.readline()
+                break
+            if char == '"':
+                quoted = not quoted
+            elif char == '\\':
+                escape = source.read(1)
+                if escape == '\n':
+                    continue
+                char += escape
+            line.append(char)
+
+        if quoted:
+            raise ValueError('Unterminated double quote')
+        yield ''.join(line)
+        if not char:
+            return
+
+def decode_config_value(value: str) -> str:
+    escapes = {'\\': '\\', '"': '"', 'b': '\b', 'n': '\n', 't': '\t'}
+
+    def decode(match):
+        escape = match[1]
+        if escape is None:
+            return ''
+        if escape not in escapes:
+            raise ValueError(f'Invalid escape sequence: \\{escape}')
+        return escapes[escape]
+
+    return re.sub(r'\\(.?)|"', decode, value)
 
 def read_config_keys(config: configparser.ConfigParser) -> dict:
     keys = {}
 
     for section in config.sections():
         for key in config[section].keys():
-            keys[f'{section}.{key}'.casefold()] = config[section][key]
+            keys[f'{section}.{key}'.casefold()] = decode_config_value(config[section][key])
 
     return keys
 
@@ -437,9 +476,12 @@ def read_tar(node, file, elf_magic: str):
 
             content = tar.extractfile(real_path)
             config = configparser.ConfigParser(interpolation=None)
-            config.read_string(content.read().decode())
-
-            keys = read_config_keys(config)
+            try:
+                config.read_file(config_lines(content.read().decode()))
+                keys = read_config_keys(config)
+            except (configparser.Error, ValueError) as ex:
+                error(node, f'Invalid configuration in "{path}": {ex}')
+                return {}
 
             unexpected_keys = [key for key in keys if key not in valid_keys]
             if unexpected_keys:
