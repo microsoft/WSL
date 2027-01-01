@@ -21,7 +21,7 @@
 - `InitProcess()` throws if the container was not configured with one.
 - `ConnectNetwork()` and `DisconnectNetwork()` work on created or running containers. The network may be referenced by name, full ID, or unique ID prefix. `ConnectNetwork()` throws if `network` is null; `DisconnectNetwork()` throws if `nameOrId` is empty.
 - `ConnectNetwork()` and `DisconnectNetwork()` require WSL 3.1.0 or later and throw `WSLC_E_RUNTIME_UPDATE_NEEDED` on older runtimes.
-- `Close()` waits for native init-process IO callback rundown when called outside that callback. Calling it from that callback fails and leaves the container open. See [Shutdown and DLL lifetime](../index.md#shutdown-and-dll-lifetime).
+- `Close()` waits for native init-process IO callback rundown, including the callbacks of previous runs of a restarted container, when called outside those callbacks. Calling it from one of those callbacks, or from a thread serving a synchronous COM call made by one, fails and leaves the container open. See [Shutdown and DLL lifetime](../index.md#shutdown-and-dll-lifetime).
 
 **Examples**
 

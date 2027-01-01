@@ -199,12 +199,26 @@ WslcContainer Container::ToHandle()
 
 void Container::Close()
 {
+    // Closing waits for the init process callbacks, so it can't be done from one of them, including through a synchronous COM
+    // call made from one. The native release only recognizes the IO thread of the current run.
+    if (m_initProcess && m_initProcess->IsInIOCallback())
+    {
+        throw winrt::hresult_error(HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE_STATE));
+    }
+
     // Keep the init process callback context alive until native container release succeeds.
     // EnsureNotClosed() rejects native operations after a successful Close().
     if (m_container)
     {
         winrt::check_hresult(WslcReleaseContainer(m_container.get()));
         std::ignore = m_container.release();
+    }
+
+    // The native release only waits for the callbacks of the current run. The init process releases the handles of previous
+    // runs on a worker, which waits for their callbacks.
+    if (m_initProcess)
+    {
+        m_initProcess->WaitForDeferredReleases();
     }
 
     m_initProcess = nullptr;
