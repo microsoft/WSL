@@ -233,8 +233,8 @@
                 "FriendlyName": "Arch Linux",
                 "Default": true,
                 "Amd64Url": {
-                    "Url": "https://fastly.mirror.pkgbuild.com/wsl/2026.12.01.184269/archlinux-2026.12.01.184269.wsl",
-                    "Sha256": "6708abd8ea7ed1af3b9eb7f424d0eb8afe28ae329d7187454c3d9e6bf6b3c698"
+                    "Url": "https://fastly.mirror.pkgbuild.com/wsl/2027.01.01.192509/archlinux-2027.01.01.192509.wsl",
+                    "Sha256": "df95f266c9369d1fb178d9332ef699d23dd5fe9e2d5660d70d562531ff8cc29c"
                 }
             }
         ],
