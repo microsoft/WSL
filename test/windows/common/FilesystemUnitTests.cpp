@@ -24,6 +24,8 @@ using wsl::windows::common::filesystem::MakeStagingDirectory;
 using wsl::windows::common::filesystem::PosixBaseName;
 using wsl::windows::common::filesystem::StagingDirectory;
 using wsl::windows::common::filesystem::StripTrailingSeparators;
+using wsl::windows::common::filesystem::TempFile;
+using wsl::windows::common::filesystem::TempFileFlags;
 
 namespace {
 
@@ -388,6 +390,34 @@ class FilesystemUnitTests
 
         VERIFY_IS_TRUE(std::filesystem::is_directory(second));
         VERIFY_ARE_NOT_EQUAL(first.wstring(), second.wstring());
+    }
+
+    // With an extension the caller gets a single file with that extension: the file that
+    // GetTempFilename() created must not be left behind next to it.
+    TEST_METHOD(TempFile_WithExtension_DoesNotLeaveOriginalTmpFileBehind)
+    {
+        TempFile file(GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS, TempFileFlags::None, L"txt");
+        auto cleanup = wil::scope_exit([&] {
+            file.Handle.reset();
+            std::error_code error;
+            std::filesystem::remove(file.Path, error);
+        });
+
+        VERIFY_ARE_EQUAL(L".txt", file.Path.extension().wstring());
+        VERIFY_IS_TRUE(std::filesystem::exists(file.Path));
+
+        auto originalTmpFile = file.Path;
+        originalTmpFile.replace_extension(L".tmp");
+        VERIFY_IS_FALSE(std::filesystem::exists(originalTmpFile));
+    }
+
+    // Without an extension the returned path is the file GetTempFilename() created.
+    TEST_METHOD(TempFile_WithoutExtension_CreatesFileAtPath)
+    {
+        TempFile file(GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS, TempFileFlags::DeleteOnClose);
+
+        VERIFY_ARE_EQUAL(L".tmp", file.Path.extension().wstring());
+        VERIFY_IS_TRUE(std::filesystem::exists(file.Path));
     }
 
     TEST_METHOD(IsRepresentableFileName_AcceptsNamesWindowsCanCreate)

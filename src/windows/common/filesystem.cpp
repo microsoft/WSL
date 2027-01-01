@@ -508,7 +508,19 @@ wsl::windows::common::filesystem::TempFile::TempFile(
     Path = GetTempFilename();
     if (!Extension.empty())
     {
-        Path.replace_extension(Extension);
+        auto extendedPath = Path;
+        extendedPath.replace_extension(Extension);
+
+        if (extendedPath != Path)
+        {
+            // GetTempFilename() creates the file on disk. Move it to the requested
+            // extension so that the original .tmp file isn't left behind.
+            std::error_code error;
+            std::filesystem::rename(Path, extendedPath, error);
+            THROW_HR_IF_MSG(HRESULT_FROM_WIN32(error.value()), !!error, "Failed to rename temp file: %ls", extendedPath.c_str());
+        }
+
+        Path = std::move(extendedPath);
     }
 
     LPSECURITY_ATTRIBUTES SecurityAttributes{};
