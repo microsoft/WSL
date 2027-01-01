@@ -713,6 +713,13 @@ try
 {
     auto msixFile = ExtractMsix(install);
 
+    // The extracted MSIX is only needed while this custom action stages and provisions it.
+    // Without this it is left behind in %TEMP% on every install and upgrade.
+    auto removeMsixFile = wil::scope_exit([&]() {
+        std::error_code error;
+        std::filesystem::remove(msixFile.Path, error);
+    });
+
     // Release a file handle to the MSIX file so that it can be installed.
     msixFile.Handle.reset();
 
