@@ -3737,7 +3737,12 @@ try
     std::string reservedPorts;
     {
         std::ifstream existingReservedPorts{c_reservedPortsPath};
-        std::getline(existingReservedPorts, reservedPorts);
+        if (!std::getline(existingReservedPorts, reservedPorts))
+        {
+            // Writing without the current value would drop existing reservations. Skip the reservation instead.
+            LOG_ERROR("failed to read {}", c_reservedPortsPath);
+            return 0;
+        }
     }
 
     if (Start > 1)
