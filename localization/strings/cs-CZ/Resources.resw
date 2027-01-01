@@ -377,12 +377,12 @@ Příklad: wslpath 'c:\\users'</value>
 "}Command line arguments and file names should not be translated</comment>
   </data>
   <data name="MessageWslconfigUsage" xml:space="preserve">
-    <value>Provádí operace správy na Subsystém Windows pro Linux
+    <value>Provádí operace správy v Subsystému Windows pro Linux
 
-Využití:
+Použití:
     /l, /list [Option]
         Zobrazí seznam registrovaných distribucí.
-        /all - Vypíše všechny distribuce, včetně distribucí, které se
+        /all - Volitelně vypíše všechny distribuce včetně těch, které se
                právě instalují nebo odinstalovávají.
 
         /running - Vypíše pouze distribuce, které jsou aktuálně spuštěné.
@@ -391,10 +391,10 @@ Využití:
         Nastaví distribuci jako výchozí.
 
     /t, /terminate &lt;DistributionName&gt;
-        Ukončí distribuci.
+        Zastaví distribuci.
 
     /u, /unregister &lt;DistributionName&gt;
-        Zruší registraci distribuce a odstraní kořenový systém souborů.</value>
+        Odebere distribuci a trvale odstraní všechny její soubory.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
@@ -405,7 +405,7 @@ Použití: wsl.exe [Argument] [Options...] [CommandLine]
 
 Argumenty pro spouštění binárních souborů Linuxu:
 
-    Pokud není zadaný žádný příkazový řádek, spustí wsl.exe výchozí prostředí.
+    Pokud nezadáte příkazový řádek, wsl.exe spustí výchozí prostředí.
 
     --exec, -e &lt;CommandLine&gt;
         Spustí zadaný příkaz bez použití výchozího linuxového prostředí.
@@ -419,18 +419,18 @@ Argumenty pro spouštění binárních souborů Linuxu:
 Možnosti:
     --cd &lt;Directory&gt;
         Nastaví zadaný adresář jako aktuální pracovní adresář.
-        Pokud se použije ~, použije se domovská cesta uživatele Linuxu. Pokud cesta začíná
-        znakem /, bude interpretována jako absolutní cesta Linuxu.
+        Pokud zadáte ~, použije se cesta k domovskému adresáři uživatele Linuxu. Pokud cesta začíná
+        znakem /, bude se považovat za absolutní cestu v Linuxu.
         V opačném případě musí být hodnota absolutní cestou systému Windows.
 
     --distribution, -d &lt;DistroName&gt;
         Spustí zadanou distribuci.
 
     --distribution-id &lt;DistroGuid&gt;
-        Spustí ID zadané distribuce.
+        Spustí distribuci se zadaným ID.
 
     --user, -u &lt;UserName&gt;
-        Spustí jako zadaný uživatel.
+        Spustí příkaz pod účtem zadaného uživatele.
 
     --system
         Spustí prostředí pro distribuci systému.
@@ -441,7 +441,7 @@ Argumenty pro správu Subsystému Windows pro Linux:
         Zobrazí informace o použití.
 
     --debug-shell
-        Otevře prostředí ladění WSL2 pro diagnostické účely.
+        Otevře ladicí prostředí WSL2 pro účely diagnostiky.
 
     --install [Distro] [Options...]
         Nainstaluje distribuci Subsystému Windows pro Linux.
@@ -452,7 +452,7 @@ Argumenty pro správu Subsystému Windows pro Linux:
                 Povolí podporu WSL1.
 
             --fixed-vhd
-                Vytvořte disk s pevnou velikostí pro uložení distribuce.
+                Vytvoří pro distribuci disk s pevnou velikostí.
 
             --from-file &lt;Path&gt;
                 Nainstaluje distribuci z místního souboru.
@@ -467,7 +467,7 @@ Argumenty pro správu Subsystému Windows pro Linux:
                 Nastaví název distribuce.
 
             --no-distribution
-                Nainstaluje pouze požadované volitelné součásti, nenainstaluje distribuci.
+                Nainstaluje jen požadované volitelné součásti. Distribuci nenainstaluje.
 
             --no-launch, -n
                 Po instalaci nespustí distribuci.
@@ -479,17 +479,17 @@ Argumenty pro správu Subsystému Windows pro Linux:
                 Určuje velikost disku pro uložení distribuce.
 
             --web-download
-                Stáhne distribuci z internetu namísto z Microsoft Storu.
+                Stáhne distribuci z internetu místo z Microsoft Storu.
 
     --manage &lt;Distro&gt; &lt;Options...&gt;
-        Změní specifické možnosti distribuce.
+        Změní možnosti specifické pro distribuci.
 
         Možnosti:
             --move &lt;Location&gt;
                 Přesune distribuci do nového umístění.
 
             --set-sparse, -s &lt;true|false&gt;
-                Nastavte VHD virtuální pevný disk distribuce na zhuštěný, což umožní automatické uvolnění místa na disku.
+                Nastaví VHD distribuce jako řídký soubor, aby se mohlo automaticky uvolňovat místo na disku.
 
             --set-default-user &lt;Username&gt;
                 Nastaví výchozího uživatele distribuce.
@@ -498,20 +498,20 @@ Argumenty pro správu Subsystému Windows pro Linux:
                 Změní velikost disku distribuce na zadanou velikost.
 
             --compact
-                Zkomprimuje soubor VHDX distribuce WSL 2.
+                Zmenší soubor VHDX distribuce WSL 2.
 
     --mount &lt;Disk&gt;
-        Propojí a připojí fyzický nebo virtuální disk ve všech distribucích WSL 2.
+        Připojí fyzický nebo virtuální disk a zpřístupní ho ve všech distribucích WSL 2.
 
         Možnosti:
             --vhd
                 Určuje, že &lt;Disk&gt; odkazuje na virtuální pevný disk.
 
             --bare
-                Propojí disk s WSL2, ale nepřipojí ho.
+                Připojí disk k WSL2, ale nepřipojí ho k systému souborů.
 
             --name &lt;Name&gt;
-                Připojí disk pomocí vlastního názvu přípojného bodu.
+                Připojí disk pod vlastním názvem přípojného bodu.
 
             --type &lt;Type&gt;
                 Systém souborů, který se má použít při připojování disku. Pokud není zadaný, výchozí hodnota je ext4.
@@ -520,25 +520,25 @@ Argumenty pro správu Subsystému Windows pro Linux:
                 Další možnosti připojení.
 
             --partition &lt;Index&gt;
-                Index oddílu, který se má připojit. Pokud není zadaný, výchozí hodnota je celý disk.
+                Index oddílu, který se má připojit. Pokud ho nezadáte, připojí se celý disk.
 
     --set-default-version &lt;Version&gt;
         Změní výchozí verzi instalace pro nové distribuce.
 
     --shutdown
-        Okamžitě ukončí všechny spuštěné distribuce a WSL 2
-        odlehčený užitkový virtuální počítač.
+        Okamžitě ukončí všechny spuštěné distribuce a ve WSL 2
+        i odlehčený pomocný virtuální počítač.
 
         Možnosti:
             --force
-                Ukončí virtuální stroj WSL 2, i když probíhá operace. Může způsobit ztrátu dat.
+                Ukončí virtuální počítač WSL 2, i když probíhá operace. Může způsobit ztrátu dat.
 
     --status
         Zobrazí stav Subsystému Windows pro Linux.
 
     --unmount [Disk]
-        Odpojí disk a zruší jeho propojení u všech distribucí WSL2.
-        Pokud proběhlo volání bez argumentu, odpojí se všechny disky a zruší se jejich propojení.
+        Odpojí disk od systému souborů i od všech distribucí WSL2.
+        Při volání bez argumentu odpojí všechny disky od systému souborů i od distribucí.
 
     --uninstall
         Odinstaluje balíček Subsystému Windows pro Linux z tohoto počítače.
@@ -557,15 +557,15 @@ Argumenty pro správu distribucí v Subsystému Windows pro Linux:
 
     --export &lt;Distro&gt; &lt;FileName&gt; [Options]
         Exportuje distribuci do souboru tar.
-        Název souboru může být - pro stdout.
+        Pro výstup na stdout můžete jako název souboru zadat -.
 
         Možnosti:
             --format &lt;Format&gt;
-                Určuje formát exportu. Podporované hodnoty: tar, tar.gz, vhd.
+                Určuje formát exportu. Podporované hodnoty: tar, tar.gz, tar.xz, vhd.
 
     --import &lt;Distro&gt; &lt;InstallLocation&gt; &lt;FileName&gt; [Options]
         Importuje zadaný soubor tar jako novou distribuci.
-        Název souboru může být - pro stdin.
+        Pro vstup ze stdin můžete jako název souboru zadat -.
 
         Možnosti:
             --version &lt;Version&gt;
@@ -577,18 +577,18 @@ Argumenty pro správu distribucí v Subsystému Windows pro Linux:
 
     --import-in-place &lt;Distro&gt; &lt;FileName&gt;
         Importuje zadaný soubor VHD jako novou distribuci.
-        Tento virtuální pevný disk musí být naformátovaný typem systému souborů ext4.
+        Tento virtuální pevný disk musí být naformátovaný se systémem souborů ext4.
 
     --list, -l [Options]
         Vypíše distribuce.
 
         Možnosti:
             --all
-                Vypíše všechny distribuce, včetně distribucí, které se
+                Vypíše všechny distribuce včetně těch, které se
                 právě instalují nebo odinstalovávají.
 
             --running
-                Vypíše pouze distribuce, které jsou aktuálně spuštěny.
+                Vypíše jen distribuce, které jsou právě spuštěné.
 
             --quiet, -q
                 Zobrazí pouze názvy distribucí.
@@ -597,7 +597,7 @@ Argumenty pro správu distribucí v Subsystému Windows pro Linux:
                 Zobrazí podrobné informace o všech distribucích.
 
             --online, -o
-                Zobrazí seznam dostupných distribucí pro instalaci pomocí 'wsl.exe --install'.
+                Zobrazí seznam distribucí, které můžete nainstalovat příkazem 'wsl.exe --install'.
 
     --set-default, -s &lt;Distro&gt;
         Nastaví distribuci jako výchozí.
@@ -606,10 +606,10 @@ Argumenty pro správu distribucí v Subsystému Windows pro Linux:
         Změní verzi zadané distribuce.
 
     --terminate, -t &lt;Distro&gt;
-        Ukončí zadanou distribuci.
+        Zastaví zadanou distribuci.
 
     --unregister &lt;Distro&gt;
-        Zruší registraci distribuce a odstraní kořenový systém souborů.</value>
+        Odebere distribuci a trvale odstraní všechny její soubory.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell
