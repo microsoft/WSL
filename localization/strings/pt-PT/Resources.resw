@@ -380,20 +380,20 @@ Exemplo: wslpath 'c:\\users'</value>
 
 Utilização:
     /l, /list [Option]
-        Lista as distribuições registadas.
+        Lista distribuições registadas.
         /all - Opcionalmente lista todas as distribuições, incluindo distribuições que
-               estão atualmente a ser instaladas ou desinstaladas.
+               estejam atualmente a ser instaladas ou desinstaladas.
 
-        /running - Lista apenas as distribuições que estão atualmente em execução.
+        /running - Lista apenas distribuições que estejam atualmente em execução.
 
     /s, /setdefault &lt;DistributionName&gt;
         Define a distribuição como predefinição.
 
     /t, /terminate &lt;DistributionName&gt;
-        Termina a distribuição especificada.
+        Para a distribuição.
 
     /u, /unregister &lt;DistributionName&gt;
-        Anula o registo da distribuição e elimina o sistema de ficheiros raiz.</value>
+        Remove a distribuição e elimina permanentemente todos os respetivos ficheiros.</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
@@ -605,10 +605,10 @@ Argumentos para gerir distribuições no Subsistema Windows para Linux:
         Altera a versão da distribuição especificada.
 
     --terminate, -t &lt;Distribuição&gt;
-        Termina a distribuição especificada.
+        Para a distribuição especificada.
 
     --unregister &lt;Distribuição&gt;
-        Anula o registo da distribuição e elimina o sistema de ficheiros raiz.</value>
+        Remove a distribuição e elimina permanentemente todos os respetivos ficheiros.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell

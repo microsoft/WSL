@@ -385,8 +385,8 @@ WSL1 を使用するには、"Linux 用 Windows サブシステム" オプショ
   <data name="MessageWslconfigUsage" xml:space="preserve">
     <value>Linux 用 Windows サブシステム上で管理操作を実行します
 
-使用法:
-    /l, /list [オプション]
+使用法: 
+    /l, /list [Option]
         登録済みのディストリビューションを一覧表示します。
         /all - オプションで、すべてのディストリビューションを一覧表示します。これには、
                現在インストール中またはアンインストール中のものが含まれます。
@@ -397,225 +397,225 @@ WSL1 を使用するには、"Linux 用 Windows サブシステム" オプショ
         ディストリビューションを既定として設定します。
 
     /t, /terminate &lt;DistributionName&gt;
-        ディストリビューションを終了します。
+        ディストリビューションを停止します。
 
     /u, /unregister &lt;DistributionName&gt;
-        ディストリビューションの登録を解除し、ルート ファイルシステムを削除します。</value>
+        ディストリビューションを削除し、そのすべてのファイルを完全に削除します。</value>
     <comment>{Locked="/l,"}{Locked="/list "}{Locked="/all "}{Locked="/running "}{Locked="/s,"}{Locked="/setdefault "}{Locked="/t,"}{Locked="/terminate "}{Locked="/u,"}{Locked="/unregister "}Command line arguments, file names and string inserts should not be translated</comment>
   </data>
   <data name="MessageWslUsage" xml:space="preserve">
-    <value>Copyright (c) Microsoft Corporation.All rights reserved.
-この製品のプライバシーに関する情報については、https://aka.ms/privacy にアクセスしてください。
+    <value>Copyright (c) Microsoft Corporation. All rights reserved.
+For privacy information about this product please visit https://aka.ms/privacy.
 
-使用法: wsl.exe [Argument] [Options...] [CommandLine]
+Usage: wsl.exe [Argument] [Options...] [CommandLine]
 
-Linux バイナリを実行するための引数:
+Arguments for running Linux binaries:
 
-    コマンド ラインが指定されていない場合、wsl.exe は既定のシェルを起動します。
+    If no command line is provided, wsl.exe launches the default shell.
 
     --exec, -e &lt;CommandLine&gt;
-        既定の Linux シェルを使用せずに、指定されたコマンドを実行します。
+        Execute the specified command without using the default Linux shell.
 
     --shell-type &lt;standard|login|none&gt;
-        指定されたコマンドを、指定されたシェルの種類で実行します。
+        Execute the specified command with the provided shell type.
 
     --
-        残りのコマンド ラインをそのまま渡します。
+        Pass the remaining command line as-is.
 
-オプション:
+Options:
     --cd &lt;Directory&gt;
-        指定されたディレクトリを現在の作業ディレクトリとして設定します。
-        ~ が使用されている場合、Linux ユーザーのホーム パスが使用されます。パスが
-        / 文字で始まる場合、絶対 Linux パスとして解釈されます。
-        それ以外の場合、値は絶対 Windows パスである必要があります。
+        Sets the specified directory as the current working directory.
+        If ~ is used the Linux user's home path will be used. If the path begins
+        with a / character, it will be interpreted as an absolute Linux path.
+        Otherwise, the value must be an absolute Windows path.
 
     --distribution, -d &lt;DistroName&gt;
-        指定されたディストリビューションを実行します。
+        Run the specified distribution.
 
     --distribution-id &lt;DistroGuid&gt;
-        指定されたディストリビューション ID を実行します。
+        Run the specified distribution ID.
 
     --user, -u &lt;UserName&gt;
-        指定されたユーザーとして実行します。
+        Run as the specified user.
 
     --system
-        システム ディストリビューションのシェルを起動します。
+        Launches a shell for the system distribution.
 
-Linux 用 Windows サブシステムを管理するための引数:
+Arguments for managing Windows Subsystem for Linux:
 
     --help
-        使用方法に関する情報を表示します。
+        Display usage information.
 
     --debug-shell
-        診断のために WSL2 デバッグ シェルを開きます。
+        Open a WSL2 debug shell for diagnostics purposes.
 
     --install [Distro] [Options...]
-        Linux 用 Windows サブシステム ディストリビューションをインストールします。
-        有効なディストリビューションの一覧を表示するには、'wsl.exe --list --online' を使用します。
+        Install a Windows Subsystem for Linux distribution.
+        For a list of valid distributions, use 'wsl.exe --list --online'.
 
-        オプション:
+        Options:
             --enable-wsl1
-                WSL1 サポートを有効にします。
+                Enable WSL1 support.
 
             --fixed-vhd
-                ディストリビューションを保存するための固定サイズのディスクを作成します。
+                Create a fixed-size disk to store the distribution.
 
             --from-file &lt;Path&gt;
-                ローカル ファイルからディストリビューションをインストールします。
+                Install a distribution from a local file.
 
             --legacy
-                レガシ ディストリビューション マニフェストを使用します。
+                Use the legacy distribution manifest.
 
             --location &lt;Location&gt;
-                ディストリビューションのインストール パスを設定します。
+                Set the install path for the distribution.
 
             --name &lt;Name&gt;
-                ディストリビューションの名前を設定します。
+                Set the name of the distribution.
 
             --no-distribution
-                必要なオプション コンポーネントのみをインストールし、ディストリビューションはインストールしません。
+                Only install the required optional components, does not install a distribution.
 
             --no-launch, -n
-                インストール後にディストリビューションを起動しません。
+                Do not launch the distribution after install.
 
             --version &lt;Version&gt;
-                新しいディストリビューションに使用するバージョンを指定します。
+                Specifies the version to use for the new distribution.
 
             --vhd-size &lt;MemoryString&gt;
-                ディストリビューションを保存するディスクのサイズを指定します。
+                Specifies the size of the disk to store the distribution.
 
             --web-download
-                Microsoft Store ではなく、インターネットからディストリビューションをダウンロードします。
+                Download the distribution from the internet instead of the Microsoft Store.
 
     --manage &lt;Distro&gt; &lt;Options...&gt;
-        ディストリビューション固有のオプションを変更します。
+        Changes distro specific options.
 
-        オプション:
+        Options:
             --move &lt;Location&gt;
-                ディストリビューションを新しい場所に移動します。
+                Move the distribution to a new location.
 
             --set-sparse, -s &lt;true|false&gt;
-                ディストリビューションの VHD をスパースに設定し、ディスク領域を自動的に解放できるようにします。
+                Set the VHD of distro to be sparse, allowing disk space to be automatically reclaimed.
 
             --set-default-user &lt;Username&gt;
-                ディストリビューションの既定のユーザーを設定します。
+                Set the default user of the distribution.
 
             --resize &lt;MemoryString&gt;
-                ディストリビューションのディスクのサイズを指定したサイズに変更します。
+                Resize the disk of the distribution to the specified size.
 
             --compact
-                WSL 2 ディストリビューションの VHDX ファイルを圧縮します。
+                Compact the VHDX file of a WSL 2 distribution.
 
-    --mount &lt;ディスク&gt;
-        物理または仮想ディスクをすべての WSL 2 ディストリビューションにアタッチしてマウントします。
+    --mount &lt;Disk&gt;
+        Attaches and mounts a physical or virtual disk in all WSL 2 distributions.
 
-        オプション:
+        Options:
             --vhd
-                &lt;Disk&gt; が仮想ハード ディスクを参照することを指定します。
+                Specifies that &lt;Disk&gt; refers to a virtual hard disk.
 
             --bare
-                ディスクを WSL2 にアタッチしますが、マウントはしません。
+                Attach the disk to WSL2, but don't mount it.
 
-            --name &lt;名前&gt;
-                マウントポイントのカスタム名を使用してディスクをマウントします。
+            --name &lt;Name&gt;
+                Mount the disk using a custom name for the mountpoint.
 
             --type &lt;Type&gt;
-                ディスクのマウント時に使用するファイルシステム (指定されていない場合は既定値の ext4)。
+                Filesystem to use when mounting a disk, if not specified defaults to ext4.
 
             --options &lt;Options&gt;
-                追加のマウント オプション。
+                Additional mount options.
 
             --partition &lt;Index&gt;
-                マウントするパーティションのインデックス (指定されていない場合は既定でディスク全体)。
+                Index of the partition to mount, if not specified defaults to the whole disk.
 
-    --set-default-version &lt;バージョン&gt;
-        新しいディストリビューションの既定のインストール バージョンを変更します。
+    --set-default-version &lt;Version&gt;
+        Changes the default install version for new distributions.
 
     --shutdown
-        実行中のすべてのディストリビューションと WSL 2 の
-        簡易ユーティリティ仮想マシンを直ちに終了します。
+        Immediately terminates all running distributions and the WSL 2
+        lightweight utility virtual machine.
 
-        オプション:
+        Options:
             --force
-                操作が進行中であっても、WSL 2 仮想マシンを終了します。データ損失を引き起こす可能性があります。
+                Terminate the WSL 2 virtual machine even if an operation is in progress. Can cause data loss.
 
     --status
-        Linux 用 Windows サブシステムの状態を表示します。
+        Show the status of Windows Subsystem for Linux.
 
-    --unmount [ディスク]
-        すべての WSL2 ディストリビューションから、ディスクをマウント解除してデタッチします。
-        引数を指定せずに呼び出した場合、すべてのディスクのマウントを解除してデタッチします。
+    --unmount [Disk]
+        Unmounts and detaches a disk from all WSL2 distributions.
+        Unmounts and detaches all disks if called without argument.
 
     --uninstall
-        このコンピューターから Linux 用 Windows サブシステム パッケージをアンインストールします。
+        Uninstalls the Windows Subsystem for Linux package from this machine.
 
     --update
-        Linux 用 Windows サブシステム パッケージを更新します。
+        Update the Windows Subsystem for Linux package.
 
-        オプション:
+        Options:
             --pre-release
-                プレリリース バージョンが利用可能な場合にダウンロードします。
+                Download a pre-release version if available.
 
     --version, -v
-        バージョン情報を表示します。
+        Display version information.
 
-Linux 用 Windows サブシステムのディストリビューションを管理するための引数:
+Arguments for managing distributions in Windows Subsystem for Linux:
 
     --export &lt;Distro&gt; &lt;FileName&gt; [Options]
-        ディストリビューションを tar ファイルにエクスポートします。
-        stdout の場合はファイル名に - を使用できます。
+        Exports the distribution to a tar file.
+        The filename can be - for stdout.
 
-        オプション:
+        Options:
             --format &lt;Format&gt;
-                エクスポート形式を指定します。サポートされている値は、tar、tar.gz、tar.xz、vhd です。
+                Specifies the export format. Supported values: tar, tar.gz, tar.xz, vhd.
 
     --import &lt;Distro&gt; &lt;InstallLocation&gt; &lt;FileName&gt; [Options]
-        指定された tar ファイルを新しいディストリビューションとしてインポートします。
-        stdin の場合はファイル名に - を使用できます。
+        Imports the specified tar file as a new distribution.
+        The filename can be - for stdin.
 
-        オプション:
-            --version &lt;バージョン&gt;
-                新しいディストリビューションに使用するバージョンを指定します。
+        Options:
+            --version &lt;Version&gt;
+                Specifies the version to use for the new distribution.
 
             --vhd
-                指定されたファイルが tar ファイルではなく、.vhd または .vhdx ファイルであることを指定します。
-                この操作により、指定したインストール場所に VHD ファイルのコピーが作成されます。
+                Specifies that the provided file is a .vhd or .vhdx file, not a tar file.
+                This operation makes a copy of the VHD file at the specified install location.
 
     --import-in-place &lt;Distro&gt; &lt;FileName&gt;
-        指定された VHD ファイルを新しいディストリビューションとしてインポートします。
-        この仮想ハード ディスクは、ext4 ファイルシステム タイプでフォーマットする必要があります。
+        Imports the specified VHD file as a new distribution.
+        This virtual hard disk must be formatted with the ext4 filesystem type.
 
     --list, -l [Options]
-        ディストリビューションを一覧表示します。
+        Lists distributions.
 
-        オプション:
+        Options:
             --all
-                すべてのディストリビューションを一覧表示します。これには、
-                現在インストールまたはアンインストールされているディストリビューションも含まれます。
+                List all distributions, including distributions that are
+                currently being installed or uninstalled.
 
             --running
-                現在実行中のディストリビューションのみを一覧表示します。
+                List only distributions that are currently running.
 
             --quiet, -q
-                ディストリビューション名のみを表示します。
+                Only show distribution names.
 
             --verbose, -v
-                すべてのディストリビューションに関する詳細情報を表示します。
+                Show detailed information about all distributions.
 
             --online, -o
-                'wsl.exe --install' を使用してインストールできるディストリビューションの一覧を表示します。
+                Displays a list of available distributions for install with 'wsl.exe --install'.
 
     --set-default, -s &lt;Distro&gt;
-        ディストリビューションを既定として設定します。
+        Sets the distribution as the default.
 
     --set-version &lt;Distro&gt; &lt;Version&gt;
-        指定されたディストリビューションのバージョンを変更します。
+        Changes the version of the specified distribution.
 
     --terminate, -t &lt;Distro&gt;
-        指定されたディストリビューションを終了します。
+        Stops the specified distribution.
 
     --unregister &lt;Distro&gt;
-        ディストリビューションの登録を解除し、ルート ファイルシステムを削除します。</value>
+        Removes the distribution and permanently deletes all of its files.</value>
   <comment>{Locked="--exec,"}{Locked="--shell-type "}{Locked="--cd "}{Locked="--distribution,"}{Locked="--distribution-id "}{Locked="--user,"}{Locked="--system
 "}{Locked="--help
 "}{Locked="--debug-shell
